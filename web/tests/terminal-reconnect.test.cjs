@@ -1,0 +1,98 @@
+const {test} = require("node:test");
+const assert = require("node:assert/strict");
+const {readFileSync} = require("node:fs");
+const {join} = require("node:path");
+const vm = require("./workspace-vm.cjs");
+
+const app = readFileSync(join(__dirname, "../static/app.js"), "utf8");
+const helper = (name, next) => app.slice(app.indexOf("function " + name + "("), app.indexOf("\n" + next));
+
+function fixture(kind = "shell") {
+  const connection = {readyState: 3};
+  const session = {kind, host: "local", token: "terminal", attached: true};
+  const view = {socket: connection, retries: 0};
+  const events = [], scheduled = [];
+  const functions = vm.runInNewContext(
+    helper("primarySession", "async function start(") +
+    helper("sameSession", "function mobileListVisible(") +
+    helper("terminalSocketClosed", "function disconnectSession(") +
+    "\n({primarySession, terminalSocketClosed})", {
+      state: {current: session, host: session.host}, socket: connection, WebSocket: {OPEN: 1},
+      openSessions: new Map([[session, view]]),
+      Approval: {reset() {}}, Conversation: {}, render() {},
+      setTimeout(fn, delay) { scheduled.push({fn, delay}); return scheduled.length; },
+      connectInBackground(target) { events.push(["reconnect", target]); },
+      showConnectionStatus(target, status) { events.push(["status", status]); },
+      disconnectSession(exited, target) { events.push(["exit", exited, target]); },
+      loadCatalog() { events.push(["refresh"]); },
+      openTerminal(target, host) { events.push(["open", target.token, host]); },
+      start() { events.push(["launch"]); },
+    });
+  return {...functions, connection, session, view, events, scheduled};
+}
+
+test("a clean WebSocket close keeps the Shell token and retries the same tab", () => {
+  const {terminalSocketClosed, connection, session, view, events, scheduled} = fixture();
+  terminalSocketClosed(session, view, connection, 1000, null);
+  assert.equal(session.token, "terminal");
+  assert.equal(session.attached, true);
+  assert.equal(view.socket, null);
+  assert.equal(scheduled[0].delay, 1000);
+  assert.equal(events[0][1], "连接中断，正在重连…");
+  scheduled[0].fn();
+  assert.deepEqual(events.at(-1), ["reconnect", session]);
+});
+
+test("manual reconnect uses the live token after retries run out, even for a saved agent session", () => {
+  const {terminalSocketClosed, primarySession, connection, session, view, events, scheduled} = fixture("codex");
+  session.id = "saved";
+  view.retries = 3;
+  terminalSocketClosed(session, view, connection, 1001, null);
+  assert.equal(scheduled.length, 0);
+  assert.equal(events[0][1], "已断开，可重新连接");
+  primarySession(session);
+  assert.deepEqual(events.at(-1), ["open", session.token, session.host]);
+  assert.equal(view.retries, 0);
+});
+
+test("a dropped socket starts recovery timing and exhausting retries clears it", () => {
+  const {terminalSocketClosed, connection, session, view, scheduled} = fixture();
+  terminalSocketClosed(session, view, connection, 1000, null);
+  const started = view.recoveryStarted;
+  assert.ok(started > 0, "timing starts on disconnect");
+  view.socket = {readyState: 3};
+  terminalSocketClosed(session, view, view.socket, 1006, null);
+  assert.equal(view.recoveryStarted, started, "keeps the original start across retries");
+  assert.equal(scheduled.length, 2);
+  view.retries = 3;
+  view.socket = {readyState: 3};
+  terminalSocketClosed(session, view, view.socket, 1006, null);
+  assert.equal(view.recoveryStarted, null, "clears timing once retries run out");
+});
+
+test("an explicit remote exit removes the terminal and authorization expiry pauses retries", () => {
+  for (const [code, expected] of [[4004, "exit"], [1008, "status"]]) {
+    const {terminalSocketClosed, connection, session, view, events, scheduled} = fixture();
+    terminalSocketClosed(session, view, connection, code, null);
+    assert.equal(events[0][0], expected);
+    assert.equal(scheduled.length, 0);
+    if (code === 1008) assert.equal(session.token, "terminal");
+  }
+});
+
+test("a socket stalled before the first PTY frame reuses the existing retry path only once", () => {
+  const session = {attached: true, token: "saved", host: "local", kind: "shell"};
+  const view = {terminal: {}, screen: {}, retries: 0};
+  const timers = [], calls = [];
+  const ctx = {openSessions: new Map([[session, view]]), state: {current: null}, location: {href: "http://localhost/"},
+    URL, URLSearchParams, WebSocket: class {close() {calls.push("close"); this.onclose({code: 1006});}},
+    stopSocket() {}, render() {}, showConnectionStatus() {}, setTimeout(fn, ms) {timers.push({fn, ms}); return timers.length;},
+    clearTimeout() {}, connectInBackground(s) {calls.push(s.token);}};
+  vm.runInNewContext(helper("connect", "function disconnectSession(") + "\nconnect([...openSessions.keys()][0])", ctx);
+  assert.equal(timers[0].ms, 15000);
+  timers.shift().fn();
+  assert.equal(timers.length, 1);
+  assert.equal(timers[0].ms, 1000);
+  timers[0].fn();
+  assert.deepEqual(calls, ["close", "saved"]);
+});

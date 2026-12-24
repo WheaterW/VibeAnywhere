@@ -1,0 +1,72 @@
+[
+  {
+    "profile": "demo-a",
+    "status": {
+      "authenticated": true,
+      "service": "vibe-anywhere",
+      "protocol": 1,
+      "version": "0.2.0-beta.24",
+      "local": "local",
+      "hosts": [
+        "local"
+      ],
+      "serverTime": 1767225600000
+    },
+    "catalog": {
+      "sessions": [
+        {
+          "id": "00000000-0000-4000-8000-000000000001",
+          "kind": "codex",
+          "cwd": "/home/demo/atlas",
+          "title": "Pagination test",
+          "updated": 1767225600
+        }
+      ],
+      "live": [],
+      "refreshing": false,
+      "agents": {
+        "codex": {
+          "available": true
+        },
+        "shell": {
+          "available": true
+        }
+      }
+    }
+  },
+  {
+    "profile": "demo-b",
+    "status": {
+      "authenticated": true,
+      "service": "vibe-anywhere",
+      "protocol": 1,
+      "version": "0.2.0-beta.24",
+      "local": "local",
+      "hosts": [
+        "local"
+      ],
+      "serverTime": 1767225600000
+    },
+    "catalog": {
+      "sessions": [
+        {
+          "id": "00000000-0000-4000-8000-000000000001",
+          "kind": "codex",
+          "cwd": "/home/demo/atlas",
+          "title": "Release checklist",
+          "updated": 1767225600
+        }
+      ],
+      "live": [],
+      "refreshing": false,
+      "agents": {
+        "codex": {
+          "available": true
+        },
+        "shell": {
+          "available": true
+        }
+      }
+    }
+  }
+]

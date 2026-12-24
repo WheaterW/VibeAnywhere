@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
+  <key>CFBundleLocalizations</key><array><string>en</string><string>zh-Hans</string></array>
+  <key>CFBundleName</key><string>Vibe Anywhere</string>
+  <key>CFBundleDisplayName</key><string>Vibe Anywhere</string>
+  <key>CFBundleIdentifier</key><string>app.vibeanywhere.standalone.mac</string>
+  <key>CFBundleExecutable</key><string>VibeAnywhere</string>
+  <key>CFBundleIconFile</key><string>VibeAnywhere.icns</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleVersion</key><string>58</string>
+  <key>VibeClientVersion</key><string>0.2.0-beta.24</string>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>扫码时接收同一局域网中手机的 SSH 公钥，经过你的确认后为目标主机授权。</string>
+  <key>CFBundleShortVersionString</key><string>0.2.0</string>
+  <key>LSMinimumSystemVersion</key><string>14.0</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSAppTransportSecurity</key>
+  <dict>
+    <key>NSExceptionDomains</key>
+    <dict>
+      <key>127.0.0.1</key>
+      <dict><key>NSExceptionAllowsInsecureHTTPLoads</key><true/></dict>
+    </dict>
+  </dict>
+</dict>
+</plist>

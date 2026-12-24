@@ -1,0 +1,638 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="color-scheme" content="light">
+  <title>Vibe Anywhere</title>
+  <link rel="stylesheet" href="/static/xterm.css">
+  <link rel="stylesheet" href="/static/katex.css">
+  <link rel="stylesheet" href="/static/style.css">
+  <script defer src="/static/i18n.js"></script>
+  <script defer src="/static/xterm.js"></script>
+  <script defer src="/static/addon-fit.js"></script>
+  <script defer src="/static/marked.js"></script>
+  <script defer src="/static/purify.js"></script>
+  <script defer src="/static/katex.js"></script>
+  <script defer src="/static/conversation.js"></script>
+  <script defer src="/static/pdf-reader.js"></script>
+  <script defer src="/static/preview.js"></script>
+  <script defer src="/static/markdown-editor.js"></script>
+  <script defer src="/static/files.js"></script>
+  <script defer src="/static/file-actions.js"></script>
+  <script defer src="/static/approval.js"></script>
+  <script defer src="/static/terminal-history.js"></script>
+  <script defer src="/static/trash.js"></script>
+  <script defer src="/static/app.js"></script>
+</head>
+<body>
+  <svg xmlns="http://www.w3.org/2000/svg" class="symbols" aria-hidden="true">
+    <symbol id="i-terminal" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="2"/><path d="m7 9 3 3-3 3m6 0h4"/></symbol>
+    <symbol id="i-host" viewBox="0 0 24 24"><rect x="4" y="4.5" width="16" height="6" rx="1"/><rect x="4" y="13.5" width="16" height="6" rx="1"/><path d="M8 7.5h.01M8 16.5h.01m4-9h4m-4 9h4"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h5l2.5 3H19a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6m-6 4h6"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m-4-4 4 4 4-4M4 16v4h16v-4"/></symbol>
+    <symbol id="i-locate" viewBox="0 0 24 24"><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/><path d="M12 3v3m0 12v3M3 12h3m12 0h3"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M19.5 10a8 8 0 1 0-.9 6M20 4v6h-6"/></symbol>
+    <symbol id="i-fork" viewBox="0 0 24 24"><circle cx="7" cy="5" r="2"/><circle cx="17" cy="5" r="2"/><circle cx="7" cy="19" r="2"/><path d="M7 7v10m10-10v2a3 3 0 0 1-3 3h-4a3 3 0 0 0-3 3"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-logout" viewBox="0 0 24 24"><path d="M10 5H5v14h5m3-11 4 4-4 4m-3-4h10"/></symbol>
+    <symbol id="i-list" viewBox="0 0 24 24"><path d="M5 6h14M5 12h14M5 18h14"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24"><path d="M5 6h14M5 12h14M5 18h14"/><path d="M9 4v4m6 2v4m-5 2v4"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+    <symbol id="i-back" viewBox="0 0 24 24"><path d="m14 6-6 6 6 6"/></symbol>
+    <symbol id="i-sidebar" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="2"/><path d="M9 4.5v15"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></symbol>
+    <symbol id="i-focus" viewBox="0 0 24 24"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/></symbol>
+    <symbol id="i-restore" viewBox="0 0 24 24"><path d="M4 9h5V4m6 0v5h5M4 15h5v5m6 0v-5h5"/></symbol>
+    <symbol id="i-popout" viewBox="0 0 24 24"><path d="M12 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-7M15 4h5v5m0-5-8 8"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 24 24"><path d="m14.5 5.5 4 4m-14 10 1-5 10-10a2.8 2.8 0 0 1 4 4l-10 10z"/></symbol>
+    <symbol id="i-type" viewBox="0 0 24 24"><path d="M5 7V5h14v2M12 5v14m-3 0h6"/></symbol>
+    <symbol id="i-pin" viewBox="0 0 24 24"><path d="M14 2l8 8-2 2-2-1-4 4v4l-1 1-9-9 1-1h4l4-4-1-2zM8.5 15.5 2 22"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/></symbol>
+    <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 3 2.8 5.7 6.3.9-4.55 4.45 1.1 6.3L12 17.4l-5.65 2.95 1.1-6.3L2.9 9.6l6.3-.9z"/></symbol>
+  </svg>
+  <main id="login-view" class="login-view" hidden>
+    <form id="login-form" class="login-card">
+      <div class="brand-icon"><svg><use href="#i-terminal"/></svg></div>
+      <h1>Vibe Anywhere</h1>
+      <label for="login-language">界面语言</label>
+      <select id="login-language" data-ui-language>
+        <option value="system">跟随系统</option>
+        <option value="zh-CN" lang="zh-CN">简体中文</option>
+        <option value="en" lang="en">English</option>
+      </select>
+      <label for="access-key">访问密钥</label>
+      <input id="access-key" type="password" autocomplete="current-password" required>
+      <button class="primary" type="submit">登录</button>
+      <p id="login-error" class="error" aria-live="polite"></p>
+    </form>
+  </main>
+  <main id="workspace" class="workspace" hidden>
+    <header class="top">
+      <div class="brand">
+        <div class="brand-icon"><svg><use href="#i-terminal"/></svg></div><h1>Vibe Anywhere</h1>
+        <button id="project-toggle" class="icon-button bare desktop-layout-button" type="button" title="收起项目栏" aria-label="收起项目栏" aria-controls="sidebar" aria-expanded="true"><svg><use href="#i-sidebar"/></svg></button>
+        <button id="files-toggle" class="icon-button bare" type="button" title="文件" aria-label="文件" aria-controls="file-sidebar" aria-expanded="false"><svg><use href="#i-folder"/></svg></button>
+      </div>
+      <div class="top-actions">
+        <button id="show-list" class="quiet mobile-only" type="button"><svg><use href="#i-list"/></svg>返回会话列表</button>
+        <button id="input-settings" class="icon-button bare" type="button" title="显示与输入设置" aria-label="显示与输入设置"><svg><use href="#i-settings"/></svg></button>
+        <button id="focus-enter" class="icon-button bare desktop-layout-button" type="button" title="专注对话" aria-label="专注对话" disabled><svg><use href="#i-focus"/></svg></button>
+        <button id="exit-session" class="quiet" type="button" title="退出当前会话（/exit）" aria-label="退出当前会话（/exit）" hidden><svg><use href="#i-logout"/></svg><span>退出会话</span></button>
+      </div>
+    </header>
+    <aside class="sidebar" id="sidebar">
+      <div id="session-scroll" class="session-scroll" role="region" aria-label="会话列表" tabindex="0">
+        <div id="sidebar-project-controls" class="sidebar-project-controls">
+          <section class="favorites-panel" aria-labelledby="favorites-title">
+            <h2 id="favorites-title">收藏项目</h2>
+            <div id="favorites-list" class="favorites-list" aria-live="polite"></div>
+          </section>
+          <div class="controls">
+            <label for="browse"><svg><use href="#i-folder"/></svg> 工作目录</label>
+            <div class="control-row directory-row">
+              <button id="browse" class="directory-button" title="选择工作目录"><span id="folder-label">全部目录</span><svg><use href="#i-folder"/></svg></button>
+              <button id="favorite-current" class="icon-button" type="button" aria-pressed="false" aria-label="收藏当前项目" title="收藏当前项目" disabled><svg><use href="#i-star"/></svg></button>
+            </div>
+            <div class="directory-options">
+              <label><input id="descendants" type="checkbox" checked> 包含子目录</label>
+              <button id="clear-path" class="text-button" type="button" hidden>全部目录</button>
+            </div>
+            <div class="new-actions">
+              <button id="new-codex" class="primary" type="button" disabled><svg><use href="#i-plus"/></svg>Codex</button>
+              <button id="new-claude" class="secondary" type="button" disabled><svg><use href="#i-plus"/></svg>Claude Code</button>
+              <button id="new-agy" class="secondary" type="button" disabled><svg><use href="#i-plus"/></svg>AGY</button>
+              <button id="new-shell" class="secondary" type="button" disabled><svg><use href="#i-terminal"/></svg>新建终端</button>
+            </div>
+          </div>
+        </div>
+        <div class="list-controls" id="list-controls">
+          <div class="list-heading"><h2>会话 <span id="count"></span></h2><div class="list-heading-actions">
+            <button id="open-trash" class="quiet" type="button">回收站</button>
+            <button id="refresh" class="icon-button bare" type="button" aria-label="刷新会话" title="刷新会话"><svg><use href="#i-refresh"/></svg></button>
+            <button id="list-project-toggle" class="icon-button bare" type="button" aria-label="收起项目与新建区" title="收起项目与新建区" aria-controls="sidebar-project-controls" aria-expanded="true"><svg><use href="#i-chevron"/></svg></button>
+          </div></div>
+          <div class="search"><svg><use href="#i-search"/></svg><input id="search" type="search" maxlength="2000" placeholder="搜索输入、标题、目录或 ID" aria-label="搜索会话"></div>
+          <p id="search-status" class="search-status" role="status"></p>
+          <div class="tabs" id="filters" aria-label="筛选会话"><button type="button" data-filter="all" aria-pressed="true">全部</button><button type="button" data-filter="codex" aria-pressed="false">Codex</button><button type="button" data-filter="claude" aria-pressed="false">Claude Code</button><button type="button" data-filter="agy" aria-pressed="false">AGY</button><button type="button" data-filter="shell" aria-pressed="false">终端</button></div>
+        </div>
+        <div id="session-list" class="session-list" aria-live="polite"></div>
+      </div>
+    </aside>
+    <button id="files-backdrop" type="button" class="files-backdrop" aria-label="收起文件侧栏" tabindex="-1" hidden></button>
+    <aside id="file-sidebar" class="file-sidebar" aria-labelledby="files-title" hidden>
+      <div class="files-heading">
+        <div class="files-location"><h2 id="files-title">文件</h2><p id="files-host"></p></div>
+        <button id="files-favorites" class="text-button" type="button" aria-haspopup="dialog">收藏文件</button>
+        <button id="files-new-entry" class="text-button" type="button" title="新建文件或文件夹" aria-haspopup="dialog" disabled>新建</button>
+        <button id="files-upload" class="text-button" type="button" title="上传到当前目录" disabled>上传</button>
+        <input id="files-upload-input" type="file" multiple hidden>
+        <input id="files-upload-folder-input" type="file" webkitdirectory multiple hidden>
+        <button id="files-refresh" class="icon-button bare" type="button" title="刷新文件目录" aria-label="刷新文件目录"><svg><use href="#i-refresh"/></svg></button>
+        <button id="files-close" class="icon-button bare" type="button" title="收起文件" aria-label="收起文件"><svg><use href="#i-close"/></svg></button>
+      </div>
+      <form id="files-path-form" class="files-path-form">
+        <input id="files-path-input" type="text" maxlength="4096" placeholder="按路径打开文件（绝对或相对）" aria-label="按路径打开文件" autocomplete="off" spellcheck="false" autocapitalize="off" enterkeyhint="go">
+        <button id="files-path-submit" class="secondary" type="submit">打开</button>
+      </form>
+      <p id="files-path-status" class="files-upload-status" role="status"></p>
+      <nav id="files-parents" class="files-parents" aria-label="当前路径" tabindex="0"></nav>
+      <div class="files-selection" aria-label="文件选择">
+        <button id="files-select-mode" class="text-button" type="button" aria-pressed="false">多选</button>
+        <button id="files-folder-pack" class="text-button" type="button" disabled>下载文件夹</button>
+        <span id="files-selection-count" role="status"></span>
+        <a id="files-selection-download" class="text-button" hidden>下载</a>
+        <button id="files-selection-pack" class="text-button" type="button" hidden>打包下载</button>
+        <button id="files-selection-rename" class="quiet" type="button" hidden>重命名</button>
+        <button id="files-selection-delete" class="quiet files-delete" type="button" hidden>删除</button>
+      </div>
+      <p id="files-action-status" class="files-upload-status" role="status"></p>
+      <div id="files-upload-destination" class="files-upload-destination" hidden>
+        <p id="files-upload-target" role="status"></p>
+        <button id="files-upload-folder" class="text-button" type="button">选文件夹</button>
+        <button id="files-upload-root" class="text-button" type="button" title="改为上传到面包屑所在的目录" hidden>用当前目录</button>
+      </div>
+      <p id="files-upload-status" class="files-upload-status" role="status"></p>
+      <progress id="files-upload-progress" class="files-upload-progress" aria-label="文件上传进度" hidden></progress>
+      <div id="files-tree" class="files-tree"></div>
+      <div id="files-context-menu" class="files-context-menu" aria-label="文件操作" hidden>
+        <div id="files-context-create" class="files-context-actions">
+          <button id="files-context-new-file" class="quiet" type="button">新建文件</button>
+          <button id="files-context-new-folder" class="quiet" type="button">新建文件夹</button>
+          <button id="files-context-folder-pack" class="quiet" type="button">下载文件夹</button>
+        </div>
+        <button id="files-context-copy" class="quiet" type="button">复制路径</button>
+        <div id="files-context-actions" class="files-context-actions">
+          <button id="files-context-rename" class="quiet" type="button">重命名</button>
+          <a id="files-context-download" class="quiet">下载</a>
+          <button id="files-context-pack" class="quiet" type="button" hidden>打包下载</button>
+          <button id="files-context-delete" class="quiet files-delete" type="button">删除</button>
+        </div>
+      </div>
+      <div id="files-name-tooltip" class="files-name-tooltip" aria-hidden="true" hidden></div>
+      <div id="file-sidebar-resizer" class="file-sidebar-resizer" role="separator" tabindex="0"
+           aria-orientation="vertical" aria-label="调整文件侧栏宽度" aria-controls="file-sidebar"
+           aria-valuemin="248" aria-valuemax="376" aria-valuenow="376"></div>
+    </aside>
+    <section class="content" aria-label="会话内容">
+      <div id="placeholder" class="placeholder">
+        <div class="empty-icon"><svg><use href="#i-terminal"/></svg></div>
+        <h2>选择一个会话</h2>
+        <p>查看或恢复会话，也可以在当前目录新建对话或终端。</p>
+      </div>
+      <div id="terminal-view" class="terminal-view" hidden>
+        <div id="terminal-heading-dock">
+        <header id="terminal-heading" class="terminal-heading">
+          <div class="terminal-meta">
+            <div class="terminal-title-row">
+              <h2 id="terminal-title"></h2>
+              <button id="rename-current" class="icon-button bare" type="button" aria-label="重命名会话" title="重命名会话" hidden><svg><use href="#i-edit"/></svg></button>
+            </div>
+            <p id="terminal-path"></p>
+          </div>
+          <div class="terminal-actions"><span id="terminal-status" role="status"></span><button id="disconnect-session" class="quiet" type="button" hidden>断开</button><button id="reconnect" class="icon-button" type="button" aria-label="重新连接" title="重新连接"><svg><use href="#i-refresh"/></svg></button><button id="close-terminal" class="icon-button" type="button" aria-label="关闭会话视图" title="关闭会话视图"><svg><use href="#i-close"/></svg></button></div>
+        </header>
+        <div id="viewbar" class="viewbar">
+          <button id="session-files-toggle" class="icon-button bare" type="button" title="浏览文件" aria-label="浏览文件" aria-controls="file-sidebar" aria-expanded="false"><svg><use href="#i-folder"/></svg></button>
+          <nav id="session-tabs" class="session-tabs" aria-label="已打开会话" hidden></nav>
+          <div class="view-tools">
+            <button id="terminal-copy" class="quiet" type="button" title="复制终端文字" hidden>复制文字</button>
+            <button id="terminal-attention" class="quiet" type="button" hidden>终端等待操作</button>
+            <button id="session-info-toggle" class="icon-button bare desktop-layout-button" type="button" title="收起会话信息" aria-label="收起会话信息" aria-controls="terminal-heading" aria-expanded="true"><svg><use href="#i-chevron"/></svg></button>
+            <button id="focus-exit" class="quiet" type="button" title="退出专注" aria-label="退出专注" hidden><svg><use href="#i-focus"/></svg><span>退出专注</span></button>
+          </div>
+        </div>
+        <p id="session-lock" class="session-lock" role="status" hidden>Codex 会话正被其他客户端占用。原客户端退出后，可在「终端」中按 R 重试，或用 Fork 继续。</p>
+        <p id="codex-update" class="session-lock" role="status" hidden>Codex 有可用更新，请切换到「终端」处理更新；完成后回到对话即可继续。</p>
+        </div>
+        <div id="chat-pane" class="chat-pane">
+          <section id="approval" class="approval" aria-label="当前交互" hidden>
+            <div id="approval-menu" hidden>
+              <div class="approval-heading"><h2 id="approval-title"></h2><span id="approval-state" role="status"></span></div>
+              <pre id="approval-preview" tabindex="0"></pre>
+              <div id="approval-options" class="approval-options"></div>
+              <div class="approval-actions">
+                <button id="approval-details" class="text-button" type="button" hidden>查看完整内容</button>
+                <button id="approval-amend" class="text-button" type="button" hidden>修改请求（Tab）</button>
+                <button id="approval-cancel" class="text-button" type="button" hidden>取消（Esc）</button>
+                <button id="approval-native-open" class="text-button" type="button">更多操作</button>
+              </div>
+            </div>
+            <div id="approval-native" hidden>
+              <div class="approval-heading"><h2>操作当前提示</h2><button id="approval-native-close" class="text-button" type="button">收起</button></div>
+              <pre id="approval-native-preview" tabindex="0"></pre>
+              <div id="approval-native-keys" class="keys" aria-label="当前提示操作键">
+                <button type="button" data-approval-key="Esc">Esc</button><button type="button" data-approval-key="Tab">Tab</button>
+                <button type="button" data-approval-key="Up" aria-label="上">↑</button><button type="button" data-approval-key="Down" aria-label="下">↓</button>
+                <button type="button" data-approval-key="Left" aria-label="左">←</button><button type="button" data-approval-key="Right" aria-label="右">→</button>
+                <button type="button" data-approval-key="Space">空格</button><button type="button" data-approval-key="Enter">回车</button>
+              </div>
+              <form id="approval-reply" class="control-row">
+                <textarea id="approval-input" rows="1" placeholder="输入给当前提示的文字" aria-label="输入给当前提示的文字"></textarea>
+                <button class="secondary" type="submit">填入</button>
+              </form>
+            </div>
+          </section>
+          <div class="chat-scrollbox">
+            <div id="chat-scroll" class="chat-scroll" tabindex="0" aria-label="对话记录">
+              <div id="chat-heading"></div>
+              <div class="conversation">
+                <button id="older-messages" class="quiet history-earlier" type="button" hidden>加载更早消息</button>
+                <p id="chat-empty" class="chat-empty" role="status"></p>
+                <div id="chat-messages"></div>
+                <button id="newer-messages" class="quiet history-earlier" type="button" hidden>加载更新的消息</button>
+              </div>
+            </div>
+            <div id="chat-scrollbar" class="chat-scrollbar" role="scrollbar" tabindex="0" aria-controls="chat-scroll"
+                 aria-orientation="vertical" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-label="对话滚动条" hidden>
+              <div id="chat-scroll-thumb" class="chat-scroll-thumb"></div>
+            </div>
+          </div>
+        </div>
+        <div id="terminal-panel-controls" class="terminal-panel-controls" hidden>
+          <span>原生终端</span>
+          <div>
+            <button id="expand-terminal-panel" class="quiet" type="button">展开</button>
+            <button id="collapse-terminal-panel" class="quiet" type="button">收起</button>
+          </div>
+        </div>
+        <div id="terminal-wrap" class="terminal-wrap" hidden>
+          <div id="terminal"></div>
+          <div id="terminal-scrollback" class="terminal-scrollback" hidden>
+            <button id="terminal-live" type="button" class="quiet">回到实时</button>
+            <div id="terminal-archive" role="region" aria-label="终端回溯，可上下和左右滑动">
+              <div id="terminal-archive-screen"></div>
+            </div>
+          </div>
+        </div>
+        <div class="terminal-controls">
+          <div id="footer-actions" class="footer-actions">
+            <div id="conversation-controls" class="conversation-controls">
+              <div class="view-tabs" aria-label="会话视图">
+                <button id="view-conversation" type="button" aria-pressed="true">对话</button>
+                <button id="view-terminal" type="button" aria-pressed="false"><svg><use href="#i-terminal"/></svg>终端</button>
+              </div>
+              <div class="history-navigation">
+                <button id="open-anchors" class="text-button" type="button"><svg><use href="#i-list"/></svg>我的输入</button>
+                <button id="previous-anchor" class="text-button" type="button" aria-label="上一条输入" title="上一条输入">上一条</button>
+                <button id="next-anchor" class="text-button" type="button" aria-label="下一条输入" title="下一条输入">下一条</button>
+                <button id="latest-messages" class="text-button" type="button">回到最新</button>
+              </div>
+            </div>
+            <div id="keys" class="keys" aria-label="终端快捷键" hidden>
+              <button type="button" data-key="Escape">Esc</button>
+              <button type="button" data-key="Tab">Tab</button>
+              <button type="button" data-key="Up" aria-label="上">↑</button>
+              <button type="button" data-key="Down" aria-label="下">↓</button>
+              <button type="button" data-key="Left" aria-label="左">←</button>
+              <button type="button" data-key="Right" aria-label="右">→</button>
+              <button type="button" id="terminal-ctrl" aria-pressed="false" title="下一键与 Ctrl 组合">Ctrl</button>
+              <button type="button" id="terminal-ctrl-slash" aria-label="Ctrl 斜杠" title="发送 Ctrl+/" hidden>/</button>
+              <button type="button" id="terminal-shift" data-key="Shift" aria-pressed="false">Shift</button>
+              <button type="button" data-key="Enter">Enter</button>
+            </div>
+            <div id="session-shortcuts" class="session-shortcuts" aria-label="会话快捷键" hidden>
+              <button id="terminal-side-return" class="quiet" type="button" title="关闭 Codex 侧聊并返回主会话" hidden>BTW 侧聊 · 返回主会话</button>
+              <span id="session-queue-status" class="session-queue-status" role="status" hidden></span>
+              <button id="end-submission-wait" class="quiet" type="button" title="结束回执等待并保留草稿" hidden>结束等待</button>
+              <button id="interrupt-session" class="quiet" type="button" title="发送 Ctrl+C 到当前终端">Ctrl+C</button>
+              <button id="shortcut-model" class="quiet" type="button">模型</button>
+              <button id="shortcut-effort" class="quiet" type="button">思考强度</button>
+              <button id="shortcut-usage" class="quiet" type="button" hidden>用量</button>
+              <button id="shortcut-agy-fork" class="quiet" type="button" title="调用 AGY 原生 /fork" hidden>Fork</button>
+              <button id="shortcut-fast" class="quiet" type="button" title="调用原生 Fast 模式切换">Fast</button>
+              <button id="shortcut-goal" class="quiet" type="button" title="设置 Codex 目标" hidden>Goal</button>
+            </div>
+            <div id="history-actions" class="history-actions" hidden>
+              <button id="resume-current" class="primary" type="button">恢复并继续</button>
+              <button id="fork-current" class="secondary" type="button"><svg><use href="#i-fork"/></svg>Fork</button>
+            </div>
+          </div>
+          <form id="composer" class="composer">
+            <textarea id="message" rows="1" enterkeyhint="enter" placeholder="输入消息，或输入 / 命令" aria-label="消息"></textarea>
+            <button id="send-message" type="submit" class="primary">发送</button>
+          </form>
+        </div>
+      </div>
+    </section>
+    <div id="notice" class="notice" role="status" hidden></div>
+  </main>
+  <dialog id="input-dialog" aria-labelledby="input-title">
+    <div class="dialog-heading"><h2 id="input-title">显示与输入设置</h2><button class="icon-button bare" data-close="input-dialog" aria-label="关闭"><svg><use href="#i-close"/></svg></button></div>
+    <div class="dialog-body">
+      <div class="settings-controls">
+        <label for="ui-language">界面语言</label>
+        <select id="ui-language" data-ui-language>
+          <option value="system">跟随系统</option>
+          <option value="zh-CN" lang="zh-CN">简体中文</option>
+          <option value="en" lang="en">English</option>
+        </select>
+        <fieldset id="agent-visibility" data-scope="conversation terminal list">
+          <legend>显示代理入口</legend>
+          <div>
+            <label><input type="checkbox" id="show-codex" checked> Codex</label>
+            <label><input type="checkbox" id="show-claude" checked> Claude Code</label>
+            <label><input type="checkbox" id="show-agy" checked> AGY</label>
+          </div>
+          <p class="settings-hint">控制新建和筛选按钮。已有会话仍可在「全部」中打开。</p>
+        </fieldset>
+        <details id="agent-proxy" data-scope="conversation terminal list">
+          <summary>Agent 设置 · 网络代理与启动命令</summary>
+          <form id="proxy-form" autocomplete="off">
+            <p id="proxy-host" class="settings-hint"></p>
+            <fieldset id="proxy-fields" disabled>
+              <label>代理模式
+                <select id="proxy-mode">
+                  <option value="inherit">沿用服务器环境（默认）</option>
+                  <option value="http">手动设置 HTTP 代理</option>
+                  <option value="off">清除代理环境变量</option>
+                </select>
+              </label>
+              <div id="proxy-address" hidden>
+                <label>代理 IP<input id="proxy-ip" type="text" value="127.0.0.1" maxlength="45" spellcheck="false" required></label>
+                <label>端口<input id="proxy-port" type="text" inputmode="numeric" pattern="[0-9]{1,5}" maxlength="5" placeholder="1–65535" required></label>
+                <p class="settings-hint">127.0.0.1 指当前服务器。请填已运行的 HTTP 代理端口。</p>
+              </div>
+              <details id="agent-commands">
+                <summary>高级设置 · 启动命令</summary>
+                <div>
+                  <p class="settings-hint">填写服务器上的命令或 Bash 函数名，留空使用默认值。工作台会自动追加会话参数。</p>
+                  <label>Codex<input id="launch-codex" placeholder="codex" maxlength="64" autocapitalize="none" spellcheck="false"></label>
+                  <label>Claude Code<input id="launch-claude" placeholder="claude" maxlength="64" autocapitalize="none" spellcheck="false"></label>
+                  <label>AGY<input id="launch-agy" placeholder="agy" maxlength="64" autocapitalize="none" spellcheck="false"></label>
+                  <p class="settings-hint">如果启动函数已设置代理，建议上方选「沿用服务器环境」。</p>
+                </div>
+              </details>
+              <p class="settings-hint">仅影响新启动的 Agent 及其子进程。重连已有会话会保留原设置。</p>
+              <button type="submit" class="primary">保存到服务器</button>
+            </fieldset>
+            <p id="proxy-status" class="settings-hint" role="status"></p>
+            <button id="proxy-reload" type="button" class="text-button" hidden>重新读取</button>
+          </form>
+        </details>
+        <label for="size-base" data-scope="conversation terminal list">默认字号</label><select id="size-base" data-size="base" data-scope="conversation terminal list" aria-describedby="base-size-hint"></select>
+        <p id="base-size-hint" class="settings-hint" data-scope="conversation terminal list">未单独设置时，对话、输入框、文件预览、会话列表、文件目录和终端跟随默认字号。</p>
+        <label for="size-chat" data-scope="conversation">对话字号</label><select id="size-chat" data-size="chat" data-scope="conversation"></select>
+        <label class="desktop-display-setting" for="size-chat-width" data-scope="conversation">对话文本行宽</label><select class="desktop-display-setting" id="size-chat-width" data-size="chat-width" data-scope="conversation"></select>
+        <label for="size-composer" data-scope="conversation">输入框字号</label><select id="size-composer" data-size="composer" data-scope="conversation"></select>
+        <label for="input-lines" data-scope="conversation">输入框最大行数</label>
+        <select id="input-lines" data-scope="conversation">
+          <option value="2">2 行</option><option value="3">3 行</option><option value="4" selected>默认（4 行）</option>
+          <option value="5">5 行</option><option value="6">6 行</option><option value="8">8 行</option><option value="10">10 行</option>
+        </select>
+        <label for="size-table-column" data-scope="conversation">表格最小列宽</label><select id="size-table-column" data-size="table-column" data-scope="conversation" aria-describedby="table-column-hint"></select>
+        <p id="table-column-hint" class="settings-hint" data-scope="conversation">可用宽度不足时，表格可左右滑动。</p>
+        <label for="size-terminal" data-scope="terminal">终端字号</label><select id="size-terminal" data-size="terminal" data-scope="terminal"></select>
+        <label for="size-sessions" data-scope="list">会话列表字号</label><select id="size-sessions" data-size="sessions" data-scope="list"></select>
+        <label for="size-files" data-scope="list">文件目录字号</label><select id="size-files" data-size="files" data-scope="list"></select>
+        <label for="size-preview" data-scope="preview">文件预览字号</label><select id="size-preview" data-size="preview" data-scope="preview"></select>
+        <label for="size-pdf" data-scope="preview">PDF 缩放</label><select id="size-pdf" data-size="pdf" data-scope="preview"></select>
+        <label for="size-error-notice" data-scope="conversation terminal list">报错提示停留时长</label><select id="size-error-notice" data-size="error-notice" data-scope="conversation terminal list"></select>
+        <label for="file-default-host">文件默认打开机器</label>
+        <select id="file-default-host" aria-describedby="file-default-host-hint"></select>
+        <p id="file-default-host-hint" class="settings-hint">聊天中的文件链接优先在这台机器上打开；不选则使用当前会话所在机器。</p>
+      </div>
+      <p id="display-settings-error" class="error" role="status"></p>
+      <button id="logout-web" class="text-button" type="button" hidden>退出网页登录</button>
+    </div>
+  </dialog>
+  <dialog id="terminal-copy-dialog" aria-labelledby="terminal-copy-title">
+    <div class="dialog-heading">
+      <h2 id="terminal-copy-title">终端文字</h2>
+      <button class="icon-button bare" type="button" data-close="terminal-copy-dialog" aria-label="关闭"><svg><use href="#i-close"/></svg></button>
+    </div>
+    <div class="dialog-body">
+      <textarea id="terminal-copy-text" aria-label="可选择的终端文字" rows="12" wrap="off" readonly></textarea>
+      <p id="terminal-copy-status" role="status"></p>
+      <div class="dialog-footer">
+        <button id="terminal-copy-confirm" class="primary" type="button" autofocus>复制</button>
+      </div>
+    </div>
+  </dialog>
+  <dialog id="file-favorites-dialog" aria-labelledby="file-favorites-title">
+    <div class="dialog-heading">
+      <h2 id="file-favorites-title">收藏文件</h2>
+      <button class="icon-button bare" type="button" data-close="file-favorites-dialog" aria-label="关闭收藏文件"><svg><use href="#i-close"/></svg></button>
+    </div>
+    <div class="dialog-body">
+      <p id="file-favorites-error" class="error" role="alert"></p>
+      <ul id="file-favorites-list" class="file-favorites-list" aria-live="polite"></ul>
+    </div>
+  </dialog>
+  <dialog id="path-open-dialog" aria-labelledby="path-open-title">
+    <div class="dialog-heading">
+      <h2 id="path-open-title">选择要打开的文件</h2>
+      <button class="icon-button bare" type="button" data-close="path-open-dialog" aria-label="关闭"><svg><use href="#i-close"/></svg></button>
+    </div>
+    <div class="dialog-body">
+      <p id="path-open-query" class="path-open-query"></p>
+      <p id="path-open-note" class="error" role="status" hidden></p>
+      <ul id="path-open-list" class="file-favorites-list" aria-live="polite"></ul>
+    </div>
+  </dialog>
+  <dialog id="folder-download-dialog" aria-labelledby="folder-download-title">
+    <div class="dialog-heading">
+      <h2 id="folder-download-title">下载文件夹</h2>
+      <button class="icon-button bare" type="button" data-close="folder-download-dialog" aria-label="关闭"><svg><use href="#i-close"/></svg></button>
+    </div>
+    <div class="dialog-body">
+      <p id="folder-download-path"></p>
+      <p id="folder-download-status" role="status"></p>
+      <div class="dialog-footer">
+        <button class="text-button" data-close="folder-download-dialog" type="button">关闭</button>
+        <a class="primary" id="folder-download-link" hidden>下载 ZIP</a>
+      </div>
+    </div>
+  </dialog>
+  <dialog id="file-mutation-dialog" aria-labelledby="file-mutation-title">
+    <div class="dialog-heading"><h2 id="file-mutation-title">文件操作</h2></div>
+    <form id="file-mutation-form" class="dialog-body">
+      <p id="file-mutation-location" class="new-markdown-directory"></p>
+      <div id="file-mutation-name-group" hidden>
+        <label for="file-mutation-name">新文件名</label>
+        <input id="file-mutation-name" maxlength="255" autocapitalize="off" autocomplete="off" spellcheck="false">
+      </div>
+      <ul id="file-mutation-paths" class="file-mutation-paths" hidden></ul>
+      <p id="file-mutation-error" class="error" role="alert"></p>
+      <div class="dialog-footer">
+        <button id="file-mutation-cancel" class="text-button" type="button" data-close="file-mutation-dialog">取消</button>
+        <button id="file-mutation-submit" class="primary" type="submit">保存</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="new-entry-dialog" aria-labelledby="new-entry-title">
+    <div class="dialog-heading">
+      <h2 id="new-entry-title">新建</h2>
+      <button class="icon-button bare" type="button" data-close="new-entry-dialog" aria-label="关闭"><svg><use href="#i-close"/></svg></button>
+    </div>
+    <form id="new-entry-form" class="dialog-body">
+      <p id="new-entry-directory" class="new-markdown-directory"></p>
+      <label for="new-entry-kind">类型</label>
+      <select id="new-entry-kind">
+        <option value="markdown">Markdown 文件</option>
+        <option value="folder">文件夹</option>
+      </select>
+      <label id="new-entry-name-label" for="new-entry-name">文件名</label>
+      <input id="new-entry-name" type="text" maxlength="255" required autofocus
+             placeholder="例如 实验记录.md" autocapitalize="off" spellcheck="false" autocomplete="off">
+      <p id="new-entry-error" class="error" role="alert"></p>
+      <div class="dialog-footer">
+        <button class="text-button" type="button" data-close="new-entry-dialog">取消</button>
+        <button id="new-entry-submit" class="primary" type="submit">创建并编辑</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="file-dialog" aria-labelledby="file-title" class="preview-dialog">
+    <div class="dialog-heading">
+      <button id="file-back" class="icon-button bare" type="button" aria-label="返回上一份文件" title="返回上一份文件" hidden><svg><use href="#i-back"/></svg></button>
+      <div class="preview-heading">
+        <h2 id="file-title">文件预览</h2>
+        <button id="file-location" type="button" title="点击或长按复制完整路径" disabled></button>
+      </div>
+      <div class="file-actions">
+        <button id="file-favorite" class="icon-button bare" type="button" aria-pressed="false" aria-label="收藏文件" title="收藏文件" hidden><svg><use href="#i-star"/></svg></button>
+        <button id="file-edit" class="icon-button bare" type="button" aria-label="编辑 Markdown" title="编辑 Markdown" hidden><svg><use href="#i-edit"/></svg></button>
+        <button id="file-refresh" class="icon-button bare" type="button" aria-label="刷新文件" title="刷新文件"><svg><use href="#i-refresh"/></svg></button>
+        <a id="file-download" class="icon-button bare" aria-label="下载原文件" title="下载原文件" hidden><svg><use href="#i-download"/></svg></a>
+        <button id="file-locate" class="icon-button bare" type="button" aria-label="在文件树中定位" title="在文件树中定位" hidden><svg><use href="#i-locate"/></svg></button>
+        <button id="file-popout" class="icon-button bare" type="button" aria-label="弹出预览窗口" title="弹出预览窗口" hidden><svg><use href="#i-popout"/></svg></button>
+        <button id="file-dock" class="secondary" type="button" hidden>收回</button>
+        <button id="file-display-settings" class="icon-button bare" type="button" aria-label="字号与显示设置" title="字号与显示设置"><svg><use href="#i-type"/></svg></button>
+        <button id="file-fullscreen" class="icon-button bare" type="button" aria-label="全屏预览" title="全屏预览"><svg><use href="#i-focus"/></svg></button>
+        <button id="file-close" class="icon-button bare" type="button" aria-label="关闭文件预览" title="关闭文件预览"><svg><use href="#i-close"/></svg></button>
+      </div>
+    </div>
+    <div id="html-toolbar" hidden>
+      <div class="view-tabs" aria-label="HTML 视图">
+        <button type="button" id="html-preview">预览</button>
+        <button type="button" id="html-source">源码</button>
+      </div>
+      <button type="button" class="secondary" id="html-run" title="在独立离线窗口运行此文件的脚本">动态预览</button>
+      <button type="button" class="text-button" id="html-browser" title="在本机默认浏览器打开临时副本" hidden>浏览器打开 ↗</button>
+      <span id="html-note" role="status"></span>
+    </div>
+    <p id="file-action-status" class="file-action-status" role="status"></p>
+    <div id="file-path-detail" class="file-path-detail" hidden>
+      <p id="file-full-path"></p>
+      <p id="file-copy-status" role="status"></p>
+    </div>
+    <div id="file-pages" class="file-pages" role="group" aria-label="PDF 阅读" hidden>
+      <select id="pdf-mode" aria-label="PDF 翻页方式">
+        <option value="vertical">连续滚动</option>
+        <option value="horizontal">左右翻页</option>
+      </select>
+      <div class="pdf-controls">
+        <button id="file-prev" type="button" aria-label="上一页" title="上一页">‹</button>
+        <input id="file-page-number" type="text" inputmode="numeric" enterkeyhint="go" autocomplete="off" maxlength="6" aria-label="跳转到页码">
+        <span id="pdf-total"></span>
+        <button id="file-next" type="button" aria-label="下一页" title="下一页">›</button>
+      </div>
+      <div class="pdf-controls">
+        <button id="pdf-minus" type="button" aria-label="缩小" title="缩小">−</button>
+        <button id="pdf-scale" type="button" aria-label="恢复 100% 缩放" title="恢复 100% 缩放">100%</button>
+        <button id="pdf-plus" type="button" aria-label="放大" title="放大">+</button>
+      </div>
+    </div>
+    <div id="markdown-toolbar" class="markdown-toolbar" hidden>
+      <button id="markdown-save" type="button" class="primary">保存</button>
+      <button id="markdown-done" type="button" class="quiet">完成编辑</button>
+      <button id="markdown-discard" type="button" class="quiet" hidden>放弃更改</button>
+      <label class="markdown-wrap"><input id="markdown-wrap" type="checkbox" checked> 自动换行</label>
+    </div>
+    <div class="preview-panes">
+      <section id="markdown-source" class="markdown-source" hidden>
+        <label class="preview-pane-label" for="markdown-source-text">Markdown 源码</label>
+        <textarea id="markdown-source-text" spellcheck="false" autocapitalize="off" wrap="soft"></textarea>
+        <div id="markdown-source-measure" aria-hidden="true"></div>
+      </section>
+      <div class="preview-rendered">
+        <p id="markdown-preview-label" class="preview-pane-label" hidden>预览</p>
+        <div id="file-body" class="file-body" tabindex="0"></div>
+      </div>
+    </div>
+  </dialog>
+  <dialog id="diagram-dialog" class="diagram-dialog" aria-labelledby="diagram-title">
+    <div class="dialog-heading">
+      <h2 id="diagram-title">Mermaid 图</h2>
+      <div class="diagram-controls">
+        <button id="diagram-smaller" class="icon-button" type="button" aria-label="缩小" title="缩小">−</button>
+        <button id="diagram-larger" class="icon-button" type="button" aria-label="放大" title="放大">+</button>
+        <button id="diagram-fit" class="secondary" type="button" autofocus>适应屏幕</button>
+        <button class="icon-button bare" type="button" data-close="diagram-dialog" aria-label="关闭全屏图"><svg><use href="#i-close"/></svg></button>
+      </div>
+    </div>
+    <div id="diagram-viewport" class="diagram-viewport">
+      <img id="diagram-image" alt="" draggable="false">
+    </div>
+  </dialog>
+  <dialog id="anchor-dialog" aria-labelledby="anchor-title">
+    <div class="dialog-heading"><h2 id="anchor-title">我的输入</h2><button class="icon-button bare" data-close="anchor-dialog" aria-label="关闭"><svg><use href="#i-close"/></svg></button></div>
+    <div class="dialog-body anchor-body">
+      <div class="anchor-toolbar">
+        <div class="search"><svg><use href="#i-search"/></svg><input id="anchor-search" type="search" placeholder="搜索你的消息或命令" aria-label="搜索我的输入"></div>
+        <button id="anchor-favorites" class="quiet" type="button" aria-pressed="false" disabled><svg><use href="#i-star"/></svg>收藏</button>
+      </div>
+      <p id="anchor-favorite-error" class="error" role="status" hidden></p>
+      <div id="anchor-entries" class="anchor-entries"></div>
+    </div>
+  </dialog>
+  <dialog id="folders" aria-labelledby="folders-title">
+    <div class="dialog-heading"><h2 id="folders-title">选择工作目录</h2><button class="icon-button bare" data-close="folders" aria-label="关闭"><svg><use href="#i-close"/></svg></button></div>
+    <div class="dialog-body folder-dialog">
+      <form id="go-path" class="control-row"><input id="path-input" aria-label="工作目录路径" aria-controls="folder-entries" autocomplete="off" spellcheck="false" autocapitalize="none" placeholder="输入路径或目录前缀"><button class="secondary" type="submit">打开</button></form>
+      <div class="folder-tools"><button id="up" class="quiet" type="button">上一级</button><button id="home" class="quiet" type="button">主目录</button><label><input id="hidden-folders" type="checkbox"> 显示隐藏目录</label></div>
+      <div id="folder-entries" class="folder-entries" aria-live="polite"></div>
+      <p id="folder-error" class="error" aria-live="polite"></p>
+    </div>
+    <div class="dialog-footer"><button class="text-button" data-close="folders" type="button">取消</button><button id="choose-directory" class="primary" type="button">使用此目录</button></div>
+  </dialog>
+  <dialog id="rename-dialog" aria-labelledby="rename-heading">
+    <div class="dialog-heading"><h2 id="rename-heading">重命名会话</h2><button class="icon-button bare" type="button" data-close="rename-dialog" aria-label="关闭"><svg><use href="#i-close"/></svg></button></div>
+    <form id="rename-form" class="dialog-body">
+      <label id="rename-label" for="rename-input">会话名称</label>
+      <input id="rename-input" maxlength="160" required autofocus>
+      <p id="rename-error" class="error" aria-live="polite"></p>
+      <div class="dialog-footer">
+        <button class="text-button" type="button" data-close="rename-dialog">取消</button>
+        <button id="rename-submit" class="primary" type="submit">保存</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="goal-dialog" aria-labelledby="goal-heading">
+    <div class="dialog-heading"><h2 id="goal-heading">设置 Codex 目标</h2><button class="icon-button bare" type="button" data-close="goal-dialog" aria-label="关闭"><svg><use href="#i-close"/></svg></button></div>
+    <form id="goal-form" class="dialog-body">
+      <label for="goal-input">目标内容</label>
+      <textarea id="goal-input" rows="5" required autofocus></textarea>
+      <p id="goal-error" class="error" role="alert"></p>
+      <div class="dialog-footer">
+        <button class="text-button" type="button" data-close="goal-dialog">取消</button>
+        <button id="goal-submit" class="primary" type="submit">发送目标</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="trash-confirm" aria-labelledby="trash-title">
+    <div class="dialog-heading"><h2 id="trash-title">删除会话</h2><button class="icon-button bare" data-close="trash-confirm" aria-label="关闭"><svg><use href="#i-close"/></svg></button></div>
+    <div class="dialog-body">
+      <p id="trash-target"></p>
+      <p class="session-path" id="trash-location"></p>
+      <p id="trash-summary">会话将移入工作台回收站，可随时恢复。</p>
+      <label id="trash-consent" hidden><input id="trash-checked" type="checkbox"> 我确认结束并删除此终端</label>
+      <p id="trash-error" class="error" role="status"></p>
+    </div>
+    <div class="dialog-footer">
+      <button class="text-button" data-close="trash-confirm" type="button">取消</button>
+      <button id="trash-review" class="secondary" type="button">继续</button>
+      <button id="trash-submit" class="danger" type="button" disabled hidden>移入回收站</button>
+    </div>
+  </dialog>
+  <dialog id="trash-dialog" aria-labelledby="trash-list-title">
+    <div class="dialog-heading"><h2 id="trash-list-title">回收站</h2><button class="icon-button bare" data-close="trash-dialog" aria-label="关闭"><svg><use href="#i-close"/></svg></button></div>
+    <div class="dialog-body">
+      <p id="trash-host" class="session-path"></p>
+      <div id="trash-list" class="trash-list" aria-live="polite"></div>
+    </div>
+  </dialog>
+</body>
+</html>

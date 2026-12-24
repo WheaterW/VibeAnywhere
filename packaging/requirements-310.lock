@@ -1,0 +1,4 @@
+# CPython 3.10 needs async-timeout and the last compatible multidict.
+-r requirements-shared.lock
+multidict==7.1.0 --hash=sha256:d9ef29cfd98e17085b4f91bba8fa1570bec6787d5c52ce653ed33a58785585d0
+async-timeout==5.0.1 --hash=sha256:39e3809566ff85354557ec2398b55e096c8364bacac9405a7a1fa429e77fe76c

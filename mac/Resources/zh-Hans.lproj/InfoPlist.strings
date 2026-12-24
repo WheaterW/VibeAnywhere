@@ -1,0 +1,1 @@
+"NSLocalNetworkUsageDescription" = "扫码时接收同一局域网中手机的 SSH 公钥，经过你的确认后为目标主机授权。";

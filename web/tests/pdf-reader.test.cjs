@@ -1,0 +1,106 @@
+const {test} = require("node:test");
+const assert = require("node:assert/strict");
+const {readFileSync} = require("node:fs");
+const {join} = require("node:path");
+const vm = require("./workspace-vm.cjs");
+
+const source = readFileSync(join(__dirname, "../static/pdf-reader.js"), "utf8");
+
+function reader(api) {
+  const controls = {};
+  const $ = id => controls[id] ??= {classList: {contains: () => false}};
+  const context = {document: {}, $, clearTimeout, setTimeout, api};
+  const Reader = vm.runInNewContext(source + "\nPdfReader", context);
+  const view = Object.create(Reader.prototype);
+  Object.assign(view, {
+    count: 1000, file: {page: 1}, sheets: new Map(), zoom: 1, ratio: 1.5,
+    horizontal: false, track: {style: {}}, requests: 0, abort: new AbortController(), pendingPages: new Map(),
+    ratios: new Map([[3, .5]]), heights: new Float64Array(1002),
+    body: {clientWidth: 360, clientHeight: 600, classList: {toggle() {}}, scrollTop: 0, scrollLeft: 0},
+  });
+  for (let n = 1; n <= 1001; n++) view.heights[n] = 1.5 * (n - 1) - (n > 3 ? 1 : 0);
+  view.sheet = page => {
+    if (!view.sheets.has(page)) {
+      const node = {style: {}, remove() {}};
+      view.sheets.set(page, {page, node, paper: {style: {}}, ready: true});
+    }
+    return view.sheets.get(page);
+  };
+  return view;
+}
+
+test("mixed page sizes, jump boundaries and large document window", () => {
+  const view = reader();
+  view.go(3);
+  assert.equal(view.file.page, 3);
+  assert.equal(view.pageTop(4) - view.pageTop(3), 190);
+  view.go(771);
+  assert.equal(view.file.page, 771);
+  assert.ok(view.sheets.size <= 5);
+  assert.ok(!view.sheets.has(3));
+  view.go(1100);
+  assert.equal(view.file.page, 1000);
+  view.go(0);
+  assert.equal(view.file.page, 1);
+});
+
+test("pinch, mode switch and resize preserve the page and focal point", () => {
+  const view = reader();
+  view.go(9);
+  const point = view.anchor(165, 210);
+  view.scale(2.1, point, 165, 210);
+  const zoomed = view.anchor(165, 210);
+  assert.ok(Math.abs(point.x - zoomed.x) < .001);
+  assert.ok(Math.abs(point.y - zoomed.y) < .001);
+  const center = view.anchor();
+  view.horizontal = true;
+  view.layout(center);
+  assert.equal(view.file.page, 9);
+  assert.equal(view.body.scrollLeft, 8 * 360);
+  const switched = view.anchor();
+  view.horizontal = false;
+  view.body.clientWidth = 680;
+  view.layout(switched);
+  assert.equal(view.file.page, 9);
+  assert.ok(Math.abs(view.anchor().y - center.y) < .001);
+  clearTimeout(view.detailTimer);
+});
+
+test("the visible page loads first, with standard resolution before HD", () => {
+  const view = reader();
+  view.go(14);
+  view.detailPage = 14;
+  for (const sheet of view.sheets.values()) sheet.ready = false;
+  const loads = [];
+  view.load = (sheet, detail) => { loads.push([sheet.page, detail]); view.requests++; };
+  view.pump();
+  assert.equal(loads.length, 2);
+  assert.deepEqual(loads[0], [14, false]);
+  view.requests = 0;
+  view.sheets.get(14).ready = true;
+  view.pump();
+  assert.deepEqual(loads[2], [14, true]);
+});
+
+test("revisiting an unmounted page reuses its rendered data and keeps HD separate", async () => {
+  const requests = [];
+  const view = reader(async (_, {params}) => {
+    requests.push([params.page, Boolean(params.detail)]);
+    return {revision: "original", image: params.detail ? "hd" : "standard"};
+  });
+  Object.assign(view.file, {host: "fixture", path: "/paper.pdf", revision: "original"});
+  view.go(9);
+  const oldSheet = view.sheets.get(9);
+  assert.deepEqual(await Promise.all([view.pageData(9, false), view.pageData(9, false)]), ["standard", "standard"]);
+  assert.equal(await view.pageData(9, true), "hd");
+  view.go(30);
+  assert.ok(!view.sheets.has(9));
+  view.go(9);
+  assert.notEqual(view.sheets.get(9), oldSheet);
+  assert.equal(await view.pageData(9, false), "standard");
+  assert.equal(await view.pageData(9, true), "hd");
+  assert.deepEqual(requests, [[9, false], [9, true]]);
+  view.file.revision = "replacement";
+  await assert.rejects(view.pageData(9, false), /文件已更新/);
+  assert.deepEqual(requests, [[9, false], [9, true], [9, false]]);
+});

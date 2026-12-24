@@ -1,0 +1,84 @@
+name: Tests
+on: [push, pull_request]
+permissions:
+  contents: read
+
+jobs:
+  workbench:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: python scripts/check-docs.py
+      - run: sudo apt-get update && sudo apt-get install -y poppler-utils tmux
+      - run: >-
+          python -m pip install --only-binary=:all: --require-hashes -r packaging/requirements.lock
+      - run: npm ci --prefix packaging --ignore-scripts --no-audit
+      - run: node --test web/tests/*.test.cjs
+      - run: python -B -m unittest discover -s web/tests -v
+      - run: python -B -m unittest discover -s remote/tests -v
+      - run: bash scripts/build-remote.sh
+      - run: cd dist/remote && sha256sum -c SHA256SUMS
+      - uses: actions/setup-python@v5
+        with:
+          python-version: |
+            3.10
+            3.11
+            3.12
+            3.13
+            3.14
+      - name: Check offline installation and loopback service
+        run: |
+          for minor in 10 11 12 13 14; do
+            python3.$minor -IB scripts/test-remote-bundle.py
+          done
+
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: command -v rg || brew install ripgrep
+      - run: bash mac/build.sh --test-ssh-config
+      - run: bash scripts/build-remote.sh && bash mac/build.sh
+
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Prepare SDK and pinned SSH library
+        run: |
+          export ANDROID_SDK_ROOT="$ANDROID_HOME"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-35' 'build-tools;35.0.1'
+          echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT" >> "$GITHUB_ENV"
+          echo "JSCH_JAR=$RUNNER_TEMP/jsch.jar" >> "$GITHUB_ENV"
+          echo "APK_SIGNING_DIR=$RUNNER_TEMP/signing" >> "$GITHUB_ENV"
+          curl --fail --silent --show-error --retry 2 -o "$RUNNER_TEMP/jsch.jar" \
+            https://repo.maven.apache.org/maven2/com/github/mwiede/jsch/2.28.8/jsch-2.28.8.jar
+      - run: bash android/tests/run.sh
+      - run: bash android/tests/run-qr.sh
+      - run: bash android/tests/run-import.sh
+      - run: bash android/build.sh

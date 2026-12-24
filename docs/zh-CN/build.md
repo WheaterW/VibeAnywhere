@@ -1,0 +1,100 @@
+# 构建与测试
+
+[English](../en/build.md) · [快速上手](quickstart.md) · [架构](architecture.md) · [贡献指南（英文）](../../CONTRIBUTING.md)
+
+安装 Mac 客户端请直接下载[通用版 ZIP](quickstart.md#macos)。以下命令供开发者在仓库根目录执行。仅改文档时，运行 `python3.12 scripts/check-docs.py` 即可。
+
+## 工作台与 Linux 服务
+
+准备 CPython 3.12、Node.js 24、npm、Bash、tmux 和 Poppler 的 `pdfinfo`、`pdftoppm`。测试使用虚构数据和本地套接字，无需 SSH 账号或模型密钥。
+
+```bash
+python3.12 -m venv .build/test-env
+source .build/test-env/bin/activate
+if [ "$(uname -s)" = Darwin ]; then
+  python -m pip install aiohttp==3.14.5
+else
+  python -m pip install --only-binary=:all: --require-hashes -r packaging/requirements.lock
+fi
+npm ci --prefix packaging --ignore-scripts --no-audit
+node --test web/tests/*.test.cjs
+python -B -m unittest discover -s web/tests -v
+python -B -m unittest discover -s remote/tests -v
+```
+
+锁文件覆盖 Linux x86_64 和 aarch64。在 macOS 上，上面的命令会单独安装 aiohttp。检查测试结果中是否有跳过的项目。
+
+<a id="linux"></a>
+## 单独构建 Linux 服务
+
+在装有 Bash、Node.js 24、npm、Python 3.10–3.14、pip 和 `shasum` 的电脑上运行 `bash scripts/build-remote.sh`，然后从 `dist/remote` [手动安装](quickstart.md#manual)。构建 Mac 客户端时，下面第一条命令已包含这一步。
+
+以上开发示例使用 3.12。Linux 服务包包含 3.12 的原生加速依赖和其他受支持版本的通用依赖。打包后运行 `python3.11 -IB scripts/test-remote-bundle.py` 可验证离线安装、状态接口和首页，也可换成其他受支持的版本。
+
+## macOS
+
+开发客户端需要 macOS 14 或更高版本、Xcode Command Line Tools、Node.js 24、npm、Python 3.10–3.14、pip 和 ripgrep。首次构建需要访问 npm 和 PyPI。
+
+```bash
+bash scripts/build-remote.sh
+bash mac/build.sh --remote-dir "$PWD/dist/remote"
+open "dist/mac/Vibe Anywhere.app"
+```
+
+运行 `bash mac/build.sh --test-ssh-config` 测试配置、恢复和配对。若要实测登录和续期，将 `VIBE_TEST_SSH_HOST` 设为已获授权的 SSH 别名。测试默认使用服务端口 18765，可用 `VIBE_TEST_SSH_PORT` 修改。测试不会接入终端会话。
+
+## Android
+
+使用 JDK 17、Android SDK Platform 35、Build Tools 35.0.1 和 Bash。把 `ANDROID_SDK_ROOT` 设为本机 SDK 路径。示例从 Maven Central 下载 JSch，脚本会获取其他缺失的 JAR 并核对摘要。
+
+```bash
+mkdir -p .build
+export JSCH_JAR="$PWD/.build/jsch-2.28.8.jar"
+curl -fL https://repo.maven.apache.org/maven2/com/github/mwiede/jsch/2.28.8/jsch-2.28.8.jar -o "$JSCH_JAR"
+bash android/tests/run.sh
+bash android/tests/run-qr.sh
+bash android/tests/run-import.sh
+bash android/build.sh
+```
+
+产物在 `android/dist/`。可用 `BCPROV_JAR`、`ZXING_JAR`、`ANDROID_JSON_JAR` 指向本地依赖。首次构建默认在 `android/.signing/` 生成测试密钥。请私下备份并保管签名材料。覆盖安装需要同一签名。
+
+## 打包测试版
+
+在 Mac 上准备好两端构建环境。妥善保管 Android 签名目录，使用全新的输出路径。Mac 测试版默认使用本地签名。如需 Developer ID 签名和公证，参阅 [Mac 分发指南](../../mac/RELEASE.md)。
+
+```bash
+version=$(node -p "require('./packaging/package.json').version")
+export VIBE_REMOTE_OUTPUT="$PWD/dist/remote-$version"
+export VIBE_ANYWHERE_MAC_OUTPUT="$PWD/dist/mac-$version"
+bash scripts/build-remote.sh
+bash mac/build.sh --remote-dir "$VIBE_REMOTE_OUTPUT"
+bash android/build.sh
+bash scripts/package-client-beta.sh "$VIBE_ANYWHERE_MAC_OUTPUT/Vibe Anywhere.app" "$VIBE_REMOTE_OUTPUT"
+(cd "dist/clients-$version" && shasum -a 256 -c SHA256SUMS)
+```
+
+真机测试包括 Wi-Fi 与移动网络切换、锁屏 10 秒、5 分钟和 30 分钟，以及多会话过夜。Mac 上还要测试睡眠唤醒、切换 VPN 和多个预览窗口。记录恢复时间、隧道重建和页面重载次数，并核对草稿和终端是否回到原来的标签。
+
+## 签名与发布
+
+维护者在已审核、已提交的干净版本中完成上面的打包，再执行以下步骤。需要 OpenSSL 3、Python 3.12 和 Android SDK。`packaging/update.json` 只保存仓库名与验证公钥，随两个客户端一起构建。发布附件 `update.json` 由脚本生成，签名覆盖仓库、版本及两个客户端的构建号、大小和 SHA-256。请区分这两个文件。
+
+独立分发的分支应在构建前更换仓库名和公钥。首次用 `(umask 077 && mkdir -p .signing && test ! -e .signing/ota-ed25519.pem && openssl genpkey -algorithm ED25519 -out .signing/ota-ed25519.pem)` 生成自己的密钥，将私钥保存在 `.signing/ota-ed25519.pem`，权限设为 `0600`。`publicKey` 使用 Ed25519 原始 32 字节公钥的 Base64。私钥和 Android 签名目录需离线备份。后续版本沿用原密钥并递增两端构建号。
+
+```bash
+set -e
+version=$(node -p "require('./packaging/package.json').version")
+folder="$PWD/dist/clients-$version"
+test -z "$(git status --porcelain)"
+git archive --format=zip --prefix=VibeAnywhere/ -o "$folder/vibe-anywhere-$version-source.zip" HEAD
+(cd dist && zip -X "$folder/vibe-anywhere-$version-remote.zip" "remote-$version"/{bootstrap.py,server.tar.gz,SHA256SUMS})
+python3.12 scripts/sign-update.py "$folder"
+python3.12 scripts/sign-update.py "$folder" --verify
+export VIBE_TEST_RELEASE_DIR="$folder"
+bash mac/build.sh --test-ssh-config
+bash android/tests/run-import.sh
+(cd "$folder" && shasum -a 256 *.apk *.zip update.json > SHA256SUMS && shasum -a 256 -c SHA256SUMS)
+```
+
+这些命令只生成本地文件。验收后，用 `v0.2.0-beta.24` 这样的标签创建 GitHub Release 草稿，勾选预发布。上传该目录下的 Mac ZIP、Android APK、Linux 服务 ZIP、源码 ZIP、`update.json` 和 `SHA256SUMS`，核对无误再发布。每次修复使用新版本和新标签。

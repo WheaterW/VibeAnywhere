@@ -1,0 +1,298 @@
+const {test} = require("node:test");
+const assert = require("node:assert/strict");
+const {readFileSync} = require("node:fs");
+const {join} = require("node:path");
+const vm = require("./workspace-vm.cjs");
+
+const source = readFileSync(join(__dirname, "../static/preview.js"), "utf8");
+const origin = "http://127.0.0.1:18765";
+
+function preview(globals = {}) {
+  return vm.runInNewContext(source + "\n({FilePreview, localFileLink, collectMarkdownAnchors, jumpMarkdown, markdownImageSource, readReportSource})", {
+    URL, URLSearchParams, location: new URL(origin), clearTimeout,
+    ...globals,
+    window: {marked: {Marked: class { use() {} }}, focus() {}, ...globals.window},
+  });
+}
+
+test("Markdown images resolve against the document and filter unsafe URLs", () => {
+  const {markdownImageSource} = preview();
+  const context = {host: "local", cwd: "/notes/week"};
+  const relative = new URL(markdownImageSource("../figures/结果%20图.svg", context), origin);
+  assert.equal(relative.pathname, "/api/file-image");
+  assert.equal(relative.searchParams.get("path"), "../figures/结果 图.svg");
+  assert.equal(relative.searchParams.get("cwd"), context.cwd);
+  assert.equal(markdownImageSource("https://example.org/chart.webp", context), "https://example.org/chart.webp");
+  for (const raw of ["javascript:alert(1)", "https://user:token@example.org/a.png", "file://host/a.png",
+    "data:image/svg+xml,%3Csvg%3E", "//example.org/a.png"]) {
+    assert.equal(markdownImageSource(raw, context), null);
+  }
+});
+
+test("named Markdown anchors resolve within the target document", () => {
+  const {localFileLink, collectMarkdownAnchors, jumpMarkdown} = preview();
+  const file = localFileLink("docs/design/弹性可靠推理总体设计.md#inputs");
+  assert.equal(file.path, "docs/design/弹性可靠推理总体设计.md");
+
+  function marker(attributes) {
+    const props = new Map(Object.entries(attributes));
+    return {
+      tagName: "A", classList: {add() {}},
+      getAttribute: key => props.get(key) ?? null,
+      removeAttribute: key => props.delete(key),
+      scrollIntoView() { this.visits = (this.visits || 0) + 1; },
+    };
+  }
+  const explicit = marker({id: "inputs"});
+  const legacy = marker({name: "旧书签"});
+  const other = marker({id: "inputs"});
+  const document = () => ({dataset: {}, querySelector: () => null, querySelectorAll: () => []});
+  const first = document(), second = document();
+  collectMarkdownAnchors(first, {querySelectorAll: () => [explicit, legacy]});
+  collectMarkdownAnchors(second, {querySelectorAll: () => [other]});
+  jumpMarkdown(first, file.fragment);
+  jumpMarkdown(first, encodeURIComponent("旧书签"));
+  assert.equal(explicit.visits, 1);
+  assert.equal(legacy.visits, 1);
+  assert.equal(other.visits, undefined);
+  assert.equal(explicit.getAttribute("id"), null);
+  assert.equal(legacy.getAttribute("name"), null);
+  jumpMarkdown(second, file.fragment);
+  assert.equal(other.visits, 1);
+});
+
+test("Markdown file links and in-page fragments locate their one-based source line", () => {
+  const {localFileLink, jumpMarkdown} = preview();
+  const target = localFileLink("file:///root/夜间实验明细.md#L159");
+  assert.equal(target.path, "/root/夜间实验明细.md");
+  assert.equal(target.line, 159);
+
+  function block(start, span) {
+    const classes = new Set(["markdown-source-block"]);
+    return {
+      dataset: {sourceLine: start, sourceSpan: span},
+      classList: {add: name => classes.add(name), remove: name => classes.delete(name),
+        contains: name => classes.has(name)},
+      scrollIntoView() { this.visits = (this.visits || 0) + 1; },
+    };
+  }
+
+  const first = block(0, 1), preceding = block(156, 2), section = block(158, 1), last = block(160, 3);
+  const heading = {textContent: "第六节", scrollIntoView() { this.focused = true; }};
+  const container = {dataset: {sourceLines: 163}, children: [first, preceding, section, last],
+    querySelector: name => container.children.find(item => item.classList.contains(name.slice(1))),
+    querySelectorAll: () => [heading]};
+  jumpMarkdown(container, target.fragment);
+  assert.equal(section.visits, 1);
+  assert.equal(preceding.visits, undefined);
+  assert.equal(container.querySelector(".markdown-line-target"), section);
+  jumpMarkdown(container, "L160"); // Empty source line before the last visible block.
+  assert.equal(container.querySelector(".markdown-line-target"), last);
+  jumpMarkdown(container, "L164");
+  assert.equal(last.visits, 1);
+  jumpMarkdown(container, encodeURIComponent("第六节"));
+  assert.equal(heading.focused, true);
+  assert.equal(container.querySelector(".markdown-line-target"), undefined);
+});
+
+test("pop-out waits for the matching window and returns its current file and reading position", () => {
+  const {FilePreview: previewWindow} = preview({MarkdownEditor: {allowLeave: () => true}});
+  const messages = [];
+  const popup = {postMessage: (data, targetOrigin) => messages.push({data, targetOrigin})};
+  const sent = {target: {path: "/draft.md"}, host: "local", position: {top: 80}};
+  const returned = {target: {path: "/draft.md"}, host: "local", position: {top: 460}};
+  previewWindow.current = {};
+  previewWindow.popup = {window: popup, current: previewWindow.current};
+  previewWindow.windowState = () => sent;
+  let mainClosed = false;
+  previewWindow.close = () => { mainClosed = true; };
+  let reopened;
+  previewWindow.open = (target, context, link, state) => { reopened = state; };
+
+  previewWindow.previewMessage({source: popup, origin: "https://example.org", data: {preview: "ready"}});
+  assert.equal(mainClosed, false);
+  previewWindow.previewMessage({source: popup, origin, data: {preview: "ready"}});
+  assert.equal(mainClosed, true);
+  assert.equal(messages[0].targetOrigin, origin);
+  assert.equal(messages[0].data.state, sent);
+
+  previewWindow.previewMessage({source: popup, origin, data: {preview: "dock", state: returned}});
+  assert.equal(reopened, returned);
+  assert.equal(messages[1].data.preview, "docked");
+  assert.equal(previewWindow.popup, null);
+});
+
+test("image preview loads bytes through the authenticated image endpoint and handles failures", () => {
+  const nodes = {"file-body": {replaceChildren(node) { this.child = node; }, scrollTop: 0, scrollLeft: 0}};
+  const created = [];
+  const element = (tag, css, text) => {
+    const node = {tagName: tag.toUpperCase(), className: css || "", textContent: text ?? "",
+      children: [], listeners: {}, isConnected: true,
+      setAttribute(key, value) { this[key] = value; },
+      addEventListener(name, listener) { (this.listeners[name] ||= []).push(listener); },
+      append(...items) { this.children.push(...items); }};
+    created.push(node);
+    return node;
+  };
+  const {FilePreview} = preview({$: id => nodes[id] ??= {}, element});
+  const current = FilePreview.current = {kind: "image", host: "local", cwd: "/tmp",
+    path: "/tmp/图表.png", revision: "rev1"};
+  let status = null;
+  FilePreview.downloadStatus = (text, error) => { status = {text, error}; };
+  FilePreview.showImage(current);
+  const [stage, image] = created;
+  assert.equal(stage.className, "preview-image-stage");
+  assert.equal(nodes["file-body"].child, stage);
+  assert.equal(image.className, "preview-image-file");
+  assert.equal(image.alt, "图表.png");
+  assert.equal(image.decoding, "async");
+  assert.equal(image.referrerPolicy, "no-referrer");
+  const src = new URL(image.src, origin);
+  assert.equal(src.pathname, "/api/file-image");
+  assert.equal(src.searchParams.get("host"), "local");
+  assert.equal(src.searchParams.get("path"), "/tmp/图表.png");
+  assert.equal(src.searchParams.get("cwd"), "/tmp");
+  assert.equal(src.searchParams.get("v"), "rev1");
+  image.naturalWidth = 640;
+  image.naturalHeight = 360;
+  image.listeners.load[0]();
+  assert.equal(status.text, "640 × 360");
+  image.listeners.error[0]();
+  assert.equal(status.error, true);
+  assert.match(nodes["file-body"].child.textContent, /图片无法显示/);
+});
+
+test("image file preview kind avoids the text renderer", async () => {
+  const {FilePreview} = preview({
+    api: async () => ({kind: "image", path: "/tmp/chart.png", revision: "r1", size: 12}),
+    $: () => ({}),
+  });
+  const current = FilePreview.current = {target: {path: "chart.png"}, host: "local", cwd: "/tmp"};
+  let shown = null;
+  FilePreview.isCurrent = () => true;
+  FilePreview.setLoading = () => {};
+  FilePreview.updateHeading = () => {};
+  FilePreview.closePdf = () => {};
+  FilePreview.showImage = value => { shown = value; };
+  await FilePreview.read(current);
+  assert.equal(current.kind, "image");
+  assert.equal(current.path, "/tmp/chart.png");
+  assert.equal(current.revision, "r1");
+  assert.equal(current.text, undefined);
+  assert.equal(shown, current);
+});
+
+test("streamed HTML checks the file revision, length, encoding and request lifetime", async () => {
+  const path = "/报告 + 1.htm";
+  const signal = new AbortController().signal;
+  let bytes = Buffer.from("\ufeff<h1>报告</h1>");
+  const {readReportSource} = preview({TextDecoder, fetch: async (url, options) => {
+    const target = new URL(url, origin);
+    assert.equal(target.origin + target.pathname, origin + "/api/file-download");
+    assert.equal(target.searchParams.get("path"), path);
+    assert.equal(target.searchParams.get("host"), "local");
+    assert.equal(options.redirect, "error");
+    assert.equal(options.signal, signal);
+    return new Response(bytes, {headers: {"Content-Length": String(bytes.length), ETag: '"rev1"'}});
+  }});
+  const read = fields => readReportSource({path, revision: "rev1", size: bytes.length, ...fields}, "local", signal);
+  assert.equal(await read(), "<h1>报告</h1>");
+  await assert.rejects(read({revision: "rev2"}), /刷新/);
+  await assert.rejects(read({size: 42}), /刷新/);
+  for (bytes of [Buffer.from([255]), Buffer.from([0])]) assert.equal(await read(), null);
+});
+
+test("oversized HTML offers explicit native browser handoff only for HTML and only on click", () => {
+  let button;
+  const paths = [];
+  const {FilePreview} = preview({
+    window: {webkit: {messageHandlers: {browserHTMLFile: {postMessage: path => paths.push(path)}}}},
+    element: () => ({addEventListener(name, fn) { this[name] = fn; }}),
+    $: () => ({append(node) { button = node; }}),
+  });
+  FilePreview.message = () => {};
+  FilePreview.unavailable({path: "/bad.js", message: "", large_html: true});
+  FilePreview.unavailable({path: "/invalid.htm", message: ""});
+  assert.equal(button, undefined);
+  FilePreview.unavailable({path: "/报告 + 1.HTML", message: "", large_html: true});
+  assert.deepEqual(paths, []);
+  button.click();
+  assert.deepEqual(paths, ["/报告 + 1.HTML"]);
+});
+
+test("HTML preview uses an opaque scriptless frame and can switch to the original source", () => {
+  const nodes = {};
+  const attrs = {};
+  const body = {
+    classList: {toggle: (name, value) => { body[name] = value; }},
+    replaceChildren: node => { body.frame = node; },
+  };
+  nodes["file-body"] = body;
+  const {FilePreview} = preview({
+    $: id => nodes[id] ??= {setAttribute(key, value) { this[key] = value; }},
+    document: {createElement(tag) {
+      assert.equal(tag, "iframe");
+      return {setAttribute(key, value) { attrs[key] = value; }};
+    }},
+  });
+  const current = FilePreview.current = {kind: "html", target: {line: 8},
+    htmlText: "<script>unsafe()</script>", pageHtml: {markup: "<p>safe</p>", missing: 1}};
+  FilePreview.showHtml(false);
+  assert.equal(attrs.sandbox, "");
+  assert.equal(body.frame.referrerPolicy, "no-referrer");
+  assert.equal(body.frame.srcdoc, current.pageHtml.markup);
+  assert.equal(body["html-page"], true);
+  assert.match(nodes["html-note"].textContent, /1 项资源未加载/);
+  const source = [];
+  FilePreview.showText = (...args) => source.push(args);
+  FilePreview.showHtml(true);
+  assert.equal(body["html-page"], false);
+  assert.equal(nodes["html-source"]["aria-pressed"], "true");
+  current.pageHtml = null;
+  FilePreview.showHtml(false);
+  assert.equal(nodes["html-preview"].disabled, true);
+  assert.deepEqual(source, [[current.htmlText, 8], [current.htmlText, 8]]);
+  FilePreview.current = {kind: "markdown"};
+  FilePreview.htmlControls();
+  assert.equal(nodes["html-toolbar"].hidden, true);
+});
+
+test("dynamic HTML requires an explicit native viewer and drops superseded requests", async () => {
+  const nodes = {"file-dialog": {open: true}, "html-run": {}, "html-note": {}, "file-action-status": {}};
+  const calls = [];
+  const head = {prepend(meta) { this.policy = meta.content; }};
+  const root = {
+    innerHTML: "",
+    get outerHTML() { return this.innerHTML; },
+    querySelectorAll() { return []; },
+    querySelector() { return head; },
+  };
+  const globals = {
+    $: id => nodes[id], Blob, AbortController,
+    document: {implementation: {createHTMLDocument() {
+      return {documentElement: root, createElement: () => ({})};
+    }}},
+  };
+  const current = {kind: "html", host: "local", path: "/a/report.html", htmlText: "<script>chart()</script>"};
+  for (const window of [
+    {webkit: {messageHandlers: {interactiveHTML: {postMessage: html => calls.push(html)}}}},
+    {workspaceNative: {interactiveHTML: html => calls.push(html)}},
+  ]) {
+    const {FilePreview} = preview({...globals, window});
+    FilePreview.current = {...current};
+    FilePreview.htmlControls = () => { nodes["html-run"].disabled = false; };
+    await FilePreview.runHtml();
+    assert.match(head.policy, /default-src 'none'/);
+    assert.match(head.policy, /script-src 'unsafe-inline' data:/);
+    assert.equal(calls.pop(), "<!doctype html>" + current.htmlText);
+    const superseded = FilePreview.runHtml();
+    FilePreview.request++;
+    await superseded;
+    assert.equal(calls.length, 0);
+    nodes["html-run"].disabled = false;
+  }
+  const {FilePreview} = preview(globals);
+  FilePreview.current = current;
+  await FilePreview.runHtml();
+  assert.match(nodes["file-action-status"].textContent, /更新 Mac 或 Android/);
+});

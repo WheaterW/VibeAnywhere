@@ -1,0 +1,142 @@
+# Quickstart
+
+[Home](../../README.en.md) · [简体中文](../zh-CN/quickstart.md) · [Features](features.md)
+
+**First check that you can log in to your own Linux server over SSH.** Vibe Anywhere is a remote client. Your code, coding agents, and terminal sessions live on the server. For a first test, run `pwd` in a regular terminal and reconnect to it. You can do this without a model account.
+
+- **With a Mac**, check the host requirements below and let the [macOS client](#macos) install the service. Pair Android afterward if desired.
+- **With Android only**, use a computer with SSH to [install the service manually](#manual), then [add your phone](#android).
+
+<a id="language"></a>
+## Choose a language
+
+The default is **System default**. Chinese system locales use Simplified Chinese. Other locales use English. You can also choose **English** or **简体中文**.
+
+- **Mac**　Press `⌘,`, choose **Vibe Anywhere → Settings… → Language**, and select **OK**.
+- **Android**　Open **Settings → Language**.
+- **Connected workspace**　Open **Display & input → Language**. On mobile, open the **⋯** menu first.
+
+Each device saves its own choice for all hosts in that client. Switching languages keeps your session and draft. Messages, agent replies, terminal output, and files stay in their original language.
+
+**Upgrading from an earlier release?** The Linux service serves the workspace UI. Save open files, update the service for each target account using the latest [Mac client](#macos) or [manual package](#manual), and reopen the workspace.
+
+## Linux
+
+**For direct access over the internet**, you need the server’s public IP address, SSH port, and a login account. Test from the network you plan to use. Replace `203.0.113.10`, `22`, and `dev` below with the public IP address, SSH port, and username. Verify the host fingerprint on first connection.
+
+```bash
+ssh -p 22 dev@203.0.113.10 pwd
+```
+
+If the command prints a directory on the server, such as `/home/dev`, SSH login worked.
+
+**If the server only has a private IP address**, connect directly on the same private network. When away, you can use an SSH jump host with a public IP address and access to the server. Android supports one jump host. QR pairing sets up and authorizes the device. Your phone still needs to reach the server or jump host over mobile data.
+
+The following steps use `dev-linux` as the SSH alias. Substitute an existing alias if you have one. To set up a direct connection, add this example to `~/.ssh/config` on your computer, using the connection details you just verified.
+
+```sshconfig
+Host dev-linux
+    HostName 203.0.113.10
+    User dev
+    Port 22
+```
+
+Use an ordinary account you control. An authorized device can read and write files and run commands as this user.
+
+| Component | Requirements |
+| --- | --- |
+| Host | Linux x86_64 or aarch64, glibc 2.28+, Bash, tmux, and a working systemd user manager |
+| Runtime | CPython 3.10–3.14 with `venv`, `sqlite3`, `ssl` and `zlib`. The bundle includes offline pip. If no compatible interpreter is found, the Mac client can provision 3.12 from GitHub on supported hosts with your confirmation |
+| Optional features | Phone enrollment needs `ssh-keygen`. PDF preview needs Poppler's `pdfinfo` and `pdftoppm`. Install and sign in to the CLIs you want under the remote account |
+
+The Mac client requires noninteractive key login. Test with `ssh -o BatchMode=yes dev-linux true`. It should exit successfully without prompting. The workspace service lives under `~/.vibe-anywhere/` on the server and listens only on `127.0.0.1`. The client reaches it over SSH. Keep the workspace port private.
+
+## macOS
+
+**Install the universal ZIP on macOS 14 or later.** One download supports Apple silicon and Intel. The beta uses an ad hoc signature and has not been notarized by Apple. It includes the Linux service bundle.
+
+Get `vibe-anywhere-0.2.0-beta.24-macos-universal.zip` from the maintainer or the project’s release assets. With the ZIP in Downloads, run this command in Terminal.
+
+```bash
+shasum -a 256 "$HOME/Downloads/vibe-anywhere-0.2.0-beta.24-macos-universal.zip"
+```
+
+Compare the result with the entry for that ZIP in the trusted release’s `SHA256SUMS`. Stop if they differ. Quit any older copy, unzip the archive, drag `Vibe Anywhere.app` into Applications, and open it.
+
+If macOS blocks the first launch because it cannot verify the developer, run the following **only for the trusted app you just checked**. It verifies the local signature, removes the quarantine attribute from this app only, and opens it. Stop if the signature check fails or macOS reports malware. You can also use [Apple’s Open Anyway instructions](https://support.apple.com/guide/mac-help/mh40616/mac).
+
+```bash
+app="/Applications/Vibe Anywhere.app"
+codesign --verify --strict --all-architectures "$app" &&
+  xattr -dr com.apple.quarantine "$app" &&
+  open "$app"
+```
+
+### Connect to a server
+
+1. Pick your verified alias in **Choose SSH host**. Check the account and host, approve the installation, and wait for the session list. Save open files before upgrading an existing service.
+2. Choose **Working directory → Use this directory**. Select **New terminal** and run `pwd`. Check the directory, disconnect, then reconnect to the same entry under **Terminal**. Run `exit` when you want to end the shell.
+3. If your server needs a proxy or custom startup function, [configure the agents](features.md#agent-settings) first. Select Codex, Claude Code, or AGY in the same directory. You can also open existing CLI history from the list.
+
+## Android
+
+Use Android 9+ with an updated system WebView. Install a matching APK or [build one](build.md#android). Your phone needs a network path to the host or jump host.
+
+On your home screen, look for **Anywhere** with the **VA** icon. Inside the app, the full name is **Vibe Anywhere**.
+
+**QR pairing.** On a shared LAN that permits device-to-device connections, select **Pair phone** on Mac and **Scan QR code** on Android. Verify host fingerprints, then tap **Save and request access**. Compare the eight-digit code and phone key fingerprint on both screens before selecting **Authorize host** on Mac. The QR code expires in two minutes. Keep it private.
+
+**Manual setup.** Under **Settings → Connections → Add manually**, enter the account, address, port, and verified host public key. Tap **Authorize** and run the generated command where indicated, on the computer with the alias or under the target account. Authorize the phone's public key separately on any jump host. See [pairing and revocation](android.md).
+
+Once connected, [configure agents](features.md#agent-settings) under **⋯ → Display & input**, open a saved session, or repeat the terminal test in step 2 above.
+
+<a id="updates"></a>
+## Client updates
+
+For your first install, get the ZIP or APK from [GitHub Releases](https://github.com/WheaterW/VibeAnywhere/releases), compare its digest with `SHA256SUMS`, and follow the steps above. The app checks in the background at launch by default. You can connect immediately. Beta clients see new betas as well as stable releases. Stable clients see stable releases only.
+
+- **Mac**　Choose **Vibe Anywhere → Check for Updates…** to check manually. You can turn off startup checks in **Settings…**. Confirm the download, hide the window, and use the same menu to see progress. After verification, reveal the ZIP in Finder, unzip it, quit the old app, and replace it in Applications.
+- **Android**　Go to **Settings → Version & updates** to check or turn off automatic checks. Devices with a custom SSH update source keep that choice. Select GitHub Releases to switch back. Confirm the download, collapse the progress bar if needed, and approve the upgrade in the system installer.
+
+For GitHub downloads, both clients verify the signed manifest, file size, and SHA-256 digest. If the request times out, retry or download manually from the release page. Stop if verification fails. Upgrade each server's workspace service separately when prompted.
+
+<a id="manual"></a>
+## Manual Linux installation
+
+Skip this if the Mac client already installed the service. On a computer with SSH access, download `vibe-anywhere-0.2.0-beta.24-remote.zip` and verify its digest against `SHA256SUMS` from the trusted release. Extract it, open a terminal in `remote-0.2.0-beta.24`, and check that the three files below are present before uploading. Developers can run the same commands from a [locally built](build.md#linux) `dist/remote` directory.
+
+```bash
+ssh dev-linux 'mkdir -p ~/vibe-remote'
+scp bootstrap.py server.tar.gz SHA256SUMS dev-linux:vibe-remote/
+ssh dev-linux
+```
+
+Run the remaining commands **on the Linux host as the target user**. Check that both files pass verification and `canInstall` is `true`. Before the first installation, `installed` and `healthy` can both be `false`.
+
+Use a compatible interpreter in place of `python3` if needed, for example `python3.11`. The installer also checks versioned interpreters on PATH and in `/usr/bin`, `/usr/local/bin` and `~/.local/bin`.
+
+```bash
+cd ~/vibe-remote
+sha256sum -c SHA256SUMS
+python3 bootstrap.py doctor
+```
+
+```bash
+sha256sum -c SHA256SUMS && python3 bootstrap.py install server.tar.gz "$(awk '$2 == "server.tar.gz" {print $1}' SHA256SUMS)"
+python3 bootstrap.py status
+```
+
+Check for `healthy: true` and compare `version` with the [source version](../../packaging/package.json). Continue with [Android](#android).
+
+## Troubleshooting
+
+| Symptom | First check |
+| --- | --- |
+| SSH fails or a host key changes | Check the same alias and identity in a system terminal. Verify any new fingerprint with the administrator, including the jump host |
+| Android connects on Wi-Fi but times out on mobile data | Check whether the saved address only works on your LAN. Verify that you can reach the public IP address and SSH port from outside, or configure a reachable jump host |
+| `canInstall` is `false` | Read `issues`. Check `systemctl --user status` as the target user |
+| Blank workspace or dropped connection | Try **Check and recover**. If needed, run `~/.vibe-anywhere/bin/vibe-anywhere status` on the host |
+| Missing or disabled agent button | Check **Display & input → Visible agents**. Run `command -v codex`, `command -v claude`, or `command -v agy` in the remote shell |
+| Old UI after updating the client | The host serves the workspace. Check each target account's version and upgrade via Mac or the manual steps above |
+
+To restore a previous installation, save your work and run `~/.vibe-anywhere/bin/vibe-anywhere rollback` on the host. Upgrades and rollbacks briefly interrupt connections.

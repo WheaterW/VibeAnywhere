@@ -1,0 +1,89 @@
+"""Create the offline-signed GitHub Releases update.json without publishing anything."""
+import argparse
+import base64
+import hashlib
+import json
+import os
+from pathlib import Path
+import plistlib
+import re
+import subprocess
+import tempfile
+import xml.etree.ElementTree as ET
+import zipfile
+
+ROOT = Path(__file__).resolve().parents[1]
+CONFIG = ROOT / "packaging/update.json"
+
+
+def package(path, build):
+    size = path.stat().st_size
+    if not 0 < size <= (64 if path.suffix == ".apk" else 128) * 1024 * 1024:
+        raise SystemExit(f"Unexpected release size: {path.name}")
+    return {"build": int(build), "size": size, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+
+
+def read_metadata(folder):
+    version = json.loads((ROOT / "packaging/package.json").read_bytes())["version"]
+    if not re.fullmatch(r"\d{1,4}\.\d{1,4}\.\d{1,4}(-beta\.[1-9]\d{0,8})?", version, flags=re.ASCII):
+        raise SystemExit("Expected X.Y.Z or X.Y.Z-beta.N")
+    prefix = f"vibe-anywhere-{version}"
+    mac = folder / f"{prefix}-macos-universal.zip"
+    apk = folder / f"{prefix}-android.apk"
+    config = CONFIG.read_bytes()
+    with zipfile.ZipFile(mac) as app, zipfile.ZipFile(apk) as android:
+        plist = plistlib.loads(app.read("Vibe Anywhere.app/Contents/Info.plist"))
+        if (app.read("Vibe Anywhere.app/Contents/Resources/update.json") != config
+                or android.read("assets/update.json") != config):
+            raise SystemExit("Rebuild both clients with the same update settings")
+        if plist["VibeClientVersion"] != version or plist["CFBundleIdentifier"] != "app.vibeanywhere.standalone.mac":
+            raise SystemExit("Mac identity mismatch")
+    tools = Path(os.environ["ANDROID_SDK_ROOT"]) / "build-tools/35.0.1"
+    subprocess.run([tools / "apksigner", "verify", apk], check=True)
+    info = subprocess.check_output([tools / "aapt2", "dump", "badging", apk], text=True).splitlines()[0]
+    manifest = ET.parse(ROOT / "android/app/src/main/AndroidManifest.xml").getroot()
+    code = manifest.get("{http://schemas.android.com/apk/res/android}versionCode")
+    if not info.startswith(f"package: name='app.vibeanywhere.android' versionCode='{code}' versionName='{version}'"):
+        raise SystemExit("Android identity mismatch")
+    config = json.loads(config)
+    payload = {"schema": 1, "repository": config["repository"], "version": version,
+               "macos": package(mac, plist["CFBundleVersion"]), "android": package(apk, code)}
+    return config, json.dumps(payload, separators=(",", ":"), sort_keys=True).encode()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("folder", type=Path)
+    parser.add_argument("--key", type=Path, default=ROOT / ".signing/ota-ed25519.pem")
+    parser.add_argument("--verify", action="store_true", help="Verify against the pinned public key only")
+    args = parser.parse_args()
+    config, payload = read_metadata(args.folder)
+    target = args.folder / "update.json"
+    key = base64.b64decode(config["publicKey"], validate=True)
+    if len(key) != 32:
+        raise SystemExit("Invalid public key")
+    with tempfile.TemporaryDirectory() as temp:
+        msg, sig, pub = [Path(temp) / n for n in ("release", "signature", "public.der")]
+        pub.write_bytes(bytes.fromhex("302a300506032b6570032100") + key)
+        msg.write_bytes(payload)
+        if args.verify:
+            envelope = json.loads(target.read_bytes())
+            if base64.b64decode(envelope["payload"], validate=True) != payload:
+                raise SystemExit("Release files do not match update.json")
+            sig.write_bytes(base64.b64decode(envelope["signature"], validate=True))
+        else:
+            if args.key.stat().st_mode & 0o077:
+                raise SystemExit("Use private permissions (0600) for the release signing key")
+            subprocess.run(["openssl", "pkeyutl", "-sign", "-rawin", "-inkey", args.key,
+                            "-in", msg, "-out", sig], check=True)
+        subprocess.run(["openssl", "pkeyutl", "-verify", "-rawin", "-pubin", "-keyform", "DER",
+                        "-inkey", pub, "-in", msg, "-sigfile", sig], check=True)
+        if not args.verify:
+            envelope = {"payload": base64.b64encode(payload).decode(),
+                        "signature": base64.b64encode(sig.read_bytes()).decode()}
+            target.write_text(json.dumps(envelope, separators=(",", ":")) + "\n", encoding="ascii")
+    print(target)
+
+
+if __name__ == "__main__":
+    main()

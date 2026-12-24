@@ -1,0 +1,1946 @@
+import AppKit
+import Network
+import WebKit
+
+@MainActor
+private final class DownloadMeter {
+    let row: NSStackView
+    let title: NSTextField
+    private let status = NSTextField(labelWithString: L("正在连接…"))
+    private let sizes = NSTextField(labelWithString: "")
+    private let bar = NSProgressIndicator()
+    private let formatter = ByteCountFormatter()
+    private var timer: Timer?
+    private var received: Int64 = 0
+    private var total: Int64 = -1
+    private var lastByteAt = ProcessInfo.processInfo.systemUptime
+    private var message = L("正在下载…")
+    private var awaitingResponse = true
+
+    init(name: String) {
+        title = NSTextField(labelWithString: name)
+        title.lineBreakMode = .byTruncatingMiddle
+        title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        title.toolTip = name
+        status.textColor = .secondaryLabelColor
+        sizes.textColor = .secondaryLabelColor
+        sizes.font = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
+        bar.style = .bar
+        bar.controlSize = .small
+        bar.maxValue = 1
+        bar.setAccessibilityLabel(L("文件下载进度"))
+        formatter.countStyle = .file
+        formatter.allowsNonnumericFormatting = false
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        row = NSStackView(views: [title, spacer, status, bar, sizes])
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.edgeInsets = NSEdgeInsets(top: 7, left: 14, bottom: 7, right: 12)
+        row.spacing = 10
+        bar.widthAnchor.constraint(equalToConstant: 124).isActive = true
+        bar.startAnimation(nil)
+        render()
+    }
+
+    func watch(_ progress: Progress, resuming: Bool) {
+        timer?.invalidate()
+        let tick = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.sample(progress, resuming: resuming) }
+        }
+        timer = tick
+        RunLoop.main.add(tick, forMode: .common)
+    }
+
+    func receiving(total bytes: Int64, offset: Int64, message: String) {
+        total = bytes
+        received = offset
+        self.message = message
+        awaitingResponse = false
+        lastByteAt = ProcessInfo.processInfo.systemUptime
+        status.stringValue = message
+        render()
+    }
+
+    func reconnecting() {
+        stop()
+        awaitingResponse = true
+        status.stringValue = L("正在重连…")
+    }
+
+    func completed(_ message: String, size: Int64?) {
+        stop()
+        if let size {
+            total = size
+            received = size
+            render()
+        } else {
+            bar.isHidden = true
+            status.textColor = .systemRed
+        }
+        status.stringValue = message
+    }
+
+    private func sample(_ progress: Progress, resuming: Bool) {
+        let announced = progress.totalUnitCount
+        let completed = progress.completedUnitCount
+        let now = ProcessInfo.processInfo.systemUptime
+        if awaitingResponse {
+            guard resuming, announced > 0, completed > 0 else { return }
+            receiving(total: max(total, announced), offset: received, message: L("正在续传…"))
+        }
+        if announced > 0 {
+            total = max(total, announced)
+            // WebKit may report the remaining range or the full file length.
+            let actual = min(total, max(0, completed) + (resuming ? total - announced : 0))
+            if actual > received {
+                received = actual
+                lastByteAt = now
+                render()
+            }
+        }
+        status.stringValue = now - lastByteAt >= 6 ? L("等待传输数据…") : message
+    }
+
+    private func render() {
+        sizes.stringValue = formatter.string(fromByteCount: received) + " / " +
+            (total < 0 ? L("未知大小") : formatter.string(fromByteCount: total))
+        if bar.isIndeterminate != (total < 0) {
+            bar.isIndeterminate = total < 0
+            if total < 0 { bar.startAnimation(nil) } else { bar.stopAnimation(nil) }
+        }
+        if total >= 0 { bar.doubleValue = total == 0 ? 1 : Double(received) / Double(total) }
+    }
+
+    private func stop() {
+        timer?.invalidate()
+        timer = nil
+    }
+}
+
+private struct UpgradeOffer {
+    let attempt: UUID
+    let bundle: RemoteBundle
+    let installed: String
+    let port: Int
+}
+
+@MainActor
+final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandler {
+    private struct DownloadTransfer {
+        let request: URLRequest
+        let meter: DownloadMeter
+        let openHTML: Bool
+        var attempt = 0
+        var staging: URL?
+        var destination: URL?
+        var expectedSize: Int64?
+        var active: WKDownload?
+
+        func cleanup() {
+            if let staging { try? FileManager.default.removeItem(at: staging) }
+        }
+    }
+
+    private var restoringOnLaunch = false
+    private var startupHost: String?
+    private var hostButton: NSButton!
+    private var phoneButton: NSButton!
+    private var phoneRequest: Task<Void, Never>?
+    private var phoneEnrollment: PhoneEnrollment?
+    private var command: SSHCommand?
+    private var installation: Task<Void, Never>?
+    private var activeHost: String?
+    private var remotePort: Int?
+    private var connectionID = UUID()
+    private weak var app: WorkbenchApp?
+    private(set) var window: NSWindow!
+    private(set) var assignedHost: String?
+    private let tabIndicator = NSImageView()
+    private var content: NSView!
+    private var status: NSTextField!
+    private var connectButton: NSButton!
+    private var refreshButton: NSButton!
+    private var connectionBar: NSStackView!
+    private var connectionDivider: NSBox!
+    private let downloadList = NSStackView()
+    private var downloadsBelowBar: NSLayoutConstraint!
+    private var downloadsAtTop: NSLayoutConstraint!
+    private var connectionBarButton: NSButton!
+    private var connectionBarCollapsed = UserDefaults.standard.bool(forKey: "connectionBarCollapsed")
+    private var focusLayout = false
+    private var placeholder: NSStackView!
+    private var placeholderInfo: NSTextField!
+    private var placeholderChoose: NSButton!
+    private weak var loadedTunnel: SSHTunnel?
+    private var tunnel: SSHTunnel?
+    private var web: WKWebView?
+    private var previewWindow: NSWindow?
+    private let interactivePreview = InteractivePreview()
+    private var previewWeb: WKWebView?
+    private var origin: URL?
+    private var downloads: [ObjectIdentifier: DownloadTransfer] = [:]
+    private var snapshot: [String: Any]?
+    private var reconnect: DispatchWorkItem?
+    private var recovery = Recovery()
+    private var check: Task<Void, Never>?
+    private var lastVerified: Date?
+    private var tunnelRebuilds = 0
+    private var pageReloads = 0
+    private var pageLoaded = false
+    var pendingFileOpen: [String: Any]?
+    private var infoRequest: UUID?
+    private var pageRecoveryNeeded = false
+    private var pageRetries = 0
+    private var snapshotRevision = 0
+    private var backgroundSnapshot: [String: Any]?
+    private var expiryCheck: DispatchWorkItem?
+    private let network = NWPathMonitor()
+    private var networkRoute: String?
+    private(set) var tabReport: [[String: Any]] = []
+    private(set) var tabHostLabel = ""
+    private(set) var hasPinnedTabs = false
+
+    var hostAlias: String? { activeHost ?? assignedHost }
+
+    init(app: WorkbenchApp) {
+        self.app = app
+        super.init()
+        let width: CGFloat = 1140
+        let height: CGFloat = 760
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: height),
+                          styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                          backing: .buffered, defer: false)
+        window.title = "Vibe Anywhere"
+        window.tabbingMode = .preferred
+        window.tabbingIdentifier = "vibe-anywhere.hosts"
+        window.isReleasedWhenClosed = false
+        window.delegate = self
+        window.minSize = NSSize(width: 620, height: 420)
+        window.center()
+        window.contentView = buildWindow()
+        addConnectionBarControl()
+        tabIndicator.image = NSImage(systemSymbolName: "circle.fill", accessibilityDescription: nil)
+        tabIndicator.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 8, weight: .medium)
+        window.tab.accessoryView = tabIndicator
+        tabIndicator.widthAnchor.constraint(equalToConstant: 12).isActive = true
+        tabIndicator.heightAnchor.constraint(equalToConstant: 12).isActive = true
+        network.pathUpdateHandler = { [weak self] path in
+            let route = path.status == .satisfied
+                ? path.availableInterfaces.filter { path.usesInterfaceType($0.type) }
+                    .map { $0.name }.sorted().joined(separator: ",")
+                : "offline"
+            DispatchQueue.main.async { self?.pathChanged(route) }
+        }
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(didWake(_:)),
+            name: NSWorkspace.didWakeNotification, object: nil)
+        network.start(queue: DispatchQueue(label: "vibe-anywhere.network"))
+        updateConnectionStatus(L("尚未选择 SSH 主机"))
+    }
+
+    func show() {
+        window.tabGroup?.selectedWindow = window
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    func openHost(_ host: String, restoring: Bool = false) {
+        guard assignedHost == nil || assignedHost == host else { return }
+        assignedHost = host
+        window.title = "Vibe Anywhere · \(host)"
+        window.tab.title = host
+        if activeHost == nil { beginConnection(host, restoring: restoring) }
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        if refreshButton.isEnabled, let activeHost {
+            app?.preferences.rememberHost(activeHost)
+        }
+        seedSharedLayoutIfNeeded()
+    }
+
+    func windowDidResignKey(_ notification: Notification) {
+        guard let browser = web, reconnect == nil, !browser.isLoading else { return }
+        capture(browser, background: true)
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        if let closing = notification.object as? NSWindow, closing === previewWindow {
+            previewWeb?.uiDelegate = nil
+            previewWeb?.navigationDelegate = nil
+            previewWeb = nil
+            previewWindow = nil
+            return
+        }
+        shutdown()
+        app?.closed(self)
+    }
+
+    func shutdown() {
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
+        network.cancel()
+        interactivePreview.cleanUp()
+        disconnect()
+    }
+
+    private func buildWindow() -> NSView {
+        let root = NSView()
+        status = NSTextField(labelWithString: L("未连接"))
+        status.textColor = .secondaryLabelColor
+        status.lineBreakMode = .byTruncatingTail
+        status.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        status.setAccessibilityIdentifier("connection-status")
+        connectButton = NSButton(title: L("连接"), target: self, action: #selector(toggleConnection))
+        refreshButton = NSButton(title: L("刷新"), target: self, action: #selector(reloadPage))
+        refreshButton.isEnabled = false
+        hostButton = NSButton(title: L("SSH 主机…"), target: self, action: #selector(chooseHost))
+        phoneButton = NSButton(title: L("手机扫码"), target: self, action: #selector(showPhoneCode))
+        phoneButton.image = NSImage(systemSymbolName: "qrcode", accessibilityDescription: nil)
+        phoneButton.imagePosition = .imageLeading
+        phoneButton.toolTip = L("用 Android 扫码添加当前 SSH 连接")
+
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        let mark = NSImageView()
+        mark.image = NSImage(systemSymbolName: "terminal.fill", accessibilityDescription: nil)
+        mark.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 19, weight: .medium)
+        mark.contentTintColor = .controlAccentColor
+        let bar = NSStackView(views: [mark, status, spacer, phoneButton, hostButton, refreshButton, connectButton])
+        bar.orientation = .horizontal
+        bar.alignment = .centerY
+        bar.spacing = 8
+        bar.translatesAutoresizingMaskIntoConstraints = false
+
+        let divider = NSBox()
+        divider.boxType = .separator
+        divider.translatesAutoresizingMaskIntoConstraints = false
+        content = NSView()
+        content.wantsLayer = true
+        content.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+        content.translatesAutoresizingMaskIntoConstraints = false
+        connectionBar = bar
+        connectionDivider = divider
+        downloadList.orientation = .vertical
+        downloadList.alignment = .leading
+        downloadList.spacing = 0
+        downloadList.translatesAutoresizingMaskIntoConstraints = false
+        downloadsBelowBar = downloadList.topAnchor.constraint(equalTo: divider.bottomAnchor)
+        downloadsAtTop = downloadList.topAnchor.constraint(equalTo: root.topAnchor)
+        [bar, divider, downloadList, content].forEach { root.addSubview($0) }
+        NSLayoutConstraint.activate([
+            bar.topAnchor.constraint(equalTo: root.topAnchor),
+            bar.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 15),
+            bar.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -12),
+            bar.heightAnchor.constraint(equalToConstant: 40),
+            divider.topAnchor.constraint(equalTo: bar.bottomAnchor),
+            divider.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            divider.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            downloadsBelowBar,
+            downloadList.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            downloadList.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            content.topAnchor.constraint(equalTo: downloadList.bottomAnchor),
+            content.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            content.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            content.bottomAnchor.constraint(equalTo: root.bottomAnchor)
+        ])
+
+        let logo = NSImageView()
+        logo.image = NSImage(systemSymbolName: "terminal", accessibilityDescription: nil)
+        logo.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 31, weight: .medium)
+        logo.contentTintColor = .controlAccentColor
+        let heading = NSTextField(labelWithString: "Vibe Anywhere")
+        heading.font = .systemFont(ofSize: 23, weight: .semibold)
+        let info = NSTextField(labelWithString: L("选择 SSH 主机，打开远端会话与文件。"))
+        info.textColor = .secondaryLabelColor
+        let choose = NSButton(title: L("选择 SSH 主机…"), target: self, action: #selector(chooseHost))
+        choose.bezelStyle = .rounded
+        placeholderInfo = info
+        placeholderChoose = choose
+        placeholder = NSStackView(views: [logo, heading, info, choose])
+        placeholder.orientation = .vertical
+        placeholder.alignment = .centerX
+        placeholder.spacing = 12
+        placeholder.translatesAutoresizingMaskIntoConstraints = false
+        content.addSubview(placeholder)
+        NSLayoutConstraint.activate([
+            placeholder.centerXAnchor.constraint(equalTo: content.centerXAnchor),
+            placeholder.centerYAnchor.constraint(equalTo: content.centerYAnchor)
+        ])
+        return root
+    }
+
+    private func addConnectionBarControl() {
+        let accessory = NSTitlebarAccessoryViewController()
+        accessory.layoutAttribute = .right
+        connectionBarButton = NSButton(title: L("收起连接栏"), target: self, action: #selector(toggleConnectionBar))
+        connectionBarButton.bezelStyle = .inline
+        connectionBarButton.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        connectionBarButton.frame = NSRect(x: 4, y: 2, width: 142, height: 22)
+        accessory.view = NSView(frame: NSRect(x: 0, y: 0, width: 154, height: 26))
+        accessory.view.addSubview(connectionBarButton)
+        window.addTitlebarAccessoryViewController(accessory)
+        updateConnectionBar()
+    }
+
+    private func updateConnectionBar() {
+        let available = refreshButton.isEnabled
+        let hidden = available && (connectionBarCollapsed || focusLayout)
+        connectionBar.isHidden = hidden
+        connectionDivider.isHidden = hidden
+        if hidden {
+            downloadsBelowBar.isActive = false
+            downloadsAtTop.isActive = true
+        } else {
+            downloadsAtTop.isActive = false
+            downloadsBelowBar.isActive = true
+        }
+        connectionBarButton.title = hidden ? L("展开连接栏") : L("收起连接栏")
+        connectionBarButton.isEnabled = available && !focusLayout
+    }
+
+    @objc private func toggleConnectionBar() {
+        connectionBarCollapsed.toggle()
+        UserDefaults.standard.set(connectionBarCollapsed, forKey: "connectionBarCollapsed")
+        updateConnectionBar()
+    }
+
+    @objc func chooseHost() {
+        presentHostPicker(forPhone: false)
+    }
+
+    @objc func showPhoneCode() {
+        guard window.attachedSheet == nil, phoneEnrollment == nil, phoneRequest == nil else { return }
+        if let host = assignedHost {
+            preparePhoneCode(host)
+        } else {
+            presentHostPicker(forPhone: true)
+        }
+    }
+
+    private func presentHostPicker(forPhone: Bool, failure: String? = nil) {
+        guard window.attachedSheet == nil, phoneEnrollment == nil, phoneRequest == nil, let app else { return }
+        let dialog = NSAlert()
+        dialog.messageText = forPhone ? L("选择要添加到手机的主机") : L("选择 SSH 主机")
+        dialog.informativeText = forPhone ? L("选择 Mac 已核验过的主机，无需先连接。") : L("从 SSH 配置选择主机，也可以手动输入别名。")
+        if let failure {
+            dialog.informativeText = L("%@\n可重试或选择其他主机。", failure)
+        }
+        dialog.addButton(withTitle: forPhone ? L("生成二维码") : L("打开"))
+        if !forPhone { dialog.addButton(withTitle: L("手机扫码")) }
+        dialog.addButton(withTitle: L("取消")).keyEquivalent = "\u{1B}"
+        let field = NSComboBox(frame: NSRect(x: 0, y: 0, width: 320, height: 26))
+        field.placeholderString = L("SSH Host 别名")
+        let recent = SSHConfigAliases.suggestions(recent: app.recentHosts, configured: [])
+        field.addItems(withObjectValues: recent)
+        field.stringValue = assignedHost == nil ? app.preferences.lastHost ?? "" : ""
+        field.completes = true
+        field.setAccessibilityLabel(L("SSH 主机别名"))
+        let discoveryStatus = NSTextField(labelWithString: L("正在读取 SSH 配置…"))
+        discoveryStatus.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        discoveryStatus.textColor = .secondaryLabelColor
+        let accessory = NSView(frame: NSRect(x: 0, y: 0, width: 320, height: 52))
+        field.frame.origin.y = 24
+        discoveryStatus.frame = NSRect(x: 2, y: 0, width: 318, height: 18)
+        accessory.addSubview(field)
+        accessory.addSubview(discoveryStatus)
+        dialog.accessoryView = accessory
+        dialog.window.initialFirstResponder = field
+        let discovery = Task.detached(priority: .userInitiated) {
+            SSHConfigAliases(home: FileManager.default.homeDirectoryForCurrentUser,
+                             systemConfig: URL(fileURLWithPath: "/etc/ssh/ssh_config"),
+                             environment: ProcessInfo.processInfo.environment).read(override: SSHHost.configurationOverride)
+        }
+        Task { [weak field, weak discoveryStatus] in
+            let configured = await discovery.value
+            if let field {
+                let suggestions = SSHConfigAliases.suggestions(recent: recent, configured: configured)
+                field.addItems(withObjectValues: Array(suggestions.dropFirst(recent.count)))
+            }
+            discoveryStatus?.stringValue = configured.isEmpty
+                ? L("未找到可列出的 SSH 别名，可手动输入。")
+                : L("已从 SSH 配置发现 %@ 个主机别名。", configured.count)
+        }
+        dialog.beginSheetModal(for: window) { [weak self, weak app] response in
+            guard let self, let app, response == .alertFirstButtonReturn ||
+                    (!forPhone && response == .alertSecondButtonReturn) else { return }
+            let export = forPhone || response == .alertSecondButtonReturn
+            let host = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard SSHHost.valid(host) else {
+                self.showHostError(forPhone: export)
+                return
+            }
+            if export { self.preparePhoneCode(host) }
+            else { app.open(host, from: self) }
+        }
+    }
+
+    private func showHostError(forPhone: Bool) {
+        let warning = NSAlert()
+        warning.messageText = L("SSH 别名格式无效")
+        warning.informativeText = L("别名应以字母或数字开头，可包含半角字母、数字、点、连字符或下划线。")
+        warning.addButton(withTitle: L("重新输入"))
+        warning.beginSheetModal(for: window) { [weak self] _ in
+            DispatchQueue.main.async { self?.presentHostPicker(forPhone: forPhone) }
+        }
+    }
+
+    private func preparePhoneCode(_ alias: String) {
+        phoneButton.isEnabled = false
+        phoneButton.title = L("正在读取…")
+        let work = Task.detached(priority: .userInitiated) {
+            let profile = try PhoneConfiguration.load(alias: alias)
+            return (profile, try profile.payload())
+        }
+        phoneRequest = Task { [weak self] in
+            let result = await work.result
+            guard !Task.isCancelled, let self else { return }
+            self.finishPhoneRequest()
+            guard self.window.isVisible, self.window.attachedSheet == nil else { return }
+            switch result {
+            case .success(let (profile, text)):
+                let enrollment = PhoneEnrollment(window: self.window, profile: profile, text: text)
+                self.phoneEnrollment = enrollment
+                enrollment.finished = { [weak self] in self?.phoneEnrollment = nil }
+                let path = self.network.currentPath
+                let names = path.availableInterfaces.filter { path.usesInterfaceType($0.type) }.map(\.name)
+                enrollment.start(address: PhoneLAN.address(preferred: names))
+            case .failure(let error):
+                let alert = NSAlert()
+                alert.messageText = L("无法生成 %@ 的连接配置", alias)
+                alert.informativeText = error.localizedDescription
+                alert.addButton(withTitle: L("确定"))
+                alert.beginSheetModal(for: self.window, completionHandler: nil)
+            }
+        }
+    }
+
+    private func finishPhoneRequest() {
+        phoneRequest = nil
+        phoneButton.isEnabled = true
+        phoneButton.title = L("手机扫码")
+    }
+
+    private func updateConnectionStatus(_ message: String) {
+        status.stringValue = message.replacingOccurrences(of: "\n", with: " · ")
+        status.toolTip = message
+        window.tab.toolTip = message
+        let connected = !recovery.offline && recovery.misses == 0 && refreshButton.isEnabled && tunnel?.isLive == true && reconnect == nil
+        tabIndicator.contentTintColor = connected ? .systemGreen : .tertiaryLabelColor
+        tabIndicator.setAccessibilityLabel(connected ? L("SSH 已连接") : L("SSH 未连接"))
+    }
+
+    private func beginConnection(_ host: String, restoring: Bool) {
+        disconnect()
+        restoringOnLaunch = restoring
+        startupHost = restoring ? host : nil
+        activeHost = host
+        do {
+            let bundle = try RemoteBundle()
+            if let port = app?.preferences.endpointPort(for: host, version: bundle.version) {
+                remotePort = port
+                connect(cachedBundle: bundle)
+            } else {
+                probeRemote(host: host, bundle: bundle)
+            }
+        } catch {
+            connectionFailed(error.localizedDescription)
+        }
+    }
+
+    private func probeRemote(host: String, bundle: RemoteBundle) {
+        let attemptID = connectionID
+        connectButton.title = L("取消连接")
+        updateConnectionStatus(L("正在检查 SSH 主机 · %@", host))
+        do {
+            let input = try FileHandle(forReadingFrom: bundle.bootstrap)
+            let attempt = SSHCommand(host: host, command: RemotePython.probe, input: input)
+            command = attempt
+            attempt.onFailure = { [weak self] error in
+                guard let self, self.connectionID == attemptID else { return }
+                self.connectionFailed(error)
+            }
+            attempt.onResponse = { [weak self] data in
+                guard let self, self.connectionID == attemptID else { return }
+                self.command = nil
+                guard let report = try? JSONDecoder().decode(RemoteStatus.self, from: data) else {
+                    self.connectionFailed(L("无法读取远端检查结果"))
+                    return
+                }
+                self.useRemoteStatus(report, bundle: bundle, host: host, attemptID: attemptID)
+            }
+            try attempt.start(timeout: 24)
+        } catch {
+            connectionFailed(error.localizedDescription)
+        }
+    }
+
+    private func useRemoteStatus(_ report: RemoteStatus, bundle: RemoteBundle, host: String, attemptID: UUID) {
+        let installedVersion = report.version.flatMap(RemoteVersion.init)
+        let healthy = report.installed && report.healthy && report.protocolVersion == 1
+        if healthy, let port = report.port, report.canInstall != false,
+           let installedVersion, installedVersion < bundle.release {
+            if startupHost == host {
+                updateConnectionStatus(L("等待统一确认更新 · %@", host))
+                app?.checked(host, offer: UpgradeOffer(attempt: attemptID, bundle: bundle,
+                                                       installed: report.version ?? "", port: port))
+            } else {
+                confirmUpgrade(bundle, installed: report.version ?? "", port: port, host: host, attemptID: attemptID)
+            }
+            return
+        }
+        finishStartup()
+        if healthy, let port = report.port {
+            remotePort = port
+            connect()
+        } else if report.canInstall == false {
+            let pythonOnly = !report.issues.isEmpty && report.issues.allSatisfy {
+                $0.hasPrefix("远端需要 CPython") || $0.hasPrefix("远端 Python 缺少 ")
+            }
+            if report.canProvidePython == true, pythonOnly {
+                confirmPythonInstallation(bundle, report: report, host: host, attemptID: attemptID)
+            } else {
+                explainMissingRequirements(report.issues, host: host)
+            }
+        } else if report.installed && (installedVersion.map { bundle.release < $0 } ?? true) {
+            connectionFailed(L("已有远端组件未通过检查。请使用与远端版本匹配的客户端检查或修复。"))
+        } else {
+            confirmInstallation(bundle, report: report, host: host, attemptID: attemptID)
+        }
+    }
+
+    fileprivate func startUpgrade(_ offer: UpgradeOffer, host: String, response: NSApplication.ModalResponse) {
+        guard connectionID == offer.attempt, startupHost == host else {
+            app?.finishedUpgrade(host)
+            return
+        }
+        switch response {
+        case .alertFirstButtonReturn:
+            install(offer.bundle, host: host, attemptID: connectionID)
+        case .alertSecondButtonReturn:
+            finishStartup()
+            remotePort = offer.port
+            connect()
+        default:
+            disconnect(L("已取消连接 · %@", host))
+        }
+    }
+
+    private func finishStartup() {
+        guard let host = startupHost else { return }
+        startupHost = nil
+        app?.finishedUpgrade(host)
+    }
+
+    private func confirmUpgrade(_ bundle: RemoteBundle, installed: String, port: Int, host: String, attemptID: UUID) {
+        let dialog = NSAlert()
+        dialog.messageText = L("独立工作台有可用更新")
+        dialog.informativeText = L("%@ 当前使用 %@。更新到 %@ 会短暂重启远端工作台服务。", host, installed, bundle.version)
+        dialog.addButton(withTitle: L("更新并连接"))
+        dialog.addButton(withTitle: L("继续使用现有版本"))
+        dialog.addButton(withTitle: L("取消"))
+        updateConnectionStatus(L("等待确认更新 · %@", host))
+        dialog.beginSheetModal(for: window) { [weak self] response in
+            guard let self, self.connectionID == attemptID else { return }
+            switch response {
+            case .alertFirstButtonReturn:
+                self.install(bundle, host: host, attemptID: attemptID)
+            case .alertSecondButtonReturn:
+                self.remotePort = port
+                self.connect()
+            default:
+                self.disconnect(L("已取消连接 · %@", host))
+            }
+        }
+    }
+
+    // A host without a supported interpreter can download the pinned standalone build first.
+    private func confirmPythonInstallation(_ bundle: RemoteBundle, report: RemoteStatus, host: String, attemptID: UUID) {
+        let dialog = NSAlert()
+        dialog.messageText = L("为远端主机准备 Python 3.12")
+        dialog.informativeText = L("目标主机 %@ 没有可用的 CPython 3.10–3.14（%@）。\n继续连接会先下载 Astral python-build-standalone 的 CPython 3.12 独立包（约 31 MB），校验 SHA-256 后解压到该账号的 ~/.vibe-anywhere/python/，再安装 Vibe Anywhere 远端组件。不需要 sudo，目标主机需要能访问 GitHub。", host, report.issues.prefix(4).map(AppLanguage.diagnostic).joined(separator: AppLanguage.english ? ", " : "；"))
+        dialog.addButton(withTitle: L("下载并安装"))
+        dialog.addButton(withTitle: L("取消"))
+        updateConnectionStatus(L("等待确认 · %@", host))
+        dialog.beginSheetModal(for: window) { [weak self] response in
+            guard let self, self.connectionID == attemptID else { return }
+            if response == .alertFirstButtonReturn {
+                self.install(bundle, host: host, attemptID: attemptID)
+            } else {
+                self.disconnect(L("已取消安装 · %@", host))
+            }
+        }
+    }
+
+    private func explainMissingRequirements(_ issues: [String], host: String) {
+        let details = ([L("SSH 主机 %@", host)] + issues.prefix(8).map(AppLanguage.diagnostic)).joined(separator: "\n")
+        if restoringOnLaunch {
+            connectionFailed(L("远端主机缺少运行条件\n") + details)
+            return
+        }
+        disconnect(L("远端主机缺少运行条件"))
+        let dialog = NSAlert()
+        dialog.messageText = L("远端主机缺少运行条件")
+        dialog.informativeText = details
+        dialog.addButton(withTitle: L("好"))
+        dialog.beginSheetModal(for: window)
+    }
+
+    private func confirmInstallation(_ bundle: RemoteBundle, report: RemoteStatus, host: String, attemptID: UUID) {
+        let dialog = NSAlert()
+        dialog.messageText = report.installed ? L("更新或修复远端组件") : L("安装远端组件")
+        let details = report.issues.prefix(6).map(AppLanguage.diagnostic).joined(separator: "\n")
+        dialog.informativeText = L("目标 SSH 主机为 %@。组件安装在该账号的 ~/.vibe-anywhere/，并启动用户级系统服务。\n%@", host, details).trimmingCharacters(in: .whitespacesAndNewlines)
+        dialog.addButton(withTitle: L("安装并连接"))
+        dialog.addButton(withTitle: L("取消"))
+        updateConnectionStatus(L("等待确认 · %@", host))
+        dialog.beginSheetModal(for: window) { [weak self] response in
+            guard let self, self.connectionID == attemptID else { return }
+            if response == .alertFirstButtonReturn {
+                self.install(bundle, host: host, attemptID: attemptID)
+            } else {
+                self.disconnect(L("已取消安装 · %@", host))
+            }
+        }
+    }
+
+    private func install(_ bundle: RemoteBundle, host: String, attemptID: UUID) {
+        updateConnectionStatus(L("正在安装远端组件 · %@", host))
+        installation = Task { [weak self] in
+            let prepare = Task.detached(priority: .userInitiated) { try bundle.installInput() }
+            do {
+                let (input, temporary) = try await withTaskCancellationHandler {
+                    try await prepare.value
+                } onCancel: { prepare.cancel() }
+                // Closing the directory entry leaves the already-open input stream available to SSH.
+                try? FileManager.default.removeItem(at: temporary)
+                guard let self, self.connectionID == attemptID, !Task.isCancelled else {
+                    try? input.close()
+                    return
+                }
+                let attempt = SSHCommand(host: host, command: bundle.installCommand, input: input)
+                self.command = attempt
+                attempt.onFailure = { [weak self] error in
+                    guard let self, self.connectionID == attemptID else { return }
+                    self.connectionFailed(error)
+                }
+                attempt.onResponse = { [weak self] data in
+                    guard let self, self.connectionID == attemptID else { return }
+                    self.command = nil
+                    guard let report = try? JSONDecoder().decode(RemoteStatus.self, from: data),
+                          report.installed, report.healthy, report.protocolVersion == 1, let port = report.port else {
+                        self.connectionFailed(L("安装结束，远端服务未就绪"))
+                        return
+                    }
+                    guard report.version == bundle.version else {
+                        self.connectionFailed(L("远端版本未切换到 %@", bundle.version))
+                        return
+                    }
+                    self.finishStartup()
+                    self.remotePort = port
+                    self.connect()
+                }
+                try attempt.start(timeout: 600)
+            } catch {
+                guard let self, self.connectionID == attemptID, !Task.isCancelled else { return }
+                self.connectionFailed(error.localizedDescription)
+            }
+        }
+    }
+
+    private func retryPreflight(host: String, bundle: RemoteBundle) {
+        app?.preferences.forgetEndpoint(for: host)
+        tunnel?.stop()
+        tunnel = nil
+        remotePort = nil
+        probeRemote(host: host, bundle: bundle)
+    }
+
+    private func connect(cachedBundle: RemoteBundle? = nil) {
+        reconnect = nil
+        guard let host = activeHost, let port = remotePort else { return }
+        if web != nil { tunnelRebuilds += 1 }
+        updateConnectionStatus(L("正在建立 SSH 隧道 · %@", host))
+        connectButton.title = L("断开")
+        do {
+            let attempt = try SSHTunnel(host: host, port: port)
+            tunnel = attempt
+            attempt.onReady = { [weak self, weak attempt] cookie in
+                guard let self, let attempt, self.tunnel === attempt else { return }
+                if self.loadedTunnel === attempt, let browser = self.web {
+                    self.installRenewedCookie(cookie, in: browser, on: attempt)
+                } else {
+                    if let cachedBundle, attempt.serviceVersion != cachedBundle.version {
+                        self.retryPreflight(host: host, bundle: cachedBundle)
+                        return
+                    }
+                    if let version = attempt.serviceVersion {
+                        self.app?.preferences.rememberEndpoint(port, for: host, version: version)
+                    }
+                    if cachedBundle != nil { self.finishStartup() }
+                    self.loadedTunnel = attempt
+                    self.openWorkspace(attempt.origin, cookie: cookie)
+                }
+            }
+            attempt.onRenewalFailure = { [weak self, weak attempt] in
+                guard let self, let attempt, self.tunnel === attempt else { return }
+                self.updateConnectionStatus(L("登录续期未完成，稍后重试"))
+                self.scheduleCheck(after: 30, resume: true)
+            }
+            attempt.onFailure = { [weak self, weak attempt] error in
+                guard let self, let attempt, self.tunnel === attempt else { return }
+                if let cachedBundle, attempt.needsPreflight, self.loadedTunnel !== attempt {
+                    self.retryPreflight(host: host, bundle: cachedBundle)
+                    return
+                }
+                self.handleTunnelFailure(error)
+            }
+            try attempt.start()
+        } catch {
+            handleTunnelFailure(error.localizedDescription)
+        }
+    }
+
+    private func handleTunnelFailure(_ error: String) {
+        if web != nil && !restoringOnLaunch { scheduleReconnect(error) }
+        else { connectionFailed(error) }
+    }
+
+    private func connectionFailed(_ message: String) {
+        let failedHost = restoringOnLaunch ? activeHost : nil
+        disconnect(message)
+        guard let failedHost else { return }
+        // Let any installation sheet finish dismissing. A new attempt supersedes this one.
+        let id = connectionID
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.connectionID == id, self.window.isVisible else { return }
+            self.presentHostPicker(forPhone: false, failure: L("无法恢复 %@ · %@", failedHost, message.prefix(240)))
+        }
+    }
+
+    private func pathChanged(_ route: String) {
+        networkRoute = route
+        guard web != nil else { return }
+        let action = recovery.path(available: route != "offline", hasTunnel: tunnel?.isLive == true,
+                                   opening: tunnel != nil && tunnel?.isLive != true)
+        switch action {
+        case .waitForNetwork:
+            check?.cancel()
+            reconnect?.cancel()
+            reconnect = nil
+            updateConnectionStatus(L("等待网络恢复…"))
+        case .check:
+            scheduleCheck(after: 0.75, resume: true)
+        case .reconnect:
+            scheduleReconnect(L("网络已恢复，正在连接…"), immediate: true)
+        case .none: break
+        }
+    }
+
+    @objc private func didWake(_ notification: Notification) { wokeUp() }
+
+    private func wokeUp() {
+        guard web != nil, !recovery.offline else { return }
+        if tunnel?.isLive == true { scheduleCheck(after: 0.75, resume: true) }
+        else if tunnel == nil { scheduleReconnect(L("正在恢复 SSH…"), immediate: true) }
+    }
+
+    private func scheduleCheck(after delay: TimeInterval, resume: Bool) {
+        check?.cancel()
+        guard let attempt = tunnel, !recovery.offline else { return }
+        check = Task { [weak self, weak attempt] in
+            do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+            guard let attempt else { return }
+            let healthy: Bool
+            do { try await attempt.probe(); healthy = true } catch { healthy = false }
+            guard !Task.isCancelled, let self, self.tunnel === attempt else { return }
+            switch self.recovery.result(healthy) {
+            case .none:
+                self.lastVerified = Date()
+                if attempt.renewAt <= Date() {
+                    attempt.renew()
+                    return
+                }
+                self.updateConnectionStatus(L("SSH 已连接 · ") + (self.activeHost ?? ""))
+                if resume { self.resumePage() }
+                self.scheduleCheck(after: 60, resume: false)
+            case .check:
+                self.updateConnectionStatus(L("正在复查工作台连接…"))
+                self.scheduleCheck(after: 2, resume: true)
+            case .reconnect:
+                self.scheduleReconnect(L("工作台连续两次未响应，正在重新连接…"), immediate: true)
+            case .waitForNetwork: break
+            }
+        }
+    }
+
+    private func installRenewedCookie(_ cookie: HTTPCookie, in browser: WKWebView, on attempt: SSHTunnel) {
+        Task { [weak self, attempt] in
+            await browser.configuration.websiteDataStore.httpCookieStore.setCookie(cookie)
+            guard let self, self.web === browser, self.tunnel === attempt, attempt.isLive else { return }
+            self.updateConnectionStatus(L("SSH 已连接 · ") + (self.activeHost ?? ""))
+            self.resumePage()
+            self.scheduleCheck(after: 60, resume: false)
+            // Old WebSockets retain the cookie from their handshake. Revisit
+            // sockets just after their former lease expires (server checks every 2s).
+            self.expiryCheck?.cancel()
+            let work = DispatchWorkItem { [weak self, weak attempt] in
+                guard let self, let attempt, self.tunnel === attempt else { return }
+                self.scheduleCheck(after: 0, resume: true)
+            }
+            self.expiryCheck = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + attempt.revisitDelay, execute: work)
+        }
+    }
+
+    private func resumePage() {
+        guard let browser = web, !browser.isLoading, tunnel?.isLive == true else { return }
+        if pageRecoveryNeeded {
+            pageRecoveryNeeded = false
+            browser.reload()
+        } else {
+            browser.evaluateJavaScript("void window.workspaceReconnected?.().catch(console.error)")
+        }
+    }
+
+    private func capture(_ browser: WKWebView, background: Bool = false, refresh: Bool = false,
+                         then completion: (() -> Void)? = nil) {
+        snapshotRevision += 1
+        let revision = snapshotRevision
+        let finish = { [weak self, weak browser] (value: Any?) in
+            guard let self, let browser, self.web === browser, revision == self.snapshotRevision else { return }
+            self.snapshotRevision += 1
+            if refresh, value as? String == "unsaved" {
+                let alert = NSAlert()
+                alert.messageText = L("请先保存 Markdown 修改，再刷新")
+                alert.beginSheetModal(for: self.window)
+                return
+            }
+            if let value = value as? [String: Any], !(value["host"] as? String ?? "").isEmpty {
+                if background { self.backgroundSnapshot = value }
+                else { self.snapshot = value }
+            }
+            completion?()
+        }
+        // Serialize explicitly to strip transient JS-only values from session objects.
+        let snapshotScript = "JSON.parse(JSON.stringify(window.workspaceSnapshot?.() ?? null))"
+        let script: String
+        if refresh {
+            // Newer pages carry unsaved Markdown edits through the reload; older ones still block.
+            script = "typeof window.workspaceRefreshSnapshot === 'function' ? window.workspaceRefreshSnapshot() : " +
+                "(typeof MarkdownEditor !== 'undefined' && MarkdownEditor.dirty() ? 'unsaved' : " + snapshotScript + ")"
+        } else {
+            script = snapshotScript
+        }
+        browser.evaluateJavaScript(script) { value, _ in finish(value) }
+        // A frozen renderer cannot block SSH recovery.
+        if !refresh { DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { finish(nil) } }
+    }
+
+    private func scheduleReconnect(_ message: String, immediate: Bool = false) {
+        guard let browser = web else { return }
+        if reconnect != nil && !immediate { return }
+        check?.cancel()
+        expiryCheck?.cancel()
+        reconnect?.cancel()
+        reconnect = nil
+        previewWindow?.close()
+        tunnel?.stop()
+        tunnel = nil
+        if recovery.offline {
+            updateConnectionStatus(L("等待网络恢复…"))
+            return
+        }
+        let delay = recovery.delay(immediate: immediate)
+        updateConnectionStatus(delay > 0 ? L("将在 %@ 秒后重试 · ", Int(delay)) + message : message)
+        let work = DispatchWorkItem { [weak self] in self?.connect() }
+        reconnect = work
+        capture(browser) { [weak self] in
+            guard let self, self.reconnect === work else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+        }
+    }
+
+    private func openWorkspace(_ url: URL, cookie: HTTPCookie) {
+        origin = url
+        let browser: WKWebView
+        if let existing = web {
+            browser = existing
+        } else {
+            let config = WKWebViewConfiguration()
+            config.websiteDataStore = .nonPersistent()
+            config.preferences.javaScriptCanOpenWindowsAutomatically = true
+            config.userContentController.add(self, name: "workspaceFocus")
+            config.userContentController.add(self, name: "workspaceLocation")
+            config.userContentController.add(self, name: "workspaceTabs")
+            config.userContentController.add(self, name: "workspaceDisplaySettings")
+            config.userContentController.add(self, name: "workspaceOpenFile")
+            config.userContentController.add(self, name: "interactiveHTML")
+            config.userContentController.add(self, name: "browserHTML")
+            config.userContentController.add(self, name: "browserHTMLFile")
+            browser = WKWebView(frame: .zero, configuration: config)
+            browser.translatesAutoresizingMaskIntoConstraints = false
+            browser.navigationDelegate = self
+            browser.uiDelegate = self
+            browser.setAccessibilityIdentifier("workspace")
+            web = browser
+            content.addSubview(browser)
+            NSLayoutConstraint.activate([
+                browser.topAnchor.constraint(equalTo: content.topAnchor),
+                browser.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+                browser.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+                browser.bottomAnchor.constraint(equalTo: content.bottomAnchor)
+            ])
+            placeholder.isHidden = true
+        }
+        var page = URLComponents(url: url, resolvingAgainstBaseURL: false)!
+        var query = [URLQueryItem(name: "mac", value: "1"), URLQueryItem(name: "nativeBrand", value: "1"),
+                     URLQueryItem(name: "fileDownload", value: "1"), URLQueryItem(name: "filePopout", value: "1")]
+        if let host = activeHost {
+            query.append(URLQueryItem(name: "label", value: host))
+            query.append(URLQueryItem(name: "hostKey", value: host))
+            if let path = app?.preferences.path(for: host) {
+                query.append(URLQueryItem(name: "path", value: path))
+            }
+        }
+        if let settings = app?.preferences.displaySettingsJSON {
+            query.append(URLQueryItem(name: "displaySettings", value: settings))
+        }
+        if let hosts = app?.hostChoicesJSON {
+            query.append(URLQueryItem(name: "hostChoices", value: hosts))
+        }
+        query.append(URLQueryItem(name: "uiLang", value: AppLanguage.choice))
+        query.append(URLQueryItem(name: "systemLang", value: AppLanguage.system))
+        page.queryItems = query
+        page.percentEncodedQuery = page.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        guard let pageURL = page.url else {
+            connectionFailed(L("无法打开工作台地址"))
+            return
+        }
+        Task { [weak self, weak browser] in
+            guard let self, let browser, self.web === browser,
+                  self.origin == url, self.tunnel?.isLive == true else { return }
+            await browser.configuration.websiteDataStore.httpCookieStore.setCookie(cookie)
+            guard self.web === browser, self.origin == url, self.tunnel?.isLive == true else { return }
+            browser.load(URLRequest(url: pageURL))
+        }
+    }
+
+    private func disconnect(_ message: String = L("已断开")) {
+        finishStartup()
+        interactivePreview.close()
+        previewWindow?.close()
+        if restoringOnLaunch {
+            restoringOnLaunch = false
+            assignedHost = nil
+            window.title = "Vibe Anywhere"
+            window.tab.title = window.title
+        }
+        phoneEnrollment?.cancel()
+        phoneRequest?.cancel()
+        finishPhoneRequest()
+        connectionID = UUID()
+        installation?.cancel()
+        installation = nil
+        command?.stop()
+        command = nil
+        activeHost = nil
+        remotePort = nil
+        reconnect?.cancel()
+        reconnect = nil
+        check?.cancel()
+        check = nil
+        expiryCheck?.cancel()
+        expiryCheck = nil
+        recovery = Recovery()
+        lastVerified = nil
+        tunnelRebuilds = 0
+        pageReloads = 0
+        pageLoaded = false
+        infoRequest = nil
+        pageRecoveryNeeded = false
+        pageRetries = 0
+        snapshotRevision += 1
+        backgroundSnapshot = nil
+        snapshot = nil
+        tunnel?.stop()
+        tunnel = nil
+        origin = nil
+        let stoppedDownloads = Array(downloads.values)
+        downloads.removeAll()
+        for transfer in stoppedDownloads {
+            transfer.active?.cancel()
+            transfer.cleanup()
+            transfer.meter.row.removeFromSuperview()
+        }
+        web?.configuration.userContentController.removeScriptMessageHandler(forName: "workspaceFocus")
+        web?.configuration.userContentController.removeScriptMessageHandler(forName: "workspaceLocation")
+        web?.configuration.userContentController.removeScriptMessageHandler(forName: "workspaceTabs")
+        web?.configuration.userContentController.removeScriptMessageHandler(forName: "workspaceDisplaySettings")
+        web?.configuration.userContentController.removeScriptMessageHandler(forName: "workspaceOpenFile")
+        web?.configuration.userContentController.removeScriptMessageHandler(forName: "interactiveHTML")
+        web?.configuration.userContentController.removeScriptMessageHandler(forName: "browserHTML")
+        web?.configuration.userContentController.removeScriptMessageHandler(forName: "browserHTMLFile")
+        tabReport = []
+        tabHostLabel = ""
+        hasPinnedTabs = false
+        web?.stopLoading()
+        web?.navigationDelegate = nil
+        web?.uiDelegate = nil
+        web?.removeFromSuperview()
+        web = nil
+        placeholder.isHidden = false
+        connectButton.title = L("连接")
+        refreshButton.isEnabled = false
+        updateConnectionStatus(message)
+        focusLayout = false
+        updateConnectionBar()
+        app?.broadcastTabs()
+    }
+
+    // MARK: Session tabs shared across host windows
+
+    private func jsString(_ value: String) -> String {
+        guard let data = try? JSONEncoder().encode(value), let text = String(data: data, encoding: .utf8) else {
+            return "\"\""
+        }
+        return text
+    }
+
+    func setForeignTabs(_ tabs: [[String: Any]]) {
+        guard let browser = web,
+              let data = try? JSONSerialization.data(withJSONObject: tabs),
+              let json = String(data: data, encoding: .utf8) else { return }
+        browser.evaluateJavaScript("window.workspaceForeignTabs?.(\(json))", completionHandler: nil)
+    }
+
+    func updateLanguage() {
+        refreshButton.title = L("刷新")
+        hostButton.title = L("SSH 主机…")
+        phoneButton.title = phoneRequest == nil ? L("手机扫码") : L("正在读取…")
+        phoneButton.toolTip = L("用 Android 扫码添加当前 SSH 连接")
+        placeholderInfo.stringValue = L("选择 SSH 主机，打开远端会话与文件。")
+        placeholderChoose.title = L("选择 SSH 主机…")
+        connectButton.title = activeHost == nil ? L("连接") : tunnel == nil ? L("取消连接") : L("断开")
+        updateConnectionStatus(AppLanguage.connectionStatus(status.toolTip ?? status.stringValue, host: activeHost))
+        updateConnectionBar()
+        sendLanguage()
+    }
+
+    private func sendLanguage() {
+        let script = "window.workspaceSetLanguage?.(\(jsString(AppLanguage.choice)))"
+        web?.evaluateJavaScript(script, completionHandler: nil)
+        previewWeb?.evaluateJavaScript(script, completionHandler: nil)
+    }
+
+    func applyDisplaySettings(_ text: String) {
+        web?.evaluateJavaScript("window.workspaceApplyDisplaySettings?.(\(jsString(text)))", completionHandler: nil)
+    }
+
+    private var hasStoredSharedLayout: Bool {
+        guard let text = app?.preferences.displaySettingsJSON,
+              let data = text.data(using: .utf8),
+              let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
+        return payload["layout"] is [String: Any]
+    }
+
+    private func seedSharedLayoutIfNeeded() {
+        guard !hasStoredSharedLayout else { return }
+        web?.evaluateJavaScript("window.workspaceSeedSharedLayout?.()", completionHandler: nil)
+    }
+
+    func deliverFileOpen(_ payload: [String: Any]) {
+        guard let data = try? JSONSerialization.data(withJSONObject: payload),
+              let json = String(data: data, encoding: .utf8) else { return }
+        web?.evaluateJavaScript("window.workspaceOpenFileFromNative?.(\(json))", completionHandler: nil)
+    }
+
+    func flushPendingFileOpen() {
+        guard pageLoaded, web != nil, tunnel?.isLive == true, let payload = pendingFileOpen else { return }
+        pendingFileOpen = nil
+        deliverFileOpen(payload)
+    }
+
+    func activateTab(_ key: String) {
+        web?.evaluateJavaScript("window.workspaceActivateTab?.(\(jsString(key)))", completionHandler: nil)
+    }
+
+    func closeTab(_ key: String) {
+        web?.evaluateJavaScript("window.workspaceCloseTab?.(\(jsString(key)))", completionHandler: nil)
+    }
+
+    func togglePinTab(_ key: String) {
+        web?.evaluateJavaScript("window.workspaceTogglePin?.(\(jsString(key)))", completionHandler: nil)
+    }
+
+    @objc private func toggleConnection() {
+        guard activeHost == nil else { disconnect(); return }
+        if let host = assignedHost ?? app?.preferences.lastHost { app?.open(host, from: self) }
+        else { chooseHost() }
+    }
+
+    @objc func reloadPage() {
+        guard let browser = web, tunnel?.isLive == true, !recovery.offline else {
+            wokeUp()
+            return
+        }
+        pageRetries = 0
+        capture(browser, refresh: true) { [weak browser] in browser?.reload() }
+    }
+
+    func showConnectionInfo() {
+        guard let browser = web else { presentConnectionInfo(nil); return }
+        let request = UUID()
+        infoRequest = request
+        browser.evaluateJavaScript(
+            "typeof window.workspaceRecoveryStats === 'function' ? window.workspaceRecoveryStats() : null"
+        ) { [weak self] value, _ in
+            guard let self, self.infoRequest == request else { return }
+            self.infoRequest = nil
+            self.presentConnectionInfo(value as? [String: Any])
+        }
+        // A frozen renderer must not hide the connection status.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+            guard let self, self.infoRequest == request else { return }
+            self.infoRequest = nil
+            self.presentConnectionInfo(nil)
+        }
+    }
+
+    private func presentConnectionInfo(_ stats: [String: Any]?) {
+        let info = NSAlert()
+        info.messageText = L("连接详情")
+        let when = lastVerified.map { DateFormatter.localizedString(from: $0, dateStyle: .none, timeStyle: .medium) } ?? L("尚未验证")
+        let route = networkRoute == "offline" ? L("离线") : (networkRoute ?? L("正在检测"))
+        let version = Bundle.main.infoDictionary?["VibeClientVersion"] as? String ?? ""
+        info.informativeText = L("%@\n网络接口    %@\n上次验证    %@\n隧道重建    %@ 次\n页面重载    %@ 次\n终端恢复    %@\n客户端    %@", status.stringValue, route, when, tunnelRebuilds, pageReloads, recoverySummary(stats), version)
+        info.addButton(withTitle: L("关闭"))
+        if web != nil { info.addButton(withTitle: L("检查并恢复")) }
+        info.beginSheetModal(for: window) { [weak self] answer in
+            if answer == .alertSecondButtonReturn { self?.wokeUp() }
+        }
+    }
+
+    private func recoverySummary(_ stats: [String: Any]?) -> String {
+        guard let stats, let count = (stats["count"] as? NSNumber)?.intValue, count > 0 else { return L("暂无记录") }
+        let last = (stats["lastMs"] as? NSNumber)?.intValue ?? 0
+        let maximum = (stats["maxMs"] as? NSNumber)?.intValue ?? 0
+        return L("最近 %@ 毫秒，最多 %@ 毫秒，共 %@ 次", last, maximum, count)
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        guard webView === web else {
+            if webView === previewWeb { previewWindow?.close() }
+            return
+        }
+        if snapshot == nil { snapshot = backgroundSnapshot }
+        guard pageRetries < 2 else {
+            updateConnectionStatus(L("工作台页面反复退出，请点击刷新"))
+            refreshButton.isEnabled = true
+            return
+        }
+        pageRetries += 1
+        pageRecoveryNeeded = true
+        if tunnel?.isLive == true { scheduleCheck(after: 0, resume: true) }
+    }
+
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                 for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        guard web === webView, navigationAction.sourceFrame.isMainFrame, navigationAction.targetFrame == nil,
+              let target = navigationAction.request.url, let origin,
+              target.scheme == origin.scheme, target.host == origin.host, target.port == origin.port,
+              target.path == "/", URLComponents(url: target, resolvingAgainstBaseURL: false)?
+                .queryItems?.contains(URLQueryItem(name: "previewWindow", value: "1")) == true else { return nil }
+        previewWindow?.close()
+        let browser = WKWebView(frame: .zero, configuration: configuration)
+        browser.navigationDelegate = self
+        browser.uiDelegate = self
+        let popup = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 760),
+                             styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        popup.isReleasedWhenClosed = false
+        popup.tabbingMode = .disallowed
+        popup.title = L("文件预览")
+        popup.minSize = NSSize(width: 480, height: 340)
+        popup.contentView = browser
+        popup.delegate = self
+        previewWeb = browser
+        previewWindow = popup
+        popup.center()
+        popup.makeKeyAndOrderFront(nil)
+        return browser
+    }
+
+    func webViewDidClose(_ webView: WKWebView) {
+        if webView === previewWeb { previewWindow?.close() }
+    }
+
+    func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
+        let url = frame.request.url
+        guard web === webView, frame.isMainFrame, let origin,
+              url?.scheme == "http", url?.host == "127.0.0.1", url?.port == origin.port else {
+            completionHandler(nil)
+            return
+        }
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = parameters.allowsMultipleSelection
+        panel.beginSheetModal(for: window) { response in
+            completionHandler(response == .OK ? panel.urls : nil)
+        }
+    }
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        let url = message.frameInfo.request.url
+        guard message.frameInfo.isMainFrame,
+              let web, let sender = message.webView, let origin,
+              url?.scheme == "http", url?.host == "127.0.0.1", url?.port == origin.port else { return }
+        if message.name == "browserHTMLFile" {
+            guard sender === web || sender === previewWeb, url?.path == "/",
+                  let owner = sender.window, owner.attachedSheet == nil,
+                  let path = message.body as? String, path.hasPrefix("/"), path.utf8.count <= 4096,
+                  !path.utf8.contains(0), ["html", "htm"].contains((path as NSString).pathExtension.lowercased()),
+                  var components = URLComponents(url: origin, resolvingAgainstBaseURL: false) else { return }
+            components.path = "/api/file-download"
+            components.queryItems = [URLQueryItem(name: "path", value: path)]
+            components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+            guard let target = components.url else { return }
+            interactivePreview.confirmBrowser(from: owner, filename: (path as NSString).lastPathComponent) {
+                [weak self, weak sender] in
+                guard let self, let sender, self.origin == origin,
+                      self.web === sender || self.previewWeb === sender else { return }
+                self.startFileDownload(from: sender, request: URLRequest(url: target), openHTML: true)
+            }
+            return
+        }
+        if message.name == "interactiveHTML" || message.name == "browserHTML" {
+            guard sender === web || sender === previewWeb, url?.path == "/",
+                  let markup = message.body as? String, markup.utf8.count <= 32 * 1024 * 1024 else { return }
+            if message.name == "browserHTML" {
+                guard let owner = sender.window, owner.attachedSheet == nil else { return }
+                interactivePreview.openInBrowser(markup, from: owner)
+            } else {
+                interactivePreview.open(markup)
+            }
+            return
+        }
+        guard sender === web else { return }
+        switch message.name {
+        case "workspaceFocus":
+            guard let enabled = message.body as? Bool else { return }
+            focusLayout = enabled
+            updateConnectionBar()
+        case "workspaceLocation":
+            guard let location = message.body as? [String: String],
+                  let host = activeHost, let path = location["path"] else { return }
+            app?.preferences.rememberPath(path, for: host)
+        case "workspaceTabs":
+            guard let text = message.body as? String, let data = text.data(using: .utf8),
+                  let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let action = payload["action"] as? String else { return }
+            if action == "sync" {
+                guard let host = payload["host"] as? String, host == activeHost else { return }
+                tabReport = payload["tabs"] as? [[String: Any]] ?? []
+                tabHostLabel = payload["hostLabel"] as? String ?? host
+                hasPinnedTabs = payload["pinned"] as? Bool ?? false
+                app?.rememberPinnedHost(hasPinnedTabs, for: host)
+                app?.broadcastTabs()
+            } else if let host = payload["host"] as? String, let key = payload["key"] as? String {
+                app?.tabAction(action, host: host, key: key)
+            }
+        case "workspaceDisplaySettings":
+            guard let text = message.body as? String, text.utf8.count <= 64 * 1024,
+                  let data = text.data(using: .utf8),
+                  let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let action = payload["action"] as? String else { return }
+            if action == "language", let choice = payload["choice"] as? String {
+                app?.chooseLanguage(choice)
+            } else if action == "set" {
+                if payload["seedLayout"] as? Bool == true, hasStoredSharedLayout { return }
+                app?.preferences.displaySettingsJSON = text
+                app?.broadcastDisplaySettings(text)
+            } else if action == "request" {
+                sendLanguage()
+                if let saved = app?.preferences.displaySettingsJSON { applyDisplaySettings(saved) }
+            }
+        case "workspaceOpenFile":
+            guard let text = message.body as? String, text.utf8.count <= 64 * 1024,
+                  let data = text.data(using: .utf8),
+                  let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let host = payload["host"] as? String, SSHHost.valid(host),
+                  let path = payload["path"] as? String, !path.isEmpty, path.utf8.count <= 4096 else { return }
+            if host == activeHost {
+                deliverFileOpen(payload)
+            } else if let target = app?.window(for: host), target.pageLoaded,
+                      target.web != nil, target.tunnel?.isLive == true {
+                target.pendingFileOpen = payload
+                target.flushPendingFileOpen()
+            } else {
+                app?.open(host, from: self)
+                guard let target = app?.window(for: host) else { return }
+                target.pendingFileOpen = payload
+                self.show()
+                target.flushPendingFileOpen()
+            }
+        default:
+            break
+        }
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        let target = navigationAction.request.url
+        if origin != nil, navigationAction.targetFrame?.isMainFrame == false,
+           navigationAction.navigationType == .other, target?.absoluteString == "about:srcdoc" {
+            decisionHandler(.allow)
+            return
+        }
+        let allowed = origin != nil && target?.scheme == "http"
+            && target?.host == "127.0.0.1" && target?.port == origin?.port
+            && navigationAction.targetFrame?.isMainFrame == true
+        if allowed, target?.path == "/api/file-download" {
+            decisionHandler(.cancel)
+            if (web === webView || previewWeb === webView), navigationAction.navigationType == .linkActivated,
+               navigationAction.sourceFrame.isMainFrame, (navigationAction.request.httpMethod ?? "GET") == "GET" {
+                startFileDownload(from: webView, request: navigationAction.request)
+            }
+            return
+        }
+        if !allowed, (web === webView || previewWeb === webView), navigationAction.navigationType == .linkActivated,
+           navigationAction.sourceFrame.isMainFrame,
+           let target, let scheme = target.scheme?.lowercased(),
+           (scheme == "http" || scheme == "https"), target.host != nil {
+            NSWorkspace.shared.open(target)
+        }
+        decisionHandler(allowed ? .allow : .cancel)
+    }
+
+    private func startFileDownload(from browser: WKWebView, request: URLRequest, openHTML: Bool = false) {
+        let path = request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }?
+            .queryItems?.first { $0.name == "path" }?.value
+        guard let path, path.hasPrefix("/"), !path.hasSuffix("/") else {
+            reportDownload(L("无法下载文件，请确认文件仍可读取。"), error: true)
+            return
+        }
+        let meter = DownloadMeter(name: (path as NSString).lastPathComponent)
+        downloadList.addArrangedSubview(meter.row)
+        meter.row.widthAnchor.constraint(equalTo: downloadList.widthAnchor).isActive = true
+        browser.startDownload(using: request) { [weak self, weak browser] download in
+            guard let self, let browser, self.web === browser || self.previewWeb === browser else {
+                download.cancel()
+                meter.row.removeFromSuperview()
+                return
+            }
+            self.register(download, transfer: DownloadTransfer(request: request, meter: meter, openHTML: openHTML))
+        }
+    }
+
+    private func register(_ download: WKDownload, transfer: DownloadTransfer, resuming: Bool = false) {
+        var transfer = transfer
+        transfer.active = download
+        downloads[ObjectIdentifier(download)] = transfer
+        download.delegate = self
+        transfer.meter.watch(download.progress, resuming: resuming)
+    }
+
+    func download(_ download: WKDownload, willPerformHTTPRedirection response: HTTPURLResponse,
+                  newRequest request: URLRequest, decisionHandler: @escaping (WKDownload.RedirectPolicy) -> Void) {
+        decisionHandler(.cancel)
+    }
+
+    func download(_ download: WKDownload, decideDestinationUsing response: URLResponse,
+                  suggestedFilename: String, completionHandler: @escaping (URL?) -> Void) {
+        let id = ObjectIdentifier(download)
+        guard var transfer = downloads.removeValue(forKey: id) else {
+            completionHandler(nil)
+            return
+        }
+        guard let http = response as? HTTPURLResponse, [200, 206].contains(http.statusCode),
+              http.value(forHTTPHeaderField: "Content-Disposition")?.hasPrefix("attachment;") == true,
+              http.url?.path == "/api/file-download", http.url?.host == "127.0.0.1",
+              http.url?.scheme == "http", http.url?.port == origin?.port else {
+            completionHandler(nil)
+            retryDownload(transfer, resumeData: nil)
+            return
+        }
+        let files = FileManager.default
+        do {
+            let staging: URL
+            if let existing = transfer.staging {
+                staging = existing
+            } else {
+                let folder = transfer.openHTML ? files.temporaryDirectory :
+                    try files.url(for: .downloadsDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+                staging = folder.appendingPathComponent(".workspace-download-" + UUID().uuidString, isDirectory: true)
+                try files.createDirectory(at: staging, withIntermediateDirectories: false,
+                                          attributes: [.posixPermissions: 0o700])
+                transfer.staging = staging
+            }
+            let attemptFolder = staging.appendingPathComponent(String(transfer.attempt), isDirectory: true)
+            try files.createDirectory(at: attemptFolder, withIntermediateDirectories: false,
+                                      attributes: [.posixPermissions: 0o700])
+            let name = transfer.openHTML ? "report.html" : URL(fileURLWithPath: suggestedFilename).lastPathComponent
+            let destination = attemptFolder.appendingPathComponent(name.isEmpty || name == "." || name == ".." ? L("下载文件") : name)
+            transfer.destination = destination
+            if !transfer.openHTML { transfer.meter.title.stringValue = destination.lastPathComponent }
+            var offset: Int64 = 0
+            if http.statusCode == 206 {
+                let range = http.value(forHTTPHeaderField: "Content-Range")?.split(separator: "/")
+                transfer.expectedSize = range?.last.flatMap { Int64($0) }
+                offset = range?.first?.split(separator: " ").last?.split(separator: "-").first
+                    .flatMap { Int64($0) } ?? 0
+            } else {
+                transfer.expectedSize = response.expectedContentLength
+            }
+            let message = http.statusCode == 206 ? L("正在续传…") :
+                (transfer.attempt == 0 ? L("正在下载…") : L("正在重新下载…"))
+            transfer.meter.receiving(total: transfer.expectedSize ?? -1, offset: offset, message: message)
+            downloads[id] = transfer
+            completionHandler(destination)
+        } catch {
+            transfer.cleanup()
+            completionHandler(nil)
+            finishDownload(transfer.meter, message: transfer.openHTML ?
+                L("无法下载文件，请确认文件仍可读取。") : L("无法写入「下载」文件夹。"))
+        }
+    }
+
+    func downloadDidFinish(_ download: WKDownload) {
+        guard let transfer = downloads.removeValue(forKey: ObjectIdentifier(download)),
+              let source = transfer.destination, let staging = transfer.staging else { return }
+        let files = FileManager.default
+        let attrs = try? files.attributesOfItem(atPath: source.path)
+        let size = (attrs?[.size] as? NSNumber)?.int64Value
+        if let expected = transfer.expectedSize, expected >= 0, size != expected {
+            retryDownload(transfer, resumeData: nil)
+            return
+        }
+        if transfer.openHTML {
+            // The preview now owns the private staging directory until the window closes.
+            interactivePreview.openBrowserCopy(source, directory: staging)
+            finishDownload(transfer.meter, message: L("在浏览器打开"), size: size ?? 0)
+            return
+        }
+        defer { transfer.cleanup() }
+        let folder = staging.deletingLastPathComponent()
+        let stem = source.deletingPathExtension().lastPathComponent
+        let ext = source.pathExtension
+        for index in 0..<1000 {
+            let name = index == 0 ? source.lastPathComponent :
+                stem + " (\(index))" + (ext.isEmpty ? "" : "." + ext)
+            do {
+                try files.moveItem(at: source, to: folder.appendingPathComponent(name))
+                transfer.meter.title.stringValue = name
+                finishDownload(transfer.meter, message: L("已保存到「下载」"), size: size ?? 0)
+                return
+            } catch CocoaError.fileWriteFileExists {
+                continue
+            } catch {
+                break
+            }
+        }
+        finishDownload(transfer.meter, message: L("无法保存到「下载」文件夹。"))
+    }
+
+    func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
+        guard let transfer = downloads.removeValue(forKey: ObjectIdentifier(download)) else { return }
+        retryDownload(transfer, resumeData: resumeData)
+    }
+
+    private func retryDownload(_ failed: DownloadTransfer, resumeData: Data?) {
+        guard failed.attempt < 3, let browser = web else {
+            failed.cleanup()
+            finishDownload(failed.meter, message: L("文件下载中断，请重试。"))
+            return
+        }
+        var next = failed
+        next.attempt += 1
+        failed.meter.reconnecting()
+        Task { @MainActor [weak self, weak browser] in
+            try? await Task.sleep(for: .seconds(1 << failed.attempt))
+            guard let self, let browser, self.web === browser, let origin = self.origin,
+                  let current = URLComponents(url: origin, resolvingAgainstBaseURL: false),
+                  let url = failed.request.url,
+                  var target = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+                failed.cleanup()
+                self?.finishDownload(failed.meter, message: L("文件下载已中断。"))
+                return
+            }
+            target.port = current.port
+            guard let retryURL = target.url else {
+                failed.cleanup()
+                self.finishDownload(failed.meter, message: L("文件下载已中断。"))
+                return
+            }
+            let canResume = resumeData != nil && retryURL == url && next.attempt < 3
+            let registered: @MainActor @Sendable (WKDownload) -> Void = { [next] in
+                guard self.web === browser else {
+                    $0.cancel()
+                    next.cleanup()
+                    next.meter.row.removeFromSuperview()
+                    return
+                }
+                self.register($0, transfer: next, resuming: canResume)
+            }
+            if let resumeData, canResume {
+                browser.resumeDownload(fromResumeData: resumeData, completionHandler: registered)
+            } else {
+                browser.startDownload(using: URLRequest(url: retryURL), completionHandler: registered)
+            }
+        }
+    }
+
+    private func finishDownload(_ meter: DownloadMeter, message: String, size: Int64? = nil) {
+        meter.completed(message, size: size)
+        DispatchQueue.main.asyncAfter(deadline: .now() + (size == nil ? 9 : 5)) {
+            meter.row.removeFromSuperview()
+        }
+    }
+
+    private func reportDownload(_ text: String, error: Bool = false) {
+        guard let web else { return }
+        Task { @MainActor in
+            _ = try? await web.callAsyncJavaScript("window.workspaceFileDownloadStatus?.(text, failed)",
+                arguments: ["text": text, "failed": error], in: nil, contentWorld: .page)
+        }
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard web === webView, reconnect == nil, tunnel?.isLive == true, webView.url?.port == origin?.port else { return }
+        if pageLoaded { pageReloads += 1 } else { pageLoaded = true }
+        restoringOnLaunch = false
+        if window.isKeyWindow, let activeHost { app?.preferences.rememberHost(activeHost) }
+        recovery.connected()
+        lastVerified = Date()
+        pageRecoveryNeeded = false
+        pageRetries = 0
+        backgroundSnapshot = nil
+        scheduleCheck(after: 60, resume: false)
+        refreshButton.isEnabled = true
+        updateConnectionStatus(recovery.offline ? L("等待网络恢复…") : L("SSH 已连接 · %@", activeHost ?? ""))
+        focusLayout = false
+        updateConnectionBar()
+        if let snapshot {
+            let port = origin?.port
+            Task { [weak self] in
+                do {
+                    _ = try await webView.callAsyncJavaScript("await window.workspaceRestore?.(selection)",
+                        arguments: ["selection": snapshot], in: nil, contentWorld: .page)
+                    guard let self, self.reconnect == nil, self.origin?.port == port else { return }
+                    self.snapshot = nil
+                } catch { }
+            }
+        }
+        // A freshly loaded page needs the tabs other host windows already reported.
+        app?.broadcastTabs()
+        flushPendingFileOpen()
+        seedSharedLayoutIfNeeded()
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        webViewFailed(webView, error: error)
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
+                 withError error: Error) {
+        webViewFailed(webView, error: error)
+    }
+
+    private func webViewFailed(_ webView: WKWebView, error: Error) {
+        let failure = error as NSError
+        let failedURL = failure.userInfo[NSURLErrorFailingURLErrorKey] as? URL ??
+            (failure.userInfo[NSURLErrorFailingURLStringErrorKey] as? String).flatMap { URL(string: $0) }
+        guard web === webView, failure.code != NSURLErrorCancelled,
+              failedURL?.path != "/api/file-download" else { return }
+        if restoringOnLaunch { connectionFailed(L("工作台加载失败 · %@", error.localizedDescription)) }
+        else if tunnel?.isLive == true, pageRetries >= 2 {
+            updateConnectionStatus(L("页面加载失败，请点击刷新"))
+            refreshButton.isEnabled = true
+            scheduleCheck(after: 60, resume: false)
+        } else if tunnel?.isLive == true, !pageRecoveryNeeded {
+            pageRetries += 1
+            pageRecoveryNeeded = true
+            scheduleCheck(after: 1, resume: true)
+        } else if tunnel?.isLive != true { scheduleReconnect(L("工作台连接中断，正在重新连接 SSH…")) }
+    }
+
+}
+
+@MainActor
+final class WorkbenchApp: NSObject, NSApplicationDelegate {
+    let preferences = WorkspacePreferences()
+    private let recentPreference = "sshRecentAliases"
+    private var windows: [WorkspaceWindow] = []
+    private var upgrades = StartupUpgrades<UpgradeOffer>(hosts: [])
+    private var upgradePromptScheduled = false
+    private let updates = ClientUpdates()
+
+    @objc private func checkUpdates() { updates.check(manual: true) }
+
+    var recentHosts: [String] {
+        (UserDefaults.standard.stringArray(forKey: recentPreference) ?? []).filter(SSHHost.valid)
+    }
+
+    var hostChoicesJSON: String {
+        let configured = SSHConfigAliases(home: FileManager.default.homeDirectoryForCurrentUser,
+                                          systemConfig: URL(fileURLWithPath: "/etc/ssh/ssh_config"),
+                                          environment: ProcessInfo.processInfo.environment)
+            .read(override: SSHHost.configurationOverride)
+        var choices = SSHConfigAliases.suggestions(recent: recentHosts, configured: configured)
+        for window in windows {
+            if let host = window.hostAlias, !choices.contains(host) {
+                choices.append(host)
+            }
+        }
+        guard let data = try? JSONSerialization.data(withJSONObject: choices),
+              let json = String(data: data, encoding: .utf8) else { return "[]" }
+        return json
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSWindow.allowsAutomaticWindowTabbing = true
+        setupMenus()
+        let first = WorkspaceWindow(app: self)
+        windows.append(first)
+        first.show()
+        NSApp.activate(ignoringOtherApps: true)
+        if UserDefaults.standard.object(forKey: "checkGitHubUpdates") as? Bool != false { updates.check(manual: false) }
+        guard preferences.restoreAtLaunch else { return }
+        let startup = preferences.startupHost
+        let hosts = [startup].compactMap { $0 } + preferences.pinnedHosts.filter { $0 != startup }
+        upgrades = StartupUpgrades(hosts: hosts)
+        guard let host = hosts.first else { return }
+        first.openHost(host, restoring: true)
+        for alias in hosts.dropFirst() { open(alias, from: first, restoring: true) }
+        first.show()
+    }
+
+    fileprivate func checked(_ host: String, offer: UpgradeOffer? = nil) {
+        upgrades.checked(host, offer: offer)
+        advanceUpgrades()
+    }
+
+    fileprivate func finishedUpgrade(_ host: String) {
+        upgrades.remove(host)
+        // Let the previous SSH callback or window close finish before starting another install.
+        DispatchQueue.main.async { [weak self] in self?.advanceUpgrades() }
+    }
+
+    private func advanceUpgrades() {
+        if let (host, offer) = upgrades.next() {
+            guard let target = windows.first(where: { $0.hostAlias == host }) else {
+                finishedUpgrade(host)
+                return
+            }
+            target.startUpgrade(offer, host: host, response: .alertFirstButtonReturn)
+            return
+        }
+        guard upgrades.ready, !upgradePromptScheduled else { return }
+        upgradePromptScheduled = true
+        DispatchQueue.main.async { [weak self] in self?.reviewUpgrades() }
+    }
+
+    private func reviewUpgrades() {
+        defer { upgradePromptScheduled = false }
+        let pending = upgrades.waiting
+        guard upgrades.ready, let first = pending.first else { return }
+        // An application-modal decision stays visible across native window tabs.
+        let dialog = NSAlert()
+        dialog.messageText = L("更新 %@ 台主机的工作台？", pending.count)
+        let list = pending.map { "\($0.0)    \($0.1.installed)" }.joined(separator: "\n")
+        dialog.informativeText = L("%@\n\n将依次更新到 %@，每台主机的工作台会短暂重启。单台失败后继续更新其余主机。", list, first.1.bundle.version)
+        dialog.addButton(withTitle: pending.count == 1 ? L("更新并连接") : L("全部更新并连接"))
+        dialog.addButton(withTitle: L("继续使用现有版本"))
+        dialog.addButton(withTitle: L("取消"))
+        let response = dialog.runModal()
+        if response == .alertFirstButtonReturn {
+            upgrades.approve()
+            advanceUpgrades()
+        } else {
+            for (host, offer) in upgrades.waiting {
+                windows.first { $0.hostAlias == host }?.startUpgrade(offer, host: host, response: response)
+            }
+        }
+    }
+
+    func open(_ alias: String, from current: WorkspaceWindow, restoring: Bool = false) {
+        guard SSHHost.valid(alias), windows.contains(where: { $0 === current }) else { return }
+        UserDefaults.standard.set(Array(([alias] + recentHosts.filter { $0 != alias }).prefix(12)),
+                                  forKey: recentPreference)
+        if let existing = windows.first(where: { $0.assignedHost == alias }) {
+            existing.show()
+            existing.openHost(alias, restoring: restoring)
+            return
+        }
+        if current.assignedHost == nil {
+            current.openHost(alias, restoring: restoring)
+            return
+        }
+        let next = WorkspaceWindow(app: self)
+        windows.append(next)
+        current.window.addTabbedWindow(next.window, ordered: .above)
+        next.show()
+        next.openHost(alias, restoring: restoring)
+    }
+
+    func window(for host: String) -> WorkspaceWindow? {
+        windows.first(where: { $0.assignedHost == host })
+    }
+
+    func closed(_ window: WorkspaceWindow) {
+        windows.removeAll { $0 === window }
+        broadcastTabs()
+    }
+
+    func rememberPinnedHost(_ pinned: Bool, for alias: String) {
+        preferences.rememberPinned(pinned, for: alias)
+    }
+
+    // Session tabs are shared across host windows: every window sees the tabs of the others.
+    func broadcastTabs() {
+        let groupOrder = windows.first?.window.tabGroup?.windows ?? []
+        func rank(_ window: WorkspaceWindow) -> Int { groupOrder.firstIndex { $0 === window.window } ?? Int.max }
+        let ordered = windows.sorted { rank($0) < rank($1) }
+        var all: [[String: Any]] = []
+        for window in ordered {
+            guard let host = window.hostAlias else { continue }
+            let label = window.tabHostLabel.isEmpty ? host : window.tabHostLabel
+            for tab in window.tabReport {
+                var entry = tab
+                entry["host"] = host
+                entry["hostLabel"] = label
+                all.append(entry)
+            }
+        }
+        for window in ordered {
+            guard let host = window.hostAlias else { continue }
+            window.setForeignTabs(all.filter { ($0["host"] as? String) != host })
+        }
+    }
+
+    func broadcastDisplaySettings(_ text: String) {
+        for window in windows {
+            window.applyDisplaySettings(text)
+        }
+    }
+
+    func tabAction(_ action: String, host: String, key: String) {
+        guard let target = windows.first(where: { $0.hostAlias == host }) else { return }
+        switch action {
+        case "activate":
+            target.show()
+            target.activateTab(key)
+        case "close":
+            target.closeTab(key)
+        case "pin":
+            target.togglePinTab(key)
+        default:
+            break
+        }
+    }
+
+    private var activeWindow: WorkspaceWindow? {
+        let key = NSApp.keyWindow?.sheetParent ?? NSApp.keyWindow ?? NSApp.mainWindow
+        return windows.first { $0.window === key }
+    }
+
+    @objc private func openHostDialog() { activeWindow?.chooseHost() }
+    @objc private func exportPhoneCode() { activeWindow?.showPhoneCode() }
+    @objc private func connectionInfo() { activeWindow?.showConnectionInfo() }
+    @objc private func reloadActivePage() { activeWindow?.reloadPage() }
+
+    @objc private func showSettings() {
+        let dialog = NSAlert()
+        dialog.messageText = L("启动设置")
+        dialog.informativeText = L("打开 Vibe Anywhere 时，自动连接上次使用的 SSH 主机，并恢复该主机的工作目录。")
+        let restore = NSButton(checkboxWithTitle: L("启动时自动恢复工作区"), target: nil, action: nil)
+        restore.state = preferences.restoreAtLaunch ? .on : .off
+        restore.sizeToFit()
+        let language = NSPopUpButton(frame: .zero, pullsDown: false)
+        language.addItems(withTitles: [L("跟随系统"), "简体中文", "English"])
+        language.selectItem(at: AppLanguage.choices.firstIndex(of: AppLanguage.choice) ?? 0)
+        let row = NSStackView(views: [NSTextField(labelWithString: L("界面语言")), language])
+        row.spacing = 12
+        let automatic = NSButton(checkboxWithTitle: L("启动时检查 GitHub 更新"), target: nil, action: nil)
+        automatic.state = UserDefaults.standard.object(forKey: "checkGitHubUpdates") as? Bool == false ? .off : .on
+        let options = NSStackView(views: [row, restore, automatic])
+        options.orientation = .vertical
+        options.alignment = .leading
+        options.spacing = 12
+        options.frame.size = options.fittingSize
+        dialog.accessoryView = options
+        dialog.addButton(withTitle: L("确定"))
+        dialog.addButton(withTitle: L("取消"))
+        if dialog.runModal() == .alertFirstButtonReturn {
+            UserDefaults.standard.set(automatic.state == .on, forKey: "checkGitHubUpdates")
+            preferences.restoreAtLaunch = restore.state == .on
+            chooseLanguage(AppLanguage.choices[language.indexOfSelectedItem])
+        }
+    }
+
+    func chooseLanguage(_ choice: String) {
+        guard AppLanguage.choices.contains(choice), choice != AppLanguage.choice else { return }
+        UserDefaults.standard.set(choice, forKey: "vibeUILanguage")
+        setupMenus()
+        windows.forEach { $0.updateLanguage() }
+    }
+
+    private func setupMenus() {
+        let main = NSMenu()
+        let appItem = NSMenuItem()
+        main.addItem(appItem)
+        let appMenu = NSMenu()
+        let about = appMenu.addItem(withTitle: L("关于 Vibe Anywhere"),
+                                   action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        about.target = NSApp
+        let check = appMenu.addItem(withTitle: L("检查更新…"), action: #selector(checkUpdates), keyEquivalent: "")
+        check.target = self
+        updates.menu = check
+        appMenu.addItem(.separator())
+        let settings = appMenu.addItem(withTitle: L("设置…"), action: #selector(showSettings), keyEquivalent: ",")
+        settings.target = self
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: L("退出 Vibe Anywhere"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appItem.submenu = appMenu
+        let editItem = NSMenuItem()
+        main.addItem(editItem)
+        let edit = NSMenu(title: L("编辑"))
+        for (title, selector, key) in [
+            (L("撤销"), "undo:", "z"), (L("剪切"), "cut:", "x"), (L("复制"), "copy:", "c"),
+            (L("粘贴"), "paste:", "v"), (L("全选"), "selectAll:", "a")
+        ] { edit.addItem(withTitle: title, action: NSSelectorFromString(selector), keyEquivalent: key) }
+        editItem.submenu = edit
+        let viewItem = NSMenuItem()
+        main.addItem(viewItem)
+        let view = NSMenu(title: L("视图"))
+        viewItem.submenu = view
+        let reload = view.addItem(withTitle: L("刷新页面"), action: #selector(reloadActivePage), keyEquivalent: "r")
+        reload.target = self
+        view.addItem(withTitle: L("连接详情…"), action: #selector(connectionInfo), keyEquivalent: "").target = self
+        let hosts = view.addItem(withTitle: L("选择 SSH 主机…"), action: #selector(openHostDialog), keyEquivalent: "t")
+        hosts.target = self
+        let phone = view.addItem(withTitle: L("手机扫码添加连接…"), action: #selector(exportPhoneCode), keyEquivalent: "")
+        phone.target = self
+        view.addItem(.separator())
+        let previous = view.addItem(withTitle: L("上一台主机"), action: #selector(NSWindow.selectPreviousTab(_:)), keyEquivalent: "[")
+        previous.keyEquivalentModifierMask = [.command, .shift]
+        let next = view.addItem(withTitle: L("下一台主机"), action: #selector(NSWindow.selectNextTab(_:)), keyEquivalent: "]")
+        next.keyEquivalentModifierMask = [.command, .shift]
+        let close = view.addItem(withTitle: L("关闭主机标签页"), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        close.keyEquivalentModifierMask = [.command]
+        NSApp.mainMenu = main
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        windows.forEach { $0.shutdown() }
+    }
+}
+
+MainActor.assumeIsolated {
+    let app = NSApplication.shared
+    let workbench = WorkbenchApp()
+    app.setActivationPolicy(.regular)
+    app.delegate = workbench
+    withExtendedLifetime(workbench) { app.run() }
+}

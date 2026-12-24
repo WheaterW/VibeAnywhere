@@ -1,0 +1,103 @@
+# Key features
+
+[Home](../../README.en.md) · [简体中文](../zh-CN/features.md) · [Quickstart](quickstart.md)
+
+## Control coding agents on your server
+
+Vibe Anywhere works much like VS Code Remote - SSH. You provide the Linux server and sign in to Codex, Claude Code, or AGY under your own account there. You can control those agents over SSH from your computer or phone.
+
+| On your device | On the server |
+| --- | --- |
+| Choose a project and start an agent | The CLI starts in the selected directory with the remote account’s environment and permissions |
+| Send instructions and approve actions | The agent edits files and runs commands on the server. You can review diffs and terminal output on your device |
+| Disconnect your computer and connect your phone to the same account | The phone reattaches to the server’s tmux session. Running tasks can continue with your computer offline |
+
+Direct access over the internet requires SSH login through the server’s public IP address and SSH port. An SSH jump host can also provide access to a private server. See the [connection test](quickstart.md#linux).
+
+## Resume a task
+
+1. **Choose a project.** Select **Working directory** and star the folder. **Include subfolders** includes subprojects. **All directories** clears the directory filter.
+2. **Find a session.** Search by title, path, ID, or input. The All and Codex filters also search Codex input history. In **My inputs**, select a prompt or expand it to jump to individual replies.
+3. **Pin a tab.** Pinned tabs come first and reopen when possible on reconnect. Tabs show their source hosts. Add a host with `⌘T` on Mac or tap the host name on Android.
+4. **Inspect execution.** **Chat** renders Markdown, tables, math, and code. **Terminal** shows the CLI screen, including diffs, tool output, and approval prompts. Both views refer to the same session.
+5. **Branch from a specific turn.** In **Chat**, select **Fork** below the reply. The new session keeps stars in **My inputs** through that turn. Adding or removing a star later affects only that session. For branches created in a CLI, matching stars requires a known parent and shared history.
+
+<a id="agents"></a>
+## CLI support and Goal
+
+| CLI | Goal controls | Other shortcuts |
+| --- | --- | --- |
+| Codex | Set, pause, resume, or clear a goal via app-server | Model, reasoning effort, usage, Fast, history forks |
+| Claude Code | Submit native `/goal` or clear with `/goal clear` | Model, reasoning effort, usage, Fast, history forks |
+| AGY | No dedicated Goal button | Model, reasoning effort, usage, native `/fork` |
+
+Availability depends on the remote CLI version, login state, and account. **Display & input → Visible agents** lets you hide individual launch and filter buttons. Existing sessions remain available under **All**.
+
+For example, select Goal and enter “Fix the pagination test, run it, and explain the result.” In Claude Code, resolve pending approvals and clear the terminal input first. The workspace checks the full command echo before sending Enter. If confirmation fails, inspect the terminal input. The goal text is retained. Check the CLI response to confirm activation.
+
+<a id="agent-settings"></a>
+## Configure agents on the server
+
+Connect to the server and open **Display & input → Agent settings · Proxy and launch commands**. Use the workspace settings icon on desktop or the **⋯** menu on Android. Check the host name, then select **Save to server**. The Linux account stores its settings in `~/.vibe-anywhere/state/agent-settings.json`. Reopen the panel on another device to read the latest values.
+
+### Network proxy
+
+| Mode | Behavior for newly started agents |
+| --- | --- |
+| Use server environment (default) | Default. Use the server environment or launch function |
+| Set HTTP proxy manually | Enter the IP address and port. The workspace sets both cases of `HTTP_PROXY` and `HTTPS_PROXY`, keeps existing exclusions, and adds loopback addresses |
+| Clear proxy variables | Clear both cases of `HTTP_PROXY`, `HTTPS_PROXY`, and `ALL_PROXY` before launch. The CLI or a wrapper can still set its own proxy |
+
+If the HTTP proxy runs at `127.0.0.1:7890` on the server, enter `127.0.0.1` and `7890` in the two fields. Loopback refers to the **Linux server**. Start the proxy there first and keep its port private. Only programs that honor these environment variables will use them. Regular shells, SSH connections, and system-wide settings stay unchanged.
+
+### Advanced settings · Launch commands
+
+Under **Advanced · Launch commands**, enter an executable name or interactive Bash function for each agent. Blank fields default to `codex`, `claude`, and `agy`. If the account sets `VIBE_ANYWHERE_CODEX`, `VIBE_ANYWHERE_CLAUDE`, or `VIBE_ANYWHERE_AGY`, a blank field inherits that override. The server checks that each name exists before saving.
+
+For example, define this function in `~/.bashrc` on the server and enter `my_codex` in the Codex field. The workspace adds arguments such as the working directory and session ID. Pass them through with `"$@"`.
+
+```bash
+my_codex() {
+    export HTTP_PROXY=http://127.0.0.1:7890
+    export HTTPS_PROXY="$HTTP_PROXY"
+    command codex "$@"
+}
+```
+
+If you already have a wrapper, enter its name and choose **Use server environment (default)** to avoid configuring the proxy twice. Each field accepts one name. Put multi-step setup in the function.
+
+**When changes take effect.** New agent processes and their children pick up the settings. Reconnecting reattaches to the original process. Start a new session to verify changes. Running agents, shared Codex services, and background jobs retain their original environment. A custom Codex command or explicit proxy mode favors launching a new session in its own environment. Some Codex versions need a shared service for Goal. If a writer conflict occurs, check which process owns the session.
+
+## Did my message go through?
+
+| UI label | Meaning | What to do |
+| --- | --- | --- |
+| Sending | Writing to the terminal | Wait for the write to finish |
+| Awaiting receipt | Enter was sent, awaiting evidence from the CLI | Hold off on resending |
+| Queued | The agent queued your input | Check the queue in Terminal |
+| Submitted | The input appears in conversation history | Follow the reply |
+| Unconfirmed. Check Terminal | The workspace cannot verify receipt yet | Check Terminal and history before retrying |
+
+**Stop waiting** keeps your draft. Reconnecting does not resend it. Two intentional submissions can have identical text.
+
+## Files and reports
+
+- Open absolute or relative paths in the file panel. Check **Default file host** and the path before opening a cross-host link.
+- Drag folders onto the desktop client to upload them, or download a directory as a ZIP. Review hidden files before sharing archives.
+- Edit Markdown beside its preview. If the remote file changed, copy your edits before resolving the conflict.
+- Preview HTML and HTM files up to 32 MiB. Static mode disables scripts by default. Use offline interactive preview only for trusted reports. Its 32 MiB limit includes embedded assets.
+- For larger reports on Mac, select **Open in browser ↗** in the preview window and confirm. The client downloads a temporary copy of the HTML file over SSH and opens it in your default browser. Scripts can run and access the network. Images and scripts stored in adjacent files may be missing. On a phone, download the original file.
+- PDFs support scrolling, swiping, zoom, and page navigation.
+
+## Disconnect, exit, or delete
+
+| Action | Effect |
+| --- | --- |
+| Close a tab or disconnect SSH | Remote tmux processes normally continue. Reattach later |
+| Exit a session or run `exit` in a regular shell | Requests termination of that CLI or shell |
+| Delete an agent session | One confirmation moves it to **Trash**. You can restore it. Native CLI history stays on disk |
+| Delete a terminal | Running jobs may stop. Check processes and unsaved work first |
+
+Try **Check and recover** first. On reload the app tries to restore tabs, drafts, and preview positions from memory. The snapshot excludes pending uploads and unsent terminal keystrokes. Android caps it at 524,288 UTF-16 code units. Save files before disconnecting, switching hosts, upgrading, or quitting.
+
+Cross-host tabs show connected hosts only. You can pin up to 40 tabs per host.

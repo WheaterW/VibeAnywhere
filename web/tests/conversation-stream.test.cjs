@@ -1,0 +1,639 @@
+const {test} = require("node:test");
+const assert = require("node:assert/strict");
+const {existsSync, readFileSync} = require("node:fs");
+const {join} = require("node:path");
+const vm = require("./workspace-vm.cjs");
+const markedPath = join(__dirname, "../../packaging/node_modules/marked/lib/marked.umd.js");
+
+const source = readFileSync(join(__dirname, "../static/conversation.js"), "utf8");
+function setup(globals = {}) {
+  return vm.runInNewContext(source
+    + "\n({Conversation, terminalReplyFrame, liveReplyTextKey, codexQueuedMessages, terminalMessageMatches, codexSubmissionFrame, replyBlockPrefix, replyParts, queuedMessageEntries})",
+  {clearTimeout, ...globals});
+}
+
+function terminal(rows, wrapped = [], highlighted = [], blue = []) {
+  const lines = rows.map((text, index) => {
+    const cells = [];
+    const padding = {char: " ", width: 1};
+    for (const char of text) {
+      const width = /\p{Script=Han}/u.test(char) ? 2 : 1;
+      cells.push({char, width});
+      if (width === 2) cells.push(padding);
+    }
+    return {
+      isWrapped: wrapped.includes(index),
+      translateToString(trim, start = 0, end = cells.length) {
+        let text = "";
+        for (let column = start; column < end;) {
+          const {char, width} = cells[column] || padding;
+          text += char;
+          column += width;
+        }
+        return trim ? text.trimEnd() : text;
+      },
+      getCell(column) {
+        const {char, width} = cells[column] || padding;
+        return {
+          getChars: () => char,
+          getWidth: () => width,
+          isBold: () => char === "B" || blue.includes(index),
+          isFgPalette: () => blue.includes(index),
+          getFgColor: () => 4,
+          isBgDefault: () => !highlighted.includes(index),
+        };
+      },
+    };
+  });
+  const active = {baseY: 0, length: lines.length, getLine: index => lines[index]};
+  return {rows: lines.length, buffer: {active}};
+}
+
+test("read styled output and wrapped lines without tool or footer text", () => {
+  const {terminalReplyFrame: read} = setup();
+  const footer = ["›", "esc to interrupt"];
+  const codex = terminal(["• a B", "c", "  ", "  ~~~js", "  a B", ...footer], [1]);
+  assert.equal(read(codex, "codex").text, "a **B**c\n\n~~~js\na B");
+  assert.equal(read(terminal(["• Ran ls", ...footer]), "codex").text, "");
+  assert.equal(read(terminal(["• Compacting context (13s • esc to interrupt)", ...footer]), "codex").text, "");
+  const working = read(terminal(["• 正在分析", "◦ Working (8s • esc to interrupt)",
+    "────────", "› Ask Codex to do anything", "────────", "? for shortcuts"]), "codex");
+  assert.equal(working.busy, true);
+  assert.equal(working.text, "正在分析");
+  assert.equal(read(terminal(["● Hello", "❯", "esc to interrupt"]), "claude").text, "Hello");
+  assert.equal(read(terminal(["  first", "  ", "  next", ">", "esc to cancel"]), "agy").text, "first\n\nnext");
+  assert.equal(read(terminal([""]), "codex", "partial"), null);
+});
+
+test("Codex edit previews never become live replies, including across partial redraws", () => {
+  const {terminalReplyFrame: read} = setup();
+  const footer = ["◦ Working (8m 52s • esc to interrupt)", "────────", "› Ask Codex to do anything", "────────"];
+  const diff = ["• Edited AGENTS.md (+4 -0)", "    2", "    3 +增加说明", "换行内容", "    4 +", "    5  上下文"];
+  for (let n = 1; n <= diff.length; n++) {
+    const frame = read(terminal([...diff.slice(0, n), ...footer], [3]), "codex", "先检查文件。");
+    assert.equal(frame.busy, true);
+    assert.equal(frame.text, "");
+  }
+  for (const header of ["• Edited", "• Edited AGENTS.md", "• Edited 2 files (+11 -3)",
+    "• Added dir/my file.ts (+8 -0)", "• Deleted test.js (+0 -1)", "• Edited docs/a.md (+4 -"]) {
+    assert.equal(read(terminal([header, ...footer]), "codex").text, "", header);
+  }
+  assert.equal(read(terminal(["• Edite", ...footer], [], [], [0]), "codex").text, "");
+  assert.equal(read(terminal(["• Edited a long path", " with spaces.md (+4 -0)", ...footer], [1]), "codex").text, "");
+  assert.equal(read(terminal(["• Edited a long path", "   1 +new", ...footer]), "codex").text, "");
+  assert.equal(read(terminal([...diff, "› 继续", "• 检查完成。", ...footer], [3]), "codex").text, "检查完成。");
+});
+
+test("ordinary replies can begin with Edited or quote an edit header", () => {
+  const {terminalReplyFrame: read} = setup();
+  const footer = ["›", "esc to interrupt"];
+  const prose = "Edited the examples and kept the original API.";
+  assert.equal(read(terminal(["• " + prose, ...footer]), "codex").text, prose);
+  assert.equal(read(terminal(["• Edited yesterday.", ...footer]), "codex").text, "Edited yesterday.");
+  assert.equal(read(terminal(["• 示例", "  Edited AGENTS.md (+4 -0)", ...footer]), "codex").text,
+    "示例\nEdited AGENTS.md (+4 -0)");
+  assert.equal(read(terminal(["● Edited file.txt (+4 -0)", "❯", "esc to interrupt"]), "claude").text, "Edited file.txt (+4 -0)");
+});
+
+test("Codex terminal tables render as Markdown while the reply is growing", () => {
+  const {terminalReplyFrame: read, liveReplyTextKey} = setup();
+  const beginning = ["• 实测结果", "",
+    "   模型           PCIe 300 W        SXM4 400 W    SXM4 提升",
+    "  ━━━━━━━━━  ━━━━━━━━━━━━━━━━  ━━━━━━━━━━━━━━━━  ━━━━━━━━━━━"];
+  const first = "   Qwen3      127.71 token/s    129.45 token/s        1.36%";
+  const rest = ["  ─────────  ────────────────  ────────────────  ───────────",
+    "   Qwen3.6    138.22 token/s    138.58 token/s        0.26%", "", "  单请求推理。"];
+  const footer = ["›", "esc to interrupt"];
+  const frames = [[], [first], [first, ...rest]].map((suffix) =>
+    read(terminal([...beginning, ...suffix, ...footer]), "codex").text);
+  const header = "实测结果\n\n| 模型 | PCIe 300 W | SXM4 400 W | SXM4 提升 |\n| --- | --- | --- | --- |";
+  const firstRow = "\n| Qwen3 | 127.71 token/s | 129.45 token/s | 1.36% |";
+  const secondRow = "\n| Qwen3.6 | 138.22 token/s | 138.58 token/s | 0.26% |";
+  assert.deepEqual(frames, [header, header + firstRow, header + firstRow + secondRow + "\n\n\n单请求推理。"]);
+  assert.equal(liveReplyTextKey(frames[2]), liveReplyTextKey((header + firstRow + secondRow) + "\n\n单请求推理。"));
+  if (existsSync(markedPath)) {
+    const {Marked} = vm.runInNewContext(readFileSync(markedPath, "utf8") + "\nmarked");
+    const markdown = new Marked();
+    const tables = frames.map((text) => markdown.lexer(text).find((token) => token.type === "table"));
+    assert.deepEqual(tables.map((table) => table.rows.length), [0, 1, 2]);
+    assert.match(markdown.parse(frames[2]), /<\/table>\s*<p>单请求推理。<\/p>/);
+  }
+});
+
+test("terminal table columns preserve empty cells and continuation lines outside code fences", () => {
+  const {terminalReplyFrame: read} = setup();
+  const table = ["   名称      描述      备注", "  ━━━━━━━━  ━━━━━━━━  ━━━━━━━━",
+    "   甲        a | b", "             第二行", "  ────────  ────────  ────────",
+    "   乙                  末尾"];
+  const footer = ["›", "esc to interrupt"];
+  const frame = read(terminal(["• 数据", ...table, "", "  ```text", ...table, "  ```", ...footer]), "codex");
+  assert.ok(frame.text.startsWith("数据\n\n| 名称 | 描述 | 备注 |\n| --- | --- | --- |\n" +
+    "| 甲 | a \\| b 第二行 |  |\n| 乙 |  | 末尾 |\n"));
+  assert.ok(frame.text.endsWith("```text\n" + table.map((line) => line.slice(2)).join("\n") + "\n```"));
+});
+
+function replay(text, finished = false) {
+  const {Conversation: chat, liveReplyTextKey} = setup();
+  const card = {};
+  chat.liveReply = {text, start: 1, card, key: liveReplyTextKey(text), finished};
+  const save = (...entries) => {
+    const messages = [{id: "u", role: "user"}, ...entries];
+    chat.page = {messages, offset: 0, end: messages.length, total: messages.length};
+    chat.reconcileReply();
+  };
+  return {chat, card, save};
+}
+
+test("AGY and Claude Code box-drawn tables use the same live Markdown rendering", () => {
+  const {terminalReplyFrame: read} = setup();
+  const agy = read(terminal([
+    "  演进复盘", "", "   阶段      │ 核心规划     │ 参考文档",
+    "  ──────────┼─────────────┼─────────────",
+    "   v6 规划   │ 切到 Qwen3.6 │ v6 计划",
+    "             │ 继续验证     │", "   v7 计划   │ 开始实验     │ v7 Goal",
+    ">", "esc to cancel",
+  ]), "agy");
+  assert.match(agy.text, /\| 阶段 \| 核心规划 \| 参考文档 \|\n\| --- \| --- \| --- \|\n\| v6 规划 \| 切到 Qwen3\.6 继续验证 \| v6 计划 \|\n\| v7 计划 \| 开始实验 \| v7 Goal \|/);
+  const claude = read(terminal([
+    "● 实验计划", "", "  ┌─────────┬──────────┐", "  │ 阶段    │ 结果     │", "  ├─────────┼──────────┤",
+    "  │ v6      │ 已完成   │", "  ├─────────┼──────────┤", "  │         │ 未记录   │", "  └─────────┴──────────┘",
+    "❯", "esc to interrupt",
+  ]), "claude");
+  assert.match(claude.text, /\| 阶段 \| 结果 \|\n\| --- \| --- \|\n\| v6 \| 已完成 \|\n\|  \| 未记录 \|/);
+});
+
+test("streaming replies reuse finalized blocks and match a full Markdown lex", () => {
+  if (!existsSync(markedPath)) return;
+  const {Marked} = vm.runInNewContext(readFileSync(markedPath, "utf8") + "\nmarked");
+  const marked = new Marked();
+  const {replyParts} = setup();
+  const fullLex = (text) => {
+    const tokens = marked.lexer(text);
+    const linked = Object.keys(tokens.links).length > 0 || tokens.some((token) => token.type === "html");
+    return {parts: linked ? [text] : tokens.filter((token) => token.type !== "space").map((token) => token.raw), linked};
+  };
+  const pieces = ["# 标题\n\n第一段", "继续写第一段。\n\n", "第二段介绍 **加粗** 与 `code`。\n\n",
+    "- 列表一\n", "- 列表二\n", "- 列表三\n\n", "```js\nconst a = 1;\n", "const b = 2;\n```\n\n",
+    "| 模型 | 速度 |\n| --- | --- |\n| A | 1 |\n", "| B | 2 |\n\n",
+    "[名字][ref]\n\n[ref]: https://example.org\n", "最后一段 <span>原样</span>。"];
+  let text = "", blocks = null, linked = false;
+  for (const piece of pieces) {
+    text += piece;
+    const result = replyParts((source) => marked.lexer(source), blocks, text, linked);
+    assert.deepEqual(JSON.parse(JSON.stringify(result)), JSON.parse(JSON.stringify(fullLex(text))),
+      "mismatch at: " + text.slice(-48));
+    blocks = result.parts.map((source) => ({source}));
+    linked = result.linked;
+  }
+});
+
+test("converted terminal rows are cached until their text or weight changes", () => {
+  const {terminalReplyFrame: read} = setup();
+  function mockLine(text, bold = false) {
+    const cells = [];
+    const fill = (value, weight) => { cells.length = 0; for (const char of value) cells.push({char, bold: weight}); };
+    fill(text, bold);
+    return {
+      isWrapped: false,
+      translateToString(trim) { const value = cells.map((cell) => cell.char).join(""); return trim ? value.trimEnd() : value; },
+      getCell(column) {
+        const cell = cells[column] || {char: " ", bold: false};
+        return {getChars: () => cell.char, getWidth: () => 1, isBold: () => cell.bold,
+          isFgPalette: () => false, getFgColor: () => 0, isBgDefault: () => true};
+      },
+      set(value, weight = false) { fill(value, weight); },
+    };
+  }
+  const lines = [mockLine("• Reply start"), mockLine("  plain"), mockLine("  "), mockLine("›"), mockLine("esc to interrupt")];
+  const term = {rows: lines.length, buffer: {active: {baseY: 0, length: lines.length, getLine: (row) => lines[row]}}};
+  assert.equal(read(term, "codex").text, "Reply start\nplain");
+  // Same line object, new content: the cached conversion must not leak the old text.
+  lines[1].set("  bold now", true);
+  assert.equal(read(term, "codex", "Reply start\nplain").text, "Reply start\n**bold now**");
+  lines[1].set("  plain");
+  assert.equal(read(term, "codex", "Reply start\n**bold now**").text, "Reply start\nplain");
+});
+
+test("long AGY replies keep their beginning after the terminal scan window advances", () => {
+  const {terminalReplyFrame: read} = setup();
+  const lines = Array.from({length: 2150}, (_, i) => `  Streaming output line ${i}`);
+  const footer = [">", "esc to cancel"];
+  const first = read(terminal([...lines.slice(0, 1900), ...footer]), "agy");
+  const next = read(terminal([...lines, ...footer]), "agy", first.text);
+  assert.ok(next.text.startsWith(first.text + "\nStreaming output line 1900"));
+  assert.ok(next.text.endsWith("Streaming output line 2149"));
+  const redraw = read(terminal(["  unmatched clipped redraw", ...footer]), "agy", next.text);
+  assert.equal(redraw.text, next.text);
+});
+
+test("a partial history revision never shortens the visible answer", () => {
+  const {chat, card, save} = replay("第一段，继续输出");
+  save({role: "assistant", id: "a", text: "第一段"});
+  assert.equal(chat.liveReply.card, card);
+  assert.equal(chat.cards.get("a"), card);
+  chat.liveReply.finished = true;
+  save({role: "assistant", id: "a", text: "第一段，继续"});
+  assert.equal(chat.liveReply.card, card);
+  save({role: "assistant", id: "a", text: "**第一段**，继续输出。"});
+  assert.equal(chat.liveReply, null);
+  assert.equal(chat.cards.get("a"), card);
+});
+
+test("the same card survives different terminal and saved table layouts, in either order", () => {
+  for (const finished of [true, false]) {
+    const {chat, card, save} = replay("A   B\n1   2", finished);
+    save({role: "tool", id: "t"});
+    assert.equal(chat.liveReply.card, card);
+    save({role: "tool", id: "t"}, {role: "assistant", id: "a", text: "| A | B |\n| --- | --- |\n| 1 | 2 |"});
+    assert.equal(chat.liveReply, null);
+    assert.equal(chat.cards.get("a"), card);
+  }
+});
+
+test("a previous turn with matching text cannot take over the live card", () => {
+  const {chat, card, save} = replay("重复回复");
+  save({role: "assistant", id: "old", text: "重复回复"}, {role: "user", id: "next"});
+  assert.equal(chat.liveReply.card, card);
+  assert.equal(chat.cards.has("old"), false);
+});
+
+test("a display-only file path cannot leave a completed reply syncing forever", async () => {
+  const {chat, card, save} = replay("查看报告 (docs/report.md:42)", true);
+  save({role: "assistant", id: "a", text: "查看[报告](./docs/report.md)"});
+  chat.page.revision = "r1";
+  chat.session = {kind: "codex", id: "session"};
+  chat.fetch = async () => ({unchanged: true});
+  chat.nearBottom = () => false;
+  let rendered;
+  chat.render = () => { rendered = chat.cards.get("a"); };
+  await chat.readLatest();
+  assert.equal(chat.liveReply, null);
+  assert.equal(rendered, card);
+});
+
+test("keep polling a Codex preview and refresh a stale full snapshot before displaying it", async () => {
+  const {Conversation: chat} = setup();
+  chat.session = {host: "local", kind: "codex", id: "session"};
+  const old = {id: "u", role: "user", time: "2026-12-15T06:18:52Z"};
+  const reply = {id: "a", role: "assistant", time: "2026-12-15T06:19:16Z"};
+  const preview = {id: "session", revision: "tail1", offset: 0, end: 1, total: 1, pending_full: true, messages: [old]};
+  const latest = {...preview, revision: "tail2", end: 2, total: 2, messages: [old, reply]};
+  const stale = {id: "session", revision: "r1", offset: 100, end: 101, total: 101,
+    messages: [{...old, time: Date.parse(old.time)}]};
+  const full = {...stale, revision: "r2", end: 102, total: 102, messages: [old, reply]};
+  const requests = [];
+  const pages = [];
+  let deliverFull;
+  const slow = new Promise((resolve) => { deliverFull = resolve; });
+  chat.updatePagingControls = () => {};
+  chat.applyLatest = (page, session, replace) => {
+    chat.page = page;
+    pages.push({page, replace});
+  };
+  chat.requestHistory = async (_, params) => {
+    requests.push(params);
+    if (params.complete) return params.revision ? full : slow;
+    return params.tail ? latest : preview;
+  };
+  await chat.readLatest();
+  assert.equal(requests[0].preview, 1);
+  assert.equal(requests[1].complete, 1);
+  assert.equal(chat.polling, false);
+  assert.equal(chat.page, preview);
+  await chat.readLatest();
+  assert.equal(requests[2].tail, 1);
+  assert.equal(requests[2].revision, "tail1");
+  assert.equal(chat.page, latest);
+  deliverFull(stale);
+  await new Promise(setImmediate);
+  assert.equal(requests[3].revision, "r1");
+  assert.deepEqual(pages.map(({page}) => page), [preview, latest, full]);
+  assert.equal(pages[2].replace, true);
+});
+
+test("an indexed Codex conversation shows new messages while its history request is blocked", async () => {
+  const {Conversation: chat} = setup({confirmSubmission() {}});
+  chat.session = {host: "local", kind: "codex", id: "session", attached: true};
+  const old = {id: "a1", role: "assistant", text: "上一条回复", time: 10000};
+  const user = {id: "tail:u2", role: "user", text: "新提问", time: "1970-01-01T00:00:12Z"};
+  const reply = {id: "tail:a2", role: "assistant", text: "新回复", time: "1970-01-01T00:00:13Z"};
+  chat.page = {id: "session", offset: 100, end: 101, total: 101, revision: "r1", messages: [old]};
+  chat.loaded = true;
+  let finish;
+  const slow = new Promise((resolve) => { finish = resolve; });
+  chat.requestHistory = async (_, params) => {
+    if (!params.tail) {
+      assert.equal(params.complete, 1);
+      return slow;
+    }
+    return {id: "session", revision: "tail1", pending_full: true,
+      messages: [{...old, id: "tail:a1", time: "1970-01-01T00:00:10.100Z"}, user, reply]};
+  };
+  chat.render = () => {};
+  chat.nearBottom = () => true;
+  const syncing = chat.readLatest();
+  await chat.readCodexTail();
+  assert.equal(chat.polling, true);
+  assert.deepEqual(Array.from(chat.displayedMessages(), (m) => m.text), ["上一条回复", "新提问", "新回复"]);
+  assert.equal(chat.page.total, 101);
+
+  const canonical = {...chat.page, end: 103, total: 103, revision: "r2",
+    messages: [old, {...user, id: "u2", time: 12000}, {...reply, id: "a2", time: 13000}]};
+  finish(canonical);
+  await syncing;
+  assert.deepEqual(Array.from(chat.displayedMessages(), (m) => m.id), ["a1", "u2", "a2"]);
+  assert.equal(chat.page.total, 103);
+  chat.page = {...chat.page, end: 101, messages: [old]};
+  assert.deepEqual(Array.from(chat.displayedMessages(), (m) => m.id), ["a1"]);
+});
+
+test("Codex uses native item IDs when the log timestamps replies later than the index", () => {
+  const {Conversation: chat} = setup();
+  const first = {id: "indexed:a1", item_id: "session:msg_1", role: "assistant", turn: "t1", text: "已完成", time: 10000};
+  const mirror = {...first, id: "rollout:27", time: 14711};
+  const next = {...mirror, id: "rollout:32", item_id: "session:msg_2", time: 14800};
+  chat.page = {id: "session", offset: 0, end: 1, total: 1, messages: [first]};
+  chat.codexTail = {id: "session", messages: [mirror, next]};
+
+  assert.deepEqual(Array.from(chat.displayedMessages(), (m) => m.id), ["indexed:a1", "rollout:32"]);
+  chat.codexTail.messages = [mirror];
+  assert.deepEqual(Array.from(chat.displayedMessages(), (m) => m.id), ["indexed:a1"]);
+});
+
+const queueHeading = "• Messages to be submitted after next tool call (press esc to interrupt and send immediately)";
+const codexPrompt = ["────────", "» Ask Codex to do anything", "────────", "? for shortcuts"];
+
+test("read the Codex queue beside the composer, including wrapped Chinese and multiple entries", () => {
+  const {codexQueuedMessages: read, terminalMessageMatches: count} = setup();
+  const lines = ["• Working", "• Messages to be submitted after next",
+    "  tool call (press esc to interrupt and send immediately)", "  ↳ 先继续这个任",
+    "    务，再更新文档。", "  ↳ Check the notes.", ...codexPrompt];
+  const messages = read(lines);
+  assert.equal(messages.length, 2);
+  assert.equal(count(messages, "先继续这个任务，再更新文档。"), 1);
+  assert.equal(count(messages, "Check the notes."), 1);
+  assert.equal(count(messages, "Check the notes"), 0);
+  assert.equal(read([queueHeading, "  ↳ Only output above an earlier input", ...codexPrompt,
+    "• Finished the reply.", ...codexPrompt]).length, 0);
+  assert.equal(read([queueHeading, "  ↳ Waiting for a complete redraw"]), null);
+});
+
+function submissionFixture(kind, text) {
+  const app = readFileSync(join(__dirname, "../static/app.js"), "utf8");
+  const handlers = app.slice(app.indexOf("function clearSubmission("), app.indexOf("function requiresTerminalInput("));
+  const activeView = {};
+  const session = {id: "session", token: "token", kind};
+  const field = {value: text};
+  const notices = [];
+  const screen = app.slice(app.indexOf("function terminalScreen("), app.indexOf("function terminalPromptNeedsAttention("));
+  const functions = vm.runInNewContext(source + screen + handlers + "\n({inspectCodexSubmission, agySubmissionBaseline, inspectAgySubmission, confirmSubmission, waitForSubmission})", {
+    activeView, state: {current: session}, $: () => field, clearTimeout, resizeDraft() {},
+    updateConnectionControls() {}, notice: (text) => notices.push(text), WebSocket: {OPEN: 1},
+  });
+  return {...functions, activeView, session, field, notices};
+}
+
+test("accept a newly queued Codex message without waiting for history or clearing another draft", () => {
+  const {inspectCodexSubmission: inspect, activeView, session, field, notices} = submissionFixture("codex", "已写好的下一条");
+  const pending = {session, token: session.token, committed: 10, queuedBefore: 1, text: "请继续"};
+  activeView.submission = pending;
+  inspect(activeView, [queueHeading, "  ↳ 请继续", ...codexPrompt]);
+  assert.equal(activeView.submission, pending);
+  inspect(activeView, [queueHeading, "  ↳ 请继续", "  ↳ 请继续", ...codexPrompt]);
+  assert.equal(activeView.submission, null);
+  assert.equal(activeView.codexQueuedCount, 2);
+  assert.equal(field.value, "已写好的下一条");
+  assert.match(notices[0], /已排队/);
+  const background = {submission: {...pending, queuedBefore: 0}, draft: pending.text};
+  inspect(background, [queueHeading, "  ↳ 请继续", ...codexPrompt]);
+  assert.equal(background.submission, null);
+  assert.equal(background.draft, "");
+  assert.equal(notices.length, 1);
+  inspect(activeView, codexPrompt);
+  assert.equal(activeView.codexQueuedCount, 0);
+});
+
+test("confirm a new multiline Codex message when context compaction starts before history updates", () => {
+  const text = "先核对完整结果。\n\n然后发给我。";
+  const {inspectCodexSubmission: inspect, activeView, session, field, notices} = submissionFixture("codex", text);
+  const {codexSubmissionFrame: read, terminalMessageMatches: count} = setup();
+  const bubble = ["› 先核对完整", "  结果。", "", "  然后发给我。"];
+  const before = [...bubble, "", "• 上一次回复", ...codexPrompt];
+  const baseline = read(terminal(before, [], [0, 1, 2, 3]), before);
+  const pending = {session, id: session.id, token: session.token, committed: 10, queuedBefore: 0,
+    submittedBefore: count(baseline.messages, text), text};
+  assert.equal(pending.submittedBefore, 1);
+  activeView.submission = pending;
+
+  const progress = ["", "• Compacting context (13s • esc to interrupt)", "  └ Making room to continue.", ""];
+  const draftOnly = [...progress, "────────", ...bubble, "────────", "? for shortcuts"];
+  const oldEcho = [...bubble, ...progress, ...codexPrompt];
+  const otherEcho = [...bubble, "", "› 另一条消息", ...progress, ...codexPrompt];
+  for (const [lines, highlighted] of [[draftOnly, [5, 6, 7, 8]], [oldEcho, [0, 1, 2, 3]],
+    [otherEcho, [0, 1, 2, 3, 5]]]) {
+    activeView.terminal = terminal(lines, [], highlighted);
+    inspect(activeView, lines);
+    assert.equal(activeView.submission, pending);
+    assert.equal(field.value, text);
+  }
+
+  const lines = [...before.slice(0, -codexPrompt.length), "", ...bubble, ...progress, ...codexPrompt];
+  activeView.terminal = terminal(lines, [8], [0, 1, 2, 3, 7, 8, 9, 10]);
+  inspect(activeView, lines);
+  assert.equal(activeView.submission, null);
+  assert.equal(field.value, "");
+  assert.deepEqual(notices, ["已提交，Codex 正在压缩上下文。"]);
+});
+
+test("a Codex transcript echo confirms delivery before Working or a history receipt", () => {
+  const text = "验证　跨行输入\n\n第二段";
+  const {inspectCodexSubmission: inspect, activeView, session, field, notices} = submissionFixture("codex", text);
+  const bubble = ["› 验证 跨行输入", "", "  第二段"];
+  const pending = {session, id: session.id, token: session.token, committed: 10, queuedBefore: 0,
+    submittedBefore: 1, text};
+  activeView.submission = pending;
+  const draft = [...bubble, "• 上次回复", "────────", ...bubble, "────────", "? for shortcuts"];
+  activeView.terminal = terminal(draft, [], [0, 1, 2, 5, 6, 7]);
+  inspect(activeView, draft);
+  assert.equal(activeView.submission, pending);
+
+  const echo = [...bubble, "• 上次回复", "", ...bubble, "", ...codexPrompt];
+  activeView.terminal = terminal(echo, [], [0, 1, 2, 5, 6, 7]);
+  activeView.observedCodexId = "other-session";
+  inspect(activeView, echo);
+  assert.equal(activeView.submission, pending);
+  activeView.observedCodexId = session.id;
+  inspect(activeView, echo);
+  assert.equal(activeView.submission, null);
+  assert.equal(field.value, "");
+  assert.deepEqual(notices, []);
+});
+
+test("a delayed Claude receipt keeps the draft and accepts only a new matching queue record", () => {
+  const {confirmSubmission, waitForSubmission, activeView, session, field, notices} = submissionFixture("claude", "继续");
+  const pending = {session, token: session.token, id: session.id, committed: 10000, known: new Set(["prior"]), text: "继续"};
+  activeView.submission = pending;
+  waitForSubmission(activeView, pending);
+  assert.equal(pending.waiting, true);
+  assert.equal(activeView.submission, pending);
+  assert.equal(field.value, "继续");
+  assert.equal(notices.length, 0);
+  const prior = {id: "prior", text: "继续", time: 12000};
+  confirmSubmission({id: session.id, queued: [prior]});
+  confirmSubmission({id: "different-session", queued: [{...prior, id: "different"}]});
+  assert.equal(activeView.submission, pending);
+  confirmSubmission({id: session.id, queued: [prior, {...prior, id: "queued", time: 30000}]});
+  assert.equal(activeView.submission, null);
+  assert.equal(field.value, "");
+  assert.match(notices[0], /已排队/);
+});
+
+test("a fresh AGY echo confirms delivery while its history is still pending", () => {
+  const text = "那如果 8:2 呢？\n\n测试集会不会太小？";
+  const {agySubmissionBaseline, inspectAgySubmission, activeView, session, field} = submissionFixture("agy", text);
+  const socket = activeView.socket = {readyState: 1};
+  const echo = ["> 那如果 8: 2", "呢？", "", "  测试集会不会太小？"];
+  const before = [...echo, "  上次的回答", ""];
+  const rule = "──────────────────";
+  const composer = [rule, ">", rule, "esc to cancel                              Gemini 4 Neon"];
+  const working = ["⠿  Working..."];
+  const live = [...before, ...echo, ...working, ...composer];
+  const blue = [0, 1, 3];
+  const fresh = [6, 7, 9];
+  activeView.terminal = terminal([...before, ...composer], [1], [], blue);
+  const baseline = agySubmissionBaseline(activeView, text);
+  assert.equal(baseline.matches, 1);
+  const pending = activeView.submission = {session, token: session.token, committed: 10, agyEcho: baseline, text};
+
+  const onlyDraft = [...before, ...working, rule, ...echo, rule, "esc to cancel"];
+  const oldEcho = [...before, ...working, ...composer];
+  for (const [lines, wrapped, styled] of [[onlyDraft, [1, 9], [...blue, 8, 9, 11]],
+    [oldEcho, [1], blue], [live, [1, 7], blue]]) {
+    activeView.terminal = terminal(lines, wrapped, [], styled);
+    inspectAgySubmission(activeView);
+    assert.equal(activeView.submission, pending);
+    assert.equal(field.value, text);
+  }
+  activeView.terminal = terminal(live, [1, 7], [], [...blue, ...fresh]);
+  activeView.socket = {readyState: 1};
+  inspectAgySubmission(activeView);
+  assert.equal(activeView.submission, pending);
+  activeView.socket = socket;
+  inspectAgySubmission(activeView);
+  assert.equal(activeView.submission, null);
+  assert.equal(field.value, "");
+});
+
+test("AGY confirms a background submission without clearing the next draft", () => {
+  const {agySubmissionBaseline, inspectAgySubmission, activeView, session, field} = submissionFixture("agy", "另外一条草稿");
+  const rule = "──────────────────";
+  const composer = [rule, ">", rule, "? for shortcuts"];
+  const background = {socket: {readyState: 1}, draft: "下一条输入", terminal: terminal(composer)};
+  const text = "继续";
+  background.submission = {session, token: session.token, committed: 10, text,
+    agyEcho: agySubmissionBaseline(background, text)};
+  background.terminal = terminal(["> 继续", "⠿  Working...", ...composer], [], [], [0]);
+  inspectAgySubmission(background);
+  assert.equal(background.submission, null);
+  assert.equal(background.draft, "下一条输入");
+  assert.equal(field.value, "另外一条草稿");
+  assert.equal(activeView.submission, undefined);
+});
+
+test("a new Codex receipt from the tail clears the draft before full history is available", () => {
+  const {confirmSubmission, activeView, session, field} = submissionFixture("codex", "请继续");
+  const pending = {session, token: session.token, id: session.id, committed: 10000, known: new Set(["prior"]), text: "请继续"};
+  activeView.submission = pending;
+  const prior = {id: "prior", text: "请继续", time: 12000};
+  confirmSubmission({id: session.id, receipts: [prior]});
+  assert.equal(activeView.submission, pending);
+  confirmSubmission({id: session.id, receipts: [prior, {...prior, id: "new"}]});
+  assert.equal(activeView.submission, null);
+  assert.equal(field.value, "");
+});
+
+test("the shared error toast uses a five-second default and the configured duration", () => {
+  const app = readFileSync(join(__dirname, "../static/app.js"), "utf8");
+  const show = app.slice(app.indexOf("function notice("), app.indexOf("function loginView("));
+  const displaySizes = {};
+  const toast = {classList: {toggle() {}}};
+  const timers = [];
+  const notice = vm.runInNewContext(show + "\nnotice", {
+    messageTimer: null, defaultErrorNoticeSeconds: 5, displaySizes, $: () => toast, clearTimeout,
+    setTimeout: (_, delay) => timers.push(delay),
+  });
+  notice("报错", true);
+  displaySizes["error-notice"] = 10;
+  notice("另一条报错", true);
+  notice("已完成");
+  assert.deepEqual(timers, [5000, 10000, 3600]);
+});
+
+test("Claude queued inputs render as pending user messages on the latest history page", () => {
+  const {queuedMessageEntries} = setup();
+  const page = {end: 10, total: 10, queued: [
+    {id: "sid:queue:1", text: "排队的消息", time: "2026-12-23T05:41:47.633Z"},
+    {id: "sid:queue:2", text: "被截断的预览…", body: "完整的排队消息\n第二行", time: "2026-12-23T05:42:00Z"},
+    {id: "sid:queue:3", text: "<task-notification>后台任务完成</task-notification>", time: "2026-12-23T05:43:00Z"},
+  ]};
+  const entries = queuedMessageEntries(page);
+  assert.equal(entries.length, 2);
+  assert.equal(entries[0].text, "排队的消息");
+  assert.equal(entries[0].role, "user");
+  assert.equal(entries[0].queued, true);
+  assert.equal(entries[1].text, "完整的排队消息\n第二行");
+  assert.equal(queuedMessageEntries({end: 9, total: 10, queued: page.queued}).length, 0);
+});
+
+test("history previews cannot acknowledge a different long message or an earlier queue ticket", () => {
+  const prefix = "😃".repeat(250);
+  for (const kind of ["codex", "claude", "agy"]) {
+    const text = prefix + " 中文\n第二行";
+    const {confirmSubmission, activeView, session, field} = submissionFixture(kind, text);
+    const pending = {session, token: session.token, id: session.id, started: 9900, committed: 10000,
+      known: new Set(["queue-1"]), text};
+    activeView.submission = pending;
+    const receipt = {id: "new", text: prefix, time: 10001};
+    const key = kind === "codex" ? "receipts" : "anchors";
+    const page = {id: session.id, [key]: [receipt]};
+    const message = {role: "user", id: receipt.id, text};
+    confirmSubmission(page);
+    confirmSubmission({...page, messages: [{...message, text: prefix + "另一条"}]});
+    confirmSubmission({...page, [key]: [{...receipt, queue_id: "queue-1"}], messages: [message]});
+    assert.equal(activeView.submission, pending);
+    confirmSubmission({...page, messages: [message]});
+    assert.equal(field.value, "");
+    assert.equal(activeView.submission, null);
+  }
+});
+
+test("a confirmed long Claude queue receipt preserves an identical retyped draft", () => {
+  const text = "中".repeat(255);
+  const {confirmSubmission, activeView, session, field} = submissionFixture("claude", text);
+  activeView.submission = {session, token: session.token, draftRevision: 1, committed: 10000, known: new Set(), text};
+  activeView.draftRevision = 2;
+  const queued = {id: "next", text: text.slice(0, 250), time: 11000};
+  confirmSubmission({id: session.id, queued: [{...queued, body: text + "错"}]});
+  assert.ok(activeView.submission);
+  confirmSubmission({id: session.id, queued: [{...queued, body: text}]});
+  assert.equal(activeView.submission, null);
+  assert.equal(field.value, text);
+});
+
+test("a replay from a replacement Codex socket cannot acknowledge pending input", () => {
+  const {inspectCodexSubmission, activeView, session} = submissionFixture("codex", "继续");
+  activeView.socket = {};
+  activeView.submission = {session, socket: {}, token: session.token, committed: 10, text: "继续", queuedBefore: 0};
+  inspectCodexSubmission(activeView, [queueHeading, "  ↳ 继续", ...codexPrompt]);
+  assert.ok(activeView.submission);
+});
+
+test("two identical Codex turns less than a second apart use separate indexed rows", () => {
+  const {Conversation: chat} = setup();
+  const first = {id: "indexed:1", role: "user", text: "继续", time: 10000};
+  chat.page = {id: "session", end: 1, total: 1, messages: [first]};
+  chat.codexTail = {id: "session", messages: [{...first, id: "raw:1"}, {...first, id: "raw:2", time: 10180}]};
+  assert.deepEqual(Array.from(chat.displayedMessages(), m => m.id), ["indexed:1", "raw:2"]);
+  chat.page.messages.push({...first, id: "indexed:2", time: 10180});
+  assert.deepEqual(Array.from(chat.displayedMessages(), m => m.id), ["indexed:1", "indexed:2"]);
+});
