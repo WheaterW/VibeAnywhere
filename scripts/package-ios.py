@@ -84,7 +84,8 @@ def check_app(app):
     version, build_number = info["CFBundleShortVersionString"], info["CFBundleVersion"]
     require(re.fullmatch(r"\d+\.\d+\.\d+", version) and re.fullmatch(r"[1-9]\d*", build_number),
             "Expected a numeric version and positive build number")
-    return f"ios-v{version}-beta.{build_number}"
+    require(version == json.loads((ROOT / "packaging/package.json").read_bytes())["version"], "iOS and workspace versions disagree")
+    return f"ios-v{version}"
 
 
 def write_ipa(app, dest):
@@ -112,7 +113,7 @@ def package(derived, scratch):
     app = build(derived)
     tag = check_app(app)
     if os.environ.get("GITHUB_REF_TYPE") == "tag":
-        require(os.environ.get("GITHUB_REF_NAME") == tag, f"Expected tag {tag}")
+        require(os.environ.get("GITHUB_REF_NAME") in (tag, tag.removeprefix("ios-")), f"Expected tag {tag}")
     output = ROOT / "dist" / tag
     require(not output.exists(), f"{output} already exists. Move it aside or increment the build number.")
     stage = scratch / "artifacts"

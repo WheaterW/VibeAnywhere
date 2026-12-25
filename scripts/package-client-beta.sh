@@ -7,7 +7,7 @@ remote=${2:?Provide the verified remote bundle directory}
 tool="${ANDROID_SDK_ROOT:?}/build-tools/35.0.1"
 plist="$app/Contents/Info.plist"
 version=$(plutil -extract VibeClientVersion raw "$plist")
-[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+-beta\.[0-9]+$ ]]
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-beta\.[0-9]+)?$ ]]
 [[ $(plutil -extract CFBundleIdentifier raw "$plist") == app.vibeanywhere.standalone.mac ]]
 codesign --verify --strict --all-architectures "$app"
 # Some Xcode versions parse a second architecture as another input file.

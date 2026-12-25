@@ -14,7 +14,7 @@ using Org.BouncyCastle.Crypto.Signers;
 // Only an explicit signed Windows entry can authorize a Windows download.
 internal static class ClientUpdates {
     internal const string Version=Bundle.Version;
-    internal const int Build=4;
+    internal const int Build=5;
     const string Repo="WheaterW/VibeAnywhere";
     const string Key="IkzjE8izOGdzO/eWrHIZBJRLMnJORDb1Oezpkq0c9v4=";
     internal class Asset {public string name {get;set;}}

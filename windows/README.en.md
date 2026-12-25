@@ -1,4 +1,4 @@
-# Vibe Anywhere 0.2.0-beta.26 preview · Windows x64
+# Vibe Anywhere 0.2.0 · Windows x64
 
 [简体中文](README.md) · [Project](https://github.com/WheaterW/VibeAnywhere) · [Linux setup](https://github.com/WheaterW/VibeAnywhere/blob/master/docs/en/quickstart.md#manual)
 
@@ -10,7 +10,7 @@ Requires Windows 10/11 x64, .NET Framework 4.8, Windows OpenSSH Client and the W
 
 - Open the upper-left menu and choose Offline demo to browse two fictional histories in the real workspace. No live commands, files or models are available in demo mode.
 - In PowerShell, replace dev-linux with your alias or user@host. Run `ssh dev-linux` and verify the fingerprint through a trusted channel. Set up a key or ssh-agent so `ssh -o BatchMode=yes dev-linux true` works.
-- Choose SSH Hosts. Empty ports use OpenSSH settings and automatic service detection. The client runs the bundled bootstrap.py status probe over SSH. For eligible older versions, choose Update and connect, Keep current version, or Cancel. Startup groups updates into one prompt and applies approved updates one host at a time. An update briefly restarts the workspace. Background reconnects skip the prompt. You can also choose Upgrade remote workspace from the menu. The bundled bootstrap resolves the base Python interpreter before switching releases. Confirm before installing or upgrading the Linux user service in ~/.vibe-anywhere. The installer uses the same 0.2.0-beta.26 Linux service as macOS and may offer to download Python.
+- Choose SSH Hosts. Empty ports use OpenSSH settings and automatic service detection. The client runs the bundled bootstrap.py status probe over SSH. For eligible older versions, choose Update and connect, Keep current version, or Cancel. Startup groups updates into one prompt and applies approved updates one host at a time. An update briefly restarts the workspace. Background reconnects skip the prompt. You can also choose Upgrade remote workspace from the menu. The bundled bootstrap resolves the base Python interpreter before switching releases. Confirm before installing or upgrading the Linux user service in ~/.vibe-anywhere. The installer uses the same 0.2.0 Linux service as macOS and may offer to download Python.
 - Phone QR supports Android, iPhone and iPad over direct connections and one ProxyJump. Use a trusted LAN. The invitation listens on a private interface for two minutes. Check the code and fingerprint before granting access to files and commands. Retry LAN pairing or switch to manual public key entry if needed.
 
 ## Desktop
@@ -40,7 +40,7 @@ Each host uses a separate private browser profile. Host selections, paths, setti
 
 Follow the [build guide](../docs/en/build.md) and run `bash scripts/build-remote.sh` from the root to prepare the same Linux bundle used by macOS. You can also copy dist/remote from a trusted build machine or pass `-RemoteDir` with a verified bundle of the same version. The build checks SHA256SUMS, protocol and version, then embeds both file hashes in the executable.
 
-Run the following commands from the repository root on Windows. The first build downloads and checks pinned dependencies. Outputs are dist/windows and dist/vibe-anywhere-0.2.0-beta.26-windows-x64.zip.
+Run the following commands from the repository root on Windows. The first build downloads and checks pinned dependencies. Outputs are dist/windows and dist/vibe-anywhere-0.2.0-windows-x64.zip.
 
 ```powershell
 .\windows\build.ps1 -Test

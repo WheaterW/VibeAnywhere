@@ -1,0 +1,55 @@
+name: Windows candidate
+on:
+  workflow_dispatch:
+  push:
+    branches: ['candidate/*']
+permissions:
+  contents: read
+
+jobs:
+  bundle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: bash scripts/build-remote.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-bundle
+          path: dist/remote/
+          compression-level: 0
+          retention-days: 3
+          if-no-files-found: error
+  windows:
+    needs: bundle
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-bundle
+          path: dist/remote
+      - name: Build x64 package
+        shell: powershell
+        run: .\windows\build.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64
+          path: dist/vibe-anywhere-*-windows-x64.zip
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+      - name: Test with local fixtures
+        shell: powershell
+        run: .\windows\build.ps1 -Test

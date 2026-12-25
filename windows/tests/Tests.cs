@@ -285,9 +285,9 @@ internal static class Tests {
         }
         Assert(Remote.Frame().Length>1000000,"verified Linux bootstrap frame");
         Assert(Remote.CanUpgrade("0.2.0-beta.23") && Remote.CanUpgrade("0.2.0-beta.24") && Remote.CanUpgrade("0.2.0-beta.25") &&
-            !Remote.CanUpgrade(Remote.Release) && !Remote.CanUpgrade("0.2.0-beta.27"),"optional upgrades never downgrade a current or newer release");
+            !Remote.CanUpgrade(Remote.Release) && Remote.CanUpgrade("0.2.0-beta.27") && !Remote.CanUpgrade("0.2.1-beta.1"),"optional upgrades never downgrade a current or newer release");
         Assert(Remote.CanUpgrade("0.1.9") && !Remote.CanUpgrade("0.2.0") && !Remote.CanUpgrade("0.2.0-beta.023")
-            && !Remote.CanUpgrade("0.2.0-beta.100") && !Remote.CanUpgrade("unknown"),"compare release and beta versions numerically");
+            && Remote.CanUpgrade("0.2.0-beta.100") && !Remote.CanUpgrade("0.2.0-beta.100","0.2.0-beta.26") && !Remote.CanUpgrade("unknown"),"compare release and beta versions numerically");
         var status=new Remote.Status{protocol=1,installed=true,healthy=true,canInstall=true,port=23456,version="0.2.0-beta.24"};
         Assert(Remote.Offer(status,true) && !Remote.Offer(status,false),"prompt on interactive connect only");
         status.version=Remote.Release;
