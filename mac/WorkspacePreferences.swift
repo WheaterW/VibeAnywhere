@@ -1,5 +1,57 @@
 import Foundation
 
+/// These are the size choices accepted by the workspace, including 0 for full width.
+/// Keep a preset separate from the live layout, host preferences and agent settings.
+struct WorkspaceDisplay: Equatable {
+    static let zoomSteps = Array(stride(from: 60, through: 200, by: 10))
+    // Dragged widths need not be one of the menu shortcuts.
+    static let widthRanges = ["chat-width": 300...16384, "sidebar-width": 248...4096]
+    static let fields: [(key: String, choices: [Int])] = [
+        ("base", Array(12...24)), ("chat", Array(12...26)),
+        ("chat-width", [720, 960, 1200, 1440, 1680, 1920, 0]),
+        ("composer", Array(12...26)), ("terminal", Array(10...24)),
+        ("sessions", Array(12...24)), ("sidebar-width", [248, 280, 320, 376, 420, 480, 560, 640, 720]),
+        ("files", Array(12...24)),
+        ("preview", Array(12...26)), ("table-column", [72, 88, 112, 144, 180, 220, 280]),
+        ("pdf", [75, 90, 100, 110, 125, 150, 175, 200])
+    ]
+    let sizes: [String: Int]
+    let zoom: Int
+
+    init(sizes: [String: Int] = [:], zoom: Int = 100) {
+        var valid = [String: Int]()
+        for (key, choices) in Self.fields {
+            if let value = sizes[key], choices.contains(value) || Self.widthRanges[key]?.contains(value) == true {
+                valid[key] = value
+            }
+        }
+        self.sizes = valid
+        self.zoom = Self.zoomSteps.contains(zoom) ? zoom : 100
+    }
+
+    enum ZoomAction {
+        case increase, decrease, reset
+
+        static func shortcut(_ key: String, shift: Bool) -> Self? {
+            switch key {
+            case "+", "=": return .increase
+            case "-" where !shift: return .decrease
+            case "0" where !shift: return .reset
+            default: return nil
+            }
+        }
+
+        func apply(to current: Int, defaultZoom: Int) -> Int {
+            switch self {
+            case .increase: return WorkspaceDisplay.zoomSteps.first { $0 > current } ?? current
+            case .decrease: return WorkspaceDisplay.zoomSteps.last { $0 < current } ?? current
+            case .reset: return defaultZoom
+            }
+        }
+    }
+}
+
+
 /// Keep the existing per-alias locations when upgrading the standalone client.
 struct WorkspacePreferences {
     private let defaults: UserDefaults
@@ -8,6 +60,7 @@ struct WorkspacePreferences {
     private let locationsKey = "workspaceLocationsByAlias"
     private let pinnedHostsKey = "sshPinnedTabAliases"
     private let displaySettingsKey = "workspaceDisplaySettings"
+    private let displayDefaultsKey = "workspaceDisplayDefaults.v1"
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -67,6 +120,46 @@ struct WorkspacePreferences {
             if let newValue { defaults.set(newValue, forKey: displaySettingsKey) }
             else { defaults.removeObject(forKey: displaySettingsKey) }
         }
+    }
+
+    private var displayPayload: [String: Any] {
+        guard let text = displaySettingsJSON,
+              let object = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any] else { return [:] }
+        return object
+    }
+
+    func currentDisplay(zoom: Int) -> WorkspaceDisplay {
+        let sizes = displayPayload["sizes"] as? [String: Any] ?? [:]
+        return WorkspaceDisplay(sizes: sizes.compactMapValues { $0 as? Int }, zoom: zoom)
+    }
+
+    // Without an explicit preset, preserve the earlier behavior of remembering the last sizes.
+    var displayDefaults: WorkspaceDisplay? {
+        get {
+            guard let saved = defaults.dictionary(forKey: displayDefaultsKey),
+                  let sizes = saved["sizes"] as? [String: Int], let zoom = saved["zoom"] as? Int else { return nil }
+            return WorkspaceDisplay(sizes: sizes, zoom: zoom)
+        }
+        nonmutating set {
+            guard let newValue else { defaults.removeObject(forKey: displayDefaultsKey); return }
+            defaults.set(["sizes": newValue.sizes, "zoom": newValue.zoom], forKey: displayDefaultsKey)
+        }
+    }
+
+    @discardableResult
+    func applyDisplay(_ display: WorkspaceDisplay, previewOnly: Bool = false) -> String? {
+        var payload = displayPayload
+        var sizes = payload["sizes"] as? [String: Any] ?? [:]
+        for (key, _) in WorkspaceDisplay.fields where !previewOnly || key == "preview" || key == "pdf" {
+            sizes[key] = display.sizes[key]
+        }
+        payload["sizes"] = sizes
+        payload["action"] = "set"
+        payload.removeValue(forKey: "seedLayout")
+        guard let data = try? JSONSerialization.data(withJSONObject: payload) else { return nil }
+        let text = String(decoding: data, as: UTF8.self)
+        displaySettingsJSON = text
+        return text
     }
 
     func path(for alias: String) -> String? {

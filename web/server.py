@@ -413,7 +413,7 @@ def write_state_json(name, items):
 
 DISPLAY_SIZES = {
     "base": range(12, 25), "chat": range(12, 27), "composer": range(12, 27), "preview": range(12, 27),
-    "chat-width": (720, 960, 1200, 1440, 1680, 1920, 0),
+    "chat-width": range(300, 16385), "sidebar-width": range(248, 4097),
     "table-column": (72, 88, 112, 144, 180, 220, 280),
     "terminal": range(10, 25), "sessions": range(12, 25), "files": range(12, 25),
     "pdf": (75, 90, 100, 110, 125, 150, 175, 200),
@@ -474,7 +474,7 @@ async def configure_agents(req):
 
 async def display_settings(req):
     client = req.query.get("client")
-    if client not in ("android", "mac", "windows"):
+    if client not in ("android", "ios", "mac", "windows"):
         raise web.HTTPBadRequest(text="客户端类型无效")
     args = await parse_body(req) if req.method == "POST" else None
     state_file = "display-settings.json"
@@ -486,12 +486,14 @@ async def display_settings(req):
     if args is not None:
         module, size = args.get("module"), args.get("size")
         choices = DISPLAY_SIZES.get(module) if isinstance(module, str) else None
-        if not choices or "size" not in args or (size is not None
-                and (type(size) is not int or size not in choices)):
+        if choices is None or "size" not in args:
             raise web.HTTPBadRequest(text="显示设置无效")
         if size is None:
             sizes.pop(module, None)
         else:
+            full_width = module == "chat-width" and size == 0
+            if type(size) is not int or not (full_width or size in choices):
+                raise web.HTTPBadRequest(text="显示设置无效")
             sizes[module] = size
         write_state_json(state_file, settings)
     return reply({"sizes": sizes})
@@ -503,7 +505,7 @@ PINNED_KINDS = ("codex", "claude", "agy", "shell")
 
 async def pinned_tabs(req):
     client = req.query.get("client")
-    if client not in ("android", "mac", "windows"):
+    if client not in ("android", "ios", "mac", "windows"):
         raise web.HTTPBadRequest(text="客户端类型无效")
     args = await parse_body(req) if req.method == "POST" else None
     state_file = "pinned-tabs.json"
@@ -1450,7 +1452,7 @@ async def assets(req):
     if name in VENDOR:
         return web.FileResponse(BASE / "node_modules" / VENDOR[name])
     if name in ("index.html", "i18n.js", "app.js", "conversation.js", "preview.js", "pdf-reader.js", "files.js", "approval.js",
-                "terminal-history.js", "trash.js", "style.css", "markdown-editor.js", "file-actions.js"):
+                "terminal-history.js", "trash.js", "style.css", "markdown-editor.js", "file-actions.js", "va.png"):
         return web.FileResponse(BASE / "static" / name)
     raise web.HTTPNotFound()
 

@@ -28,6 +28,7 @@ windows/**/bin/
 windows/**/obj/
 DerivedData/
 xcuserdata/
+.swiftpm/
 *.xcuserstate
 *.xcarchive/
 *.ipa

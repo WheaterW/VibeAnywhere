@@ -126,6 +126,8 @@ final class Ui {
         case "启动时连接上次使用的主机": return "Connect to last host on launch";
         case "SSH 连接通知": return "SSH notifications";
         case "版本与更新": return "Version & updates";
+        case "关于 Vibe Anywhere": return "About Vibe Anywhere";
+        case "作者 · WheaterW": return "Created by WheaterW";
         case "当前版本 ": return "Version ";
         case " · 构建 ": return " · Build ";
         case "尚未设置 SSH 更新源": return "No SSH update source selected";
@@ -185,6 +187,7 @@ final class Ui {
         case "停止等待": return "Stop waiting";
         case "\n\n请确认自己的 Mac 显示相同的核对码，再点击「授权目标机」。": return "\n\nCheck that your Mac displays the same code, then click Authorize host.";
         case "\n\n手机公钥指纹\n": return "\n\nPhone key fingerprint\n";
+        case "目标机已授权，可从连接列表打开。": return "Access granted. Open the server from your connections.";
         case "Mac 已确认目标机授权。": return "Mac confirmed destination access.";
         case "Mac 已取消授权，连接配置已保留。": return "Mac canceled authorization. Settings saved.";
         case "目标机授权未完成，请在 Mac 上查看原因。": return "Authorization incomplete. Check your Mac for details.";

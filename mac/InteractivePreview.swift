@@ -5,6 +5,11 @@ import WebKit
 @MainActor
 final class InteractivePreview: NSObject, WKNavigationDelegate, NSWindowDelegate {
     private var panel: NSWindow?
+    var pageZoom: CGFloat = 1 {
+        didSet { (panel?.contentView as? WKWebView)?.pageZoom = pageZoom }
+    }
+
+    func owns(_ window: NSWindow) -> Bool { panel === window }
 
     func open(_ markup: String) {
         close()
@@ -12,6 +17,7 @@ final class InteractivePreview: NSObject, WKNavigationDelegate, NSWindowDelegate
         configuration.websiteDataStore = .nonPersistent()
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
         let browser = WKWebView(frame: .zero, configuration: configuration)
+        browser.pageZoom = pageZoom
         browser.navigationDelegate = self
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 760),
                               styleMask: [.titled, .closable, .resizable, .miniaturizable],

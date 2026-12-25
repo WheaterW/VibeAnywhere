@@ -1,9 +1,5 @@
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
-    <background>
-        <shape android:shape="rectangle">
-            <gradient android:angle="315" android:startColor="#304D75" android:endColor="#0B172B" />
-        </shape>
-    </background>
+    <background android:drawable="@drawable/ic_va_background" />
     <foreground android:drawable="@drawable/ic_va_foreground" />
     <monochrome android:drawable="@drawable/ic_va_foreground" />
 </adaptive-icon>

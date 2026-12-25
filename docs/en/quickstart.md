@@ -4,9 +4,10 @@
 
 **First check that you can log in to your own Linux server over SSH.** Vibe Anywhere is a remote client. Your code, coding agents, and terminal sessions live on the server. For a first test, run `pwd` in a regular terminal and reconnect to it. You can do this without a model account.
 
-- **With a Mac**, check the host requirements below and let the [macOS client](#macos) install the service. Pair Android afterward if desired.
+- **With a Mac**, check the host requirements below and let the [macOS client](#macos) install the service. You can then pair your phone or tablet.
 - **On Windows 10/11 x64**, follow the [Windows setup guide](../../windows/README.en.md) to extract the client, verify the SSH host key and connect.
 - **With Android only**, use a computer with SSH to [install the service manually](#manual), then [add your phone](#android).
+- **On iPhone or iPad**, [sign and install the IPA](#ios), then pair by QR code or add a host manually.
 
 <a id="language"></a>
 ## Choose a language
@@ -14,7 +15,7 @@
 The default is **System default**. Chinese system locales use Simplified Chinese. Other locales use English. You can also choose **English** or **简体中文**.
 
 - **Mac**　Press `⌘,`, choose **Vibe Anywhere → Settings… → Language**, and select **OK**.
-- **Android**　Open **Settings → Language**.
+- **Android, iPhone and iPad**　Open **Settings → Language**.
 - **Connected workspace**　Open **Display & input → Language**. On mobile, open the **⋯** menu first.
 
 Each device saves its own choice for all hosts in that client. Switching languages keeps your session and draft. Messages, agent replies, terminal output, and files stay in their original language.
@@ -31,7 +32,7 @@ ssh -p 22 dev@203.0.113.10 pwd
 
 If the command prints a directory on the server, such as `/home/dev`, SSH login worked.
 
-**If the server only has a private IP address**, connect directly on the same private network. When away, you can use an SSH jump host with a public IP address and access to the server. Android supports one jump host. QR pairing sets up and authorizes the device. Your phone still needs to reach the server or jump host over mobile data.
+**If the server only has a private IP address**, connect directly on the same private network. When away, you can use an SSH jump host with a public IP address and access to the server. Android, iPhone and iPad support one jump host. QR pairing sets up and authorizes the device. Your phone still needs to reach the server or jump host over mobile data.
 
 The following steps use `dev-linux` as the SSH alias. Substitute an existing alias if you have one. To set up a direct connection, add this example to `~/.ssh/config` on your computer, using the connection details you just verified.
 
@@ -91,8 +92,18 @@ On your home screen, look for **Anywhere** with the **VA** icon. Inside the app,
 
 Once connected, [configure agents](features.md#agent-settings) under **⋯ → Display & input**, open a saved session, or repeat the terminal test in step 2 above.
 
+<a id="ios"></a>
+## iPhone and iPad
+
+1. On a Mac or Windows PC, [download, sign and install the universal IPA](../../ios/README.en.md#ipa) for iOS or iPadOS 17+. Open **Anywhere** on the Home Screen.
+2. Install the workspace service once under the target Linux account. Use a desktop client or [install it manually](#manual).
+3. On the same LAN, scan the Mac’s **Pair phone** QR code. Verify the host fingerprints and matching codes before approving. Alternatively, [enter the SSH details and enroll the device key manually](../../ios/README.en.md#connect).
+4. After pairing, connect directly to the server. The computer can be offline. Run `pwd` in a terminal, disconnect, and reconnect to the same session.
+
+**Updates and renewals**　Download each new IPA from an `ios-v` prerelease on GitHub Releases and reinstall with the original signing identity. Renew free Personal Team profiles every 7 days.
+
 <a id="updates"></a>
-## Client updates
+## macOS and Android client updates
 
 For your first install, get the ZIP or APK from [GitHub Releases](https://github.com/WheaterW/VibeAnywhere/releases), compare its digest with `SHA256SUMS`, and follow the steps above. The app checks in the background at launch by default. You can connect immediately. Beta clients see new betas as well as stable releases. Stable clients see stable releases only.
 
@@ -127,7 +138,7 @@ sha256sum -c SHA256SUMS && python3 bootstrap.py install server.tar.gz "$(awk '$2
 python3 bootstrap.py status
 ```
 
-Check for `healthy: true` and compare `version` with the [source version](../../packaging/package.json). Continue with [Android](#android).
+Check for `healthy: true` and compare `version` with the [source version](../../packaging/package.json). Continue with [Android](#android) or [iPhone and iPad](#ios).
 
 ## Troubleshooting
 

@@ -528,7 +528,35 @@ public final class MainActivity extends Activity {
         add(enrollment, keyText, 10);
         add(enrollment, text(Ui.text("添加连接后，点该连接旁的「授权」生成适用的命令。"), 13, MUTED), 8);
 
+        add(body, action(Ui.text("关于 Vibe Anywhere"), false, this::showAbout), 14);
+        add(body, credit(), 4);
         updateKey();
+    }
+
+    private static final String AUTHOR = "https://github.com/WheaterW";
+    private static final String PROJECT = AUTHOR + "/VibeAnywhere";
+
+    private TextView credit() {
+        TextView label = text("© 2026 WheaterW & contributors", 13, MUTED);
+        label.setMinHeight(dp(48));
+        label.setGravity(Gravity.CENTER);
+        label.setOnClickListener(v -> openPage(AUTHOR));
+        return label;
+    }
+
+    private void showAbout() {
+        LinearLayout body = column();
+        body.setPadding(dp(20), dp(8), dp(20), 0);
+        add(body, text("Vibe Anywhere · " + version, 16, INK), 0);
+        add(body, action(Ui.text("作者 · WheaterW"), false, () -> openPage(AUTHOR)), 12);
+        add(body, action("GitHub", false, () -> openPage(PROJECT)), 6);
+        add(body, action("Apache-2.0", false, () -> openPage(PROJECT + "/blob/master/LICENSE")), 6);
+        add(body, credit(), 4);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(body);
+        new AlertDialog.Builder(this).setTitle(Ui.text("关于 Vibe Anywhere")).setView(scroll)
+                .setNeutralButton(Ui.text("检查更新"), (dialog, which) -> checkForUpdates(true))
+                .setPositiveButton(Ui.text("关闭"), null).show();
     }
 
     private LinearLayout connectionCard(ConnectionProfiles.Entry profile, TextView count) {
@@ -846,9 +874,13 @@ public final class MainActivity extends Activity {
                 if (isDestroyed() || pendingPairing != pairing || !waiting.isShowing()) return;
                 pendingPairing = null;
                 waiting.dismiss();
-                if (result == 1 && entry.route.jump == null && pages.isEmpty() && canStartPairedConnection(entry)) {
-                    if (settings != null) closeSettings();
-                    connect(entry);
+                if (result == 1 && entry.route.jump == null) {
+                    if (pages.isEmpty() && canStartPairedConnection(entry)) {
+                        if (settings != null) closeSettings();
+                        connect(entry);
+                    } else {
+                        Toast.makeText(this, Ui.text("目标机已授权，可从连接列表打开。"), Toast.LENGTH_LONG).show();
+                    }
                     return;
                 }
                 String message = result == 1 ? Ui.text("Mac 已确认目标机授权。")
@@ -938,11 +970,14 @@ public final class MainActivity extends Activity {
     }
 
     private void releasePage() {
-        if (releases == null) return;
+        if (releases != null) openPage(releases.page);
+    }
+
+    private void openPage(String url) {
         try {
-            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(releases.page)));
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
         } catch (android.content.ActivityNotFoundException missing) {
-            Toast.makeText(this, releases.page, Toast.LENGTH_LONG).show();
+            Toast.makeText(this, url, Toast.LENGTH_LONG).show();
         }
     }
 
@@ -1784,6 +1819,9 @@ public final class MainActivity extends Activity {
         page.web = browser;
         browser.setBackgroundColor(CANVAS);
         WebSettings settings = browser.getSettings();
+        // Keep pinches inside the image/PDF viewers. The HTML report has its own WebView.
+        settings.setSupportZoom(false);
+        settings.setBuiltInZoomControls(false);
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
         settings.setAllowFileAccess(false);

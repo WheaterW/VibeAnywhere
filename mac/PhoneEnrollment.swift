@@ -21,14 +21,24 @@ final class PhoneEnrollment: NSObject {
         self.text = text
     }
 
-    func start(address: IPv4Address?) {
+    private var preferredInterfaces: [String] = []
+
+    func start(preferred: [String]) {
+        preferredInterfaces = preferred
+        guard let address = PhoneLAN.address(preferred: preferred) else {
+            showUnavailable(L("未找到可用的局域网 IPv4 地址。"))
+            return
+        }
         pairing.onReady = { [weak self] ticket in self?.showCode(ticket) }
         pairing.onClaim = { [weak self] claim in
             guard let self, let window = self.window, let sheet = self.sheet else { self?.cancel(); return }
             self.incoming = claim
             window.endSheet(sheet.window, returnCode: NSApplication.ModalResponse(rawValue: 1100))
         }
-        pairing.onExpire = { [weak self] in self?.cancel() }
+        pairing.onExpire = { [weak self] in
+            guard let self, self.incoming == nil else { self?.cancel(); return }
+            self.endCode(1102)
+        }
         pairing.start(profile: text, address: address)
     }
 
@@ -56,16 +66,49 @@ final class PhoneEnrollment: NSObject {
         }
     }
 
-    private func showCode(_ ticket: String?) {
+    private func endCode(_ code: Int) {
+        guard !closed, incoming == nil, let sheet, let window, sheet.window.sheetParent === window else { return }
+        pairing.stop()
+        window.endSheet(sheet.window, returnCode: NSApplication.ModalResponse(rawValue: code))
+    }
+
+    @objc private func switchToManual() { endCode(1101) }
+
+    private func showUnavailable(_ reason: String) {
+        pairing.stop()
+        let alert = NSAlert()
+        alert.messageText = L("局域网配对不可用")
+        alert.informativeText = reason + "\n" + L("请将 Mac 和移动设备接入同一局域网，检查 Mac 的本地网络权限后重试。")
+        alert.addButton(withTitle: L("重试"))
+        alert.addButton(withTitle: L("手动模式"))
+        alert.addButton(withTitle: L("取消"))
+        present(alert) { [weak self] response in
+            guard let self else { return }
+            switch response {
+            case .alertFirstButtonReturn: self.start(preferred: self.preferredInterfaces)
+            case .alertSecondButtonReturn: self.showCode(nil, manual: true)
+            default: self.cancel()
+            }
+        }
+    }
+
+    private func showCode(_ ticket: String?, manual: Bool = false) {
+        if ticket == nil && !manual {
+            showUnavailable(L("Mac 未能启动本地配对监听。"))
+            return
+        }
         let alert = NSAlert()
         alert.messageText = L("添加 %@ 到手机", profile.sshAlias)
         let png = try? profile.qrPNG(pairing: ticket)
-        let live = ticket != nil && png != nil
-        if !live { pairing.stop() }
-        let code = (png ?? (try? profile.qrPNG())).flatMap { NSImage(data: $0) }
-        alert.informativeText = live
-            ? L("用同一局域网内的 Android 手机扫码，点「保存并请求授权」。Mac 只为目标机授权。")
-            : L("局域网配对不可用。可复制配置到手机，再手动授权。")
+        let code = png.flatMap { NSImage(data: $0) }
+        if !manual && code == nil {
+            pairing.stop()
+            showCode(nil, manual: true)
+            return
+        }
+        alert.informativeText = manual
+            ? L("手动模式下，请先导入连接配置，再粘贴移动设备的 SSH 公钥。")
+            : L("请用同一局域网内的手机或平板扫码并请求授权。公钥会自动发送到 Mac。")
         let details = NSStackView()
         details.orientation = .vertical
         details.alignment = .leading
@@ -88,7 +131,7 @@ final class PhoneEnrollment: NSObject {
         addEndpoint(L("目标主机"), profile.target)
         if let jump = profile.jump { addEndpoint(L("SSH 跳板"), jump) }
         let note = NSTextField(wrappingLabelWithString:
-            live ? L("一次性配对码，2 分钟内有效。请保持此窗口打开，只用自己的手机扫描。") : L("此码仅导入配置。可在手机上复制 SSH 公钥，再点下方「粘贴手机公钥」。"))
+            !manual ? L("一次性配对码，2 分钟内有效。请保持此窗口打开，只用自己的手机扫描。") : L("此码仅导入配置。可在手机上复制 SSH 公钥，再点下方「粘贴手机公钥」。"))
         note.widthAnchor.constraint(equalToConstant: 350).isActive = true
         note.textColor = .secondaryLabelColor
         details.addArrangedSubview(note)
@@ -101,23 +144,48 @@ final class PhoneEnrollment: NSObject {
             let image = NSImageView(image: code)
             image.imageScaling = .scaleNone
             image.setAccessibilityLabel(L("手机 SSH 连接配置二维码"))
-            content.addArrangedSubview(image)
+            let qr = NSStackView(views: [image])
+            qr.orientation = .vertical
+            qr.alignment = .centerX
+            qr.spacing = 6
+            if !manual {
+                let title = L("自动上传公钥失败？试试手动模式")
+                let label = NSMutableAttributedString(string: title, attributes: [
+                    .font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor])
+                let link = (title as NSString).range(of: L("试试手动模式"))
+                if link.location != NSNotFound {
+                    label.addAttributes([.foregroundColor: NSColor.linkColor,
+                                         .underlineStyle: NSUnderlineStyle.single.rawValue], range: link)
+                }
+                let button = NSButton(title: title, target: self, action: #selector(switchToManual))
+                button.controlSize = .small
+                button.isBordered = false
+                button.attributedTitle = label
+                qr.addArrangedSubview(button)
+            }
+            content.addArrangedSubview(qr)
         }
         content.addArrangedSubview(details)
         content.setFrameSize(content.fittingSize)
         alert.accessoryView = content
         alert.addButton(withTitle: L("关闭"))
-        alert.addButton(withTitle: L("复制配置"))
-        alert.addButton(withTitle: L("粘贴手机公钥"))
+        if manual {
+            alert.addButton(withTitle: L("复制配置"))
+            alert.addButton(withTitle: L("粘贴手机公钥"))
+        }
         present(alert) { [weak self] response in
             guard let self else { return }
             if response.rawValue == 1100, let claim = self.incoming {
                 self.confirm(claim.phone, code: claim.code)
-            } else if response == .alertThirdButtonReturn {
+            } else if response.rawValue == 1101 {
+                self.showCode(nil, manual: true)
+            } else if response.rawValue == 1102 {
+                self.showUnavailable(L("配对码已失效，请重试并扫描新码。"))
+            } else if manual && response == .alertThirdButtonReturn {
                 self.pairing.stop()
                 self.paste()
             } else {
-                if response == .alertSecondButtonReturn {
+                if manual && response == .alertSecondButtonReturn {
                     // Clipboard and saved profiles never carry the live invitation.
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(self.text, forType: .string)
@@ -167,25 +235,17 @@ final class PhoneEnrollment: NSObject {
         line(phone.fingerprint, size: 12, mono: true)
         if let jump = profile.jump {
             line(L("跳板机    ") + jump.destination, size: 14)
-            line(L("请将原始公钥粘贴到跳板机的独立授权入口。此处不会修改跳板机权限。"), size: 13)
+            line(L("跳板机需单独授权，请使用移动设备上的跳板机公钥。"), size: 13)
         }
-        let copy = NSButton(title: L("复制手机 SSH 公钥"), target: self, action: #selector(copyPhoneKey(_:)))
-        stack.addArrangedSubview(copy)
         stack.setFrameSize(stack.fittingSize)
         return stack
-    }
-
-    @objc private func copyPhoneKey(_ sender: NSButton) {
-        guard let phone else { return }
-        NSPasteboard.general.clearContents()
-        if NSPasteboard.general.setString(phone.raw, forType: .string) { sender.title = L("已复制手机 SSH 公钥") }
     }
 
     private func confirm(_ phone: PhonePublicKey, code: String?) {
         self.phone = phone
         let alert = NSAlert()
         alert.messageText = L("允许手机访问 %@？", profile.sshAlias)
-        alert.informativeText = (code == nil ? L("请核对手机公钥指纹。") : L("请确认手机显示相同的核对码。")) +
+        alert.informativeText = (code == nil ? L("请核对手机公钥指纹。") : L("已收到设备公钥。请确认两端核对码一致。")) +
             L("授权后，手机可通过工作台使用该账号的终端和文件。")
         alert.accessoryView = keyDetails(phone, code: code)
         alert.addButton(withTitle: L("取消"))

@@ -12,7 +12,7 @@ WEB_FILES = (
     "server.py", "worker.py", "conversation.py", "agent_settings.py", "static/index.html", "static/style.css",
     "static/i18n.js", "static/app.js", "static/approval.js", "static/conversation.js", "static/file-actions.js",
     "static/files.js", "static/markdown-editor.js", "static/preview.js", "static/pdf-reader.js",
-    "static/terminal-history.js", "static/trash.js",
+    "static/terminal-history.js", "static/trash.js", "static/va.png",
 )
 REMOTE_FILES = ("device.py", "android_release.py")
 VENDOR_FILES = (

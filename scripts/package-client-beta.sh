@@ -15,6 +15,12 @@ for arch in arm64 x86_64; do
     xcrun lipo "$app/Contents/MacOS/VibeAnywhere" -verify_arch "$arch"
 done
 (cd "$remote" && shasum -a 256 -c SHA256SUMS)
+service_version=$(tar -xOzf "$remote/server.tar.gz" manifest.json | plutil -extract version raw -)
+embedded_version=$(plutil -extract version raw "$app/Contents/Resources/remote/manifest.json")
+if [[ "$service_version" != "$version" || "$embedded_version" != "$version" ]]; then
+    echo "Version mismatch: Mac $version, embedded manifest $embedded_version, server $service_version" >&2
+    exit 1
+fi
 for file in bootstrap.py server.tar.gz; do
     cmp "$remote/$file" "$app/Contents/Resources/remote/$file"
 done

@@ -37,4 +37,4 @@ Windows support landed after the beta.24 tag. Use the Windows source link in the
 .\dist\windows\VibeAnywhere.exe
 ```
 
-Local tests use WebView2, simulated transports, workspace fixtures and pairing messages. Verify real deployments, Android pairing and moving between physical monitors separately. For upstream beta.23 and beta.24 the Windows client supplies two compatible local scripts and a stylesheet and falls back to local pins. Updated server sources support a separate Windows client ID.
+Local tests use WebView2, simulated transports, workspace fixtures and pairing messages. Verify real deployments, Android pairing and moving between physical monitors separately. For upstream beta.23 and beta.24 the Windows client supplies a matching local page, scripts, styles and icon and falls back to local pins. Updated server sources support a separate Windows client ID.

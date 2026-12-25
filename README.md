@@ -4,9 +4,9 @@
 
 **Vibe Anywhere 是一款面向编程 Agent 的 SSH 客户端，使用方式类似 VS Code Remote - SSH。**
 
-你可以用电脑或手机远程控制 **Codex、Claude Code 和 AGY**。你在客户端发送指令、查看改动、批准操作，Agent 和终端命令都在你自己的 Linux 服务器上运行。
+你可以用电脑、手机或平板远程控制 **Codex、Claude Code 和 AGY**。你在客户端发送指令、查看改动、批准操作，Agent 和终端命令都在你自己的 Linux 服务器上运行。
 
-比如，在电脑上让 Codex 修复测试，然后断开连接。工作台用 tmux 在服务器上保留终端，任务可以继续运行。出门后用手机连回同一会话，就能查看结果或追加指令。
+手机、平板和电脑都能独立连接服务器，发起任务或接回已有会话。工作台用 tmux 在服务器上保留终端，断开连接后任务可以继续运行。
 
 **连接前提**　你需要自备 [Linux 服务器和 SSH 账号](docs/zh-CN/quickstart.md#linux)，并在服务器上安装、登录要用的 Agent。**从外网直连时，服务器必须有公网 IP，且客户端能通过该 IP 和 SSH 端口登录。** 内网服务器也可以通过可达的 SSH 跳板机连接。
 
@@ -18,12 +18,13 @@
 
 ## 从哪里开始
 
-在 [GitHub Releases](https://github.com/WheaterW/VibeAnywhere/releases) 的同一版本下选择适合你的 macOS、Windows 或 Android 安装包。
+在 [GitHub Releases](https://github.com/WheaterW/VibeAnywhere/releases) 选择对应平台的安装包。iPhone 和 iPad 目前提供预览版源码，共用一份需要自行签名的 IPA。测试当前源码时，请一并使用本分支的 Linux 工作台。
 
 | 平台 | 状态 | 入口 |
 | --- | --- | --- |
 | macOS 14+ · Apple Silicon / Intel | Beta | [安装通用版 ZIP 并连接](docs/zh-CN/quickstart.md#macos) |
 | Android 9+ | Beta | [扫码配对或手动连接](docs/zh-CN/quickstart.md#android) |
+| iOS / iPadOS 17+ | 预览版 | [构建、签名和安装](ios/README.md#ipa) |
 | Windows 10/11 x64 | Beta | [下载 ZIP](https://github.com/WheaterW/VibeAnywhere/releases/download/v0.2.0-beta.24/vibe-anywhere-0.2.0-beta.24-windows-x64.zip) · [安装与连接](windows/README.md) |
 
 首次连接时，Mac 和 Windows 客户端可引导安装服务器端的工作台服务，也可以[手动安装](docs/zh-CN/quickstart.md#manual)。服务只监听服务器上的 `127.0.0.1`，无需对公网开放工作台端口。授权设备可读写该账号的文件并执行命令，详见[权限范围（英文）](SECURITY.md)。只用普通终端时，无需安装 Agent。

@@ -158,6 +158,48 @@ preferences.displaySettingsJSON = displaySettings
 precondition(WorkspacePreferences(defaults: UserDefaults(suiteName: suite)!).displaySettingsJSON == displaySettings)
 preferences.displaySettingsJSON = nil
 precondition(WorkspacePreferences(defaults: UserDefaults(suiteName: suite)!).displaySettingsJSON == nil)
+// Layout, operator choices and unrelated settings survive explicit display defaults.
+preferences.displaySettingsJSON = #"{"sizes":{"chat":18,"preview":15,"error-notice":8},"layout":{"filesWidth":300},"hiddenAgents":["agy"],"draftLines":5,"focusLayout":true}"#
+precondition(preferences.displayDefaults == nil)
+let preset = WorkspaceDisplay(sizes: ["base": 17, "chat-width": 0, "terminal": 13, "chat": 99, "other": 18], zoom: 120)
+precondition(preset.sizes == ["base": 17, "chat-width": 0, "terminal": 13])
+precondition(WorkspaceDisplay(zoom: 900).zoom == 100)
+preferences.displayDefaults = preset
+let savedDefaults = WorkspacePreferences(defaults: UserDefaults(suiteName: suite)!)
+precondition(savedDefaults.displayDefaults == preset)
+savedDefaults.applyDisplay(preset)
+precondition(savedDefaults.currentDisplay(zoom: 120) == preset)
+let projected = try JSONSerialization.jsonObject(with: Data(savedDefaults.displaySettingsJSON!.utf8)) as! [String: Any]
+precondition(projected["hiddenAgents"] as? [String] == ["agy"])
+precondition(projected["draftLines"] as? Int == 5 && projected["focusLayout"] as? Bool == true)
+precondition(projected["layout"] as? [String: Int] == ["filesWidth": 300])
+precondition((projected["sizes"] as? [String: Int])?["error-notice"] == 8)
+preferences.applyDisplay(WorkspaceDisplay(sizes: ["preview": 22, "pdf": 150, "base": 12]), previewOnly: true)
+precondition(preferences.currentDisplay(zoom: 90).sizes == ["base": 17, "chat-width": 0, "terminal": 13, "preview": 22, "pdf": 150])
+precondition(preferences.displayDefaults == preset)
+let dragged = WorkspaceDisplay(sizes: ["sidebar-width": 317, "chat-width": 913], zoom: 110)
+preferences.applyDisplay(dragged)
+preferences.displayDefaults = preferences.currentDisplay(zoom: 110)
+precondition(savedDefaults.displayDefaults == dragged && dragged.sizes.count == 2)
+precondition(WorkspaceDisplay(sizes: ["sidebar-width": 0, "chat-width": 299]).sizes.isEmpty)
+precondition(WorkspaceDisplay(sizes: ["sidebar-width": 4097, "chat-width": 16385]).sizes.isEmpty)
+preferences.applyDisplay(WorkspaceDisplay())
+precondition(preferences.currentDisplay(zoom: 100).sizes.isEmpty)
+preferences.displayDefaults = WorkspaceDisplay()
+precondition(preferences.displayDefaults == WorkspaceDisplay())
+preferences.displayDefaults = nil
+precondition(preferences.displayDefaults == nil)
+typealias Zoom = WorkspaceDisplay.ZoomAction
+for key in ["+", "="] {
+    precondition(Zoom.shortcut(key, shift: false)?.apply(to: 100, defaultZoom: 120) == 110)
+    precondition(Zoom.shortcut(key, shift: true)?.apply(to: 200, defaultZoom: 120) == 200)
+}
+precondition(Zoom.shortcut("-", shift: false)?.apply(to: 100, defaultZoom: 120) == 90)
+precondition(Zoom.decrease.apply(to: 60, defaultZoom: 120) == 60)
+precondition(Zoom.shortcut("0", shift: false)?.apply(to: 60, defaultZoom: 120) == 120)
+precondition(Zoom.shortcut("-", shift: true) == nil && Zoom.shortcut("_", shift: true) == nil)
+precondition(Zoom.shortcut("c", shift: false) == nil)
+print("Display presets, preview isolation, zoom limits and shortcuts passed.")
 print("Launch defaults, opt-out, legacy aliases, invalid values, independent working directories and pinned hosts passed.")
 
 for error in ["channel_setup_fwd_listener_tcpip: cannot listen to port: 9876",

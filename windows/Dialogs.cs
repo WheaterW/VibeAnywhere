@@ -22,6 +22,42 @@ internal static class Dialogs {
         if(result==DialogResult.Cancel) f.CancelButton=b;
         return b;
     }
+    internal const string AuthorUrl="https://github.com/WheaterW";
+    const string ProjectUrl=AuthorUrl+"/VibeAnywhere";
+    internal static void OpenLink(string url) {
+        try {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url){UseShellExecute=true});
+        } catch(System.ComponentModel.Win32Exception) {
+            MessageBox.Show(url,"Vibe Anywhere");
+        }
+    }
+    static LinkLabel ProjectLink(string text,string url,int y) {
+        var link=new LinkLabel {Text=text,UseMnemonic=false,Left=20,Top=y,Width=440,Height=32,
+            TextAlign=ContentAlignment.MiddleCenter,LinkBehavior=LinkBehavior.HoverUnderline};
+        link.LinkClicked+=delegate{OpenLink(url);};
+        return link;
+    }
+    internal static LinkLabel Credit(int y) {
+        var credit=ProjectLink("© 2026 WheaterW & contributors",AuthorUrl,y);
+        credit.ForeColor=credit.LinkColor=Color.DimGray;
+        credit.LinkArea=new LinkArea(credit.Text.IndexOf("WheaterW",StringComparison.Ordinal),"WheaterW".Length);
+        return credit;
+    }
+    internal static bool About(MainWindow owner) {
+        using(var f=Sheet(owner,owner.L("关于 Vibe Anywhere","About Vibe Anywhere"),274)) {
+            f.Controls.Add(new Label {Text="Vibe Anywhere  ·  Windows x64",Left=20,Top=16,Width=440,Height=32,
+                TextAlign=ContentAlignment.MiddleCenter,Font=new Font(owner.Font,FontStyle.Bold)});
+            f.Controls.Add(new Label {Text=Remote.Release,Left=20,Top=48,Width=440,Height=24,TextAlign=ContentAlignment.MiddleCenter});
+            f.Controls.Add(ProjectLink(owner.L("作者 · WheaterW","Created by WheaterW"),AuthorUrl,78));
+            f.Controls.Add(ProjectLink("GitHub",ProjectUrl,110));
+            f.Controls.Add(ProjectLink("Apache-2.0",ProjectUrl+"/blob/master/LICENSE",142));
+            f.Controls.Add(Credit(180));
+            Button(f,owner.L("检查更新…","Check for updates…"),142,222,DialogResult.Yes).Width=192;
+            Button(f,owner.L("关闭","Close"),350,222,DialogResult.Cancel);
+            f.ResumeLayout(true);
+            return f.ShowDialog(owner)==DialogResult.Yes;
+        }
+    }
     internal static DialogResult Upgrade(MainWindow owner,string[] hosts) {
         var p=owner.Pref;
         bool many=hosts.Length>1;

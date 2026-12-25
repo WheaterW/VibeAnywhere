@@ -1,0 +1,55 @@
+name: iOS and iPadOS
+on:
+  workflow_dispatch:
+  push:
+    tags: ["ios-v*"]
+  pull_request:
+    paths:
+      - "ios/**"
+      - "scripts/package-ios.py"
+      - ".github/workflows/ios.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  device:
+    runs-on: macos-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Check project and guides
+        run: |
+          xcodebuild -version
+          swift --version
+          python scripts/check-docs.py
+          if grep -Eq '(DEVELOPMENT_TEAM|DevelopmentTeam)[[:space:]]*=[[:space:]]*"?[[:alnum:]]+' ios/VibeAnywhere.xcodeproj/project.pbxproj; then
+            echo "Remove personal signing team settings from the shared project."
+            exit 1
+          fi
+      - name: Test workspace bridge and SSH client
+        run: |
+          node --test ios/Tests/bridge.test.cjs
+          swift test --package-path ios --only-use-versions-from-resolved-file -j 3
+      - name: Build unsigned device IPA and check digest
+        run: |
+          python scripts/package-ios.py
+          cd dist/ios-v*
+          shasum -a 256 -c SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        if: github.event_name != 'pull_request'
+        with:
+          name: ios-unsigned
+          path: |
+            dist/ios-v*/*.ipa
+            dist/ios-v*/SHA256SUMS
+          if-no-files-found: error
+          compression-level: 0

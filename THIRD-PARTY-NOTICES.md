@@ -45,6 +45,13 @@ files into `server.tar.gz` under `third-party/npm/`. Notable transitive terms:
 License texts are included inside the wheels in `server.tar.gz`'s `wheelhouse/` (typically under
 `*.dist-info/licenses/`). The `packaging/requirements*.lock` files and `packaging/installer.lock` pin versions and hashes.
 
+## iOS and iPadOS
+
+SwiftNIO and SwiftNIO SSH provide SSH and networking. The [Swift package lock](ios/Package.resolved)
+lists the exact revisions of these libraries and their dependencies. The IPA build includes
+each package's license and notices in `Payload/VibeAnywhere.app/Legal/`, alongside the project
+license, notice and dependency versions.
+
 ## Android (bundled in the APK)
 
 | Component | Version | License / notice |

@@ -130,15 +130,14 @@ let mermaidLoader;
 let diagramNumber = 0;
 const diagramCache = new Map();
 
-const DiagramViewer = {
-  points: new Map(),
-
-  init() {
-    const dialog = $("diagram-dialog");
-    const viewport = $("diagram-viewport");
-    $("diagram-fit").addEventListener("click", () => this.fit());
-    $("diagram-smaller").addEventListener("click", () => this.zoomFromCenter(1 / 1.35));
-    $("diagram-larger").addEventListener("click", () => this.zoomFromCenter(1.35));
+// Use the same local pointer gestures for diagrams and image files.
+const PreviewZoom = {
+  bind(viewport, image, photo = false) {
+    this.viewport = viewport;
+    this.image = image;
+    this.photo = photo;
+    this.padding = photo ? 0 : 24;
+    this.points = new Map();
     viewport.addEventListener("wheel", (event) => {
       if (!this.graph) return;
       event.preventDefault();
@@ -155,51 +154,32 @@ const DiagramViewer = {
     for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
       viewport.addEventListener(type, (event) => this.points.delete(event.pointerId));
     }
-    new ResizeObserver(() => { if (dialog.open) this.fit(); }).observe(viewport);
-    dialog.addEventListener("keydown", (event) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      if (!event.repeat) dialog.close();
+    if (photo) viewport.addEventListener("dblclick", event => {
+      if (this.scale > this.minimum) this.fit();
+      else {
+        const point = this.point(event);
+        this.zoomAt(2, point, point);
+      }
     });
-    dialog.addEventListener("close", () => {
-      // A queued close event can arrive after the viewer has been opened again.
-      if (dialog.open) return;
-      this.points.clear();
-      this.graph = null;
-      $("diagram-image").removeAttribute("src");
-      this.opener?.focus({preventScroll: true});
-      this.opener = null;
-    });
-  },
-
-  open(graph, opener) {
-    this.graph = graph;
-    this.opener = opener;
-    const image = $("diagram-image");
-    image.src = graph.src;
-    image.alt = graph.alt;
-    image.style.width = graph.width + "px";
-    image.style.height = graph.height + "px";
-    $("diagram-title").textContent = graph.alt;
-    $("diagram-dialog").showModal();
-    this.fit();
   },
 
   fit() {
-    const viewport = $("diagram-viewport");
+    const viewport = this.viewport;
     if (!this.graph || !viewport.clientWidth || !viewport.clientHeight) return;
     this.points.clear();
     this.bounds = viewport.getBoundingClientRect();
     this.minimum = Math.min(
-      Math.max(1, this.bounds.width - 24) / this.graph.width,
-      Math.max(1, this.bounds.height - 24) / this.graph.height);
+      Math.max(1, this.bounds.width - this.padding) / this.graph.width,
+      Math.max(1, this.bounds.height - this.padding) / this.graph.height);
+    if (this.photo) this.minimum = Math.min(1, this.minimum);
     this.maximum = Math.max(2, this.minimum * 12);
     this.scale = this.minimum;
     this.draw(0, 0);
   },
 
   point(event) {
-    return {x: event.clientX - this.bounds.left, y: event.clientY - this.bounds.top};
+    const bounds = this.viewport.getBoundingClientRect();
+    return {x: event.clientX - bounds.left, y: event.clientY - bounds.top};
   },
 
   draw(x, y) {
@@ -207,7 +187,8 @@ const DiagramViewer = {
       size <= area ? (area - size) / 2 : Math.min(0, Math.max(area - size, position));
     this.x = constrain(x, this.bounds.width, this.graph.width * this.scale);
     this.y = constrain(y, this.bounds.height, this.graph.height * this.scale);
-    $("diagram-image").style.transform = `translate(${this.x}px, ${this.y}px) scale(${this.scale})`;
+    this.image.style.transform = `translate(${this.x}px, ${this.y}px) scale(${this.scale})`;
+    if (this.photo) return;
     $("diagram-smaller").disabled = this.scale <= this.minimum;
     $("diagram-larger").disabled = this.scale >= this.maximum;
   },
@@ -239,6 +220,48 @@ const DiagramViewer = {
     const midpoint = (point) => ({x: (point.x + other.x) / 2, y: (point.y + other.y) / 2});
     if (before > 0 && after > 0) this.zoomAt(after / before, midpoint(previous), midpoint(current));
   },
+};
+
+const DiagramViewer = {
+  ...PreviewZoom,
+
+  init() {
+    const dialog = $("diagram-dialog");
+    const viewport = $("diagram-viewport");
+    $("diagram-fit").addEventListener("click", () => this.fit());
+    $("diagram-smaller").addEventListener("click", () => this.zoomFromCenter(1 / 1.35));
+    $("diagram-larger").addEventListener("click", () => this.zoomFromCenter(1.35));
+    this.bind(viewport, $("diagram-image"));
+    new ResizeObserver(() => { if (dialog.open) this.fit(); }).observe(viewport);
+    dialog.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      if (!event.repeat) dialog.close();
+    });
+    dialog.addEventListener("close", () => {
+      // A queued close event can arrive after the viewer has been opened again.
+      if (dialog.open) return;
+      this.points.clear();
+      this.graph = null;
+      $("diagram-image").removeAttribute("src");
+      this.opener?.focus({preventScroll: true});
+      this.opener = null;
+    });
+  },
+
+  open(graph, opener) {
+    this.graph = graph;
+    this.opener = opener;
+    const image = $("diagram-image");
+    image.src = graph.src;
+    image.alt = graph.alt;
+    image.style.width = graph.width + "px";
+    image.style.height = graph.height + "px";
+    $("diagram-title").textContent = graph.alt;
+    $("diagram-dialog").showModal();
+    this.fit();
+  },
+
 };
 
 function loadMermaid() {
@@ -651,6 +674,7 @@ const FilePreview = {
     $("html-browser").addEventListener("click", () => {
       if (this.current?.kind === "html") window.webkit?.messageHandlers?.browserHTML?.postMessage(this.current.htmlText);
     });
+    $("html-run").hidden = clientParams.get("ios") === "1" && !window.webkit?.messageHandlers?.interactiveHTML;
     $("html-run").addEventListener("click", () => this.runHtml());
     $("html-preview").addEventListener("click", () => this.showHtml(false));
     $("html-source").addEventListener("click", () => this.showHtml(true));
@@ -942,6 +966,8 @@ const FilePreview = {
   },
 
   closePdf() {
+    this.imageObserver?.disconnect();
+    this.imageObserver = null;
     this.pdf?.destroy();
     this.pdf = null;
   },
@@ -1209,6 +1235,11 @@ const FilePreview = {
     image.addEventListener("load", () => {
       if (!image.isConnected || this.current !== current) return;
       this.downloadStatus(`${image.naturalWidth} × ${image.naturalHeight}`);
+      const viewer = {...PreviewZoom, graph: {width: image.naturalWidth, height: image.naturalHeight}};
+      viewer.bind(stage, image, true);
+      viewer.fit();
+      this.imageObserver = new ResizeObserver(() => viewer.fit());
+      this.imageObserver.observe(stage);
     }, {once: true});
     image.src = "/api/file-image?" + params;
     stage.append(image);

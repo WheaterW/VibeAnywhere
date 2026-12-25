@@ -5,6 +5,7 @@ const {join} = require("node:path");
 const vm = require("node:vm");
 
 const app = readFileSync(join(__dirname, "../static/app.js"), "utf8");
+const ranges = app.slice(app.indexOf("const widthRanges ="), app.indexOf("const initialNativeDisplaySettings ="));
 const initial = app.slice(app.indexOf("const initialNativeDisplaySettings ="), app.indexOf("let pinnedTabs = [];"));
 const bridge = app.slice(app.indexOf("function nativeDisplayBridge()"), app.indexOf("async function api("));
 const apply = app.slice(app.indexOf("window.workspaceApplyDisplaySettings ="), app.indexOf("async function restoreDisplaySizes"));
@@ -14,7 +15,7 @@ function setup(extra = {}) {
   const lines = {value: "4", options: ["2", "3", "4", "5", "6", "8", "10"].map(value => ({value}))};
   const context = {
     window: {}, clientParams: new URLSearchParams(), displaySizes: {}, draftLines: 4, displayRevision: 0, fileDefaultHost: "", hiddenAgents: [],
-    displayChoices: {chat: [12, 16, 18], "chat-width": [720, 960, 0], terminal: [10, 12]},
+    displayChoices: {chat: [12, 16, 18], "chat-width": [720, 960, 0], "sidebar-width": [248, 320], terminal: [10, 12]},
     $: id => id === "input-lines" ? lines : {},
     remember: (key, value) => record.remembered.push([key, JSON.parse(JSON.stringify(value))]),
     applyDisplaySize: module => record.applied.push(module),
@@ -22,8 +23,23 @@ function setup(extra = {}) {
     ...extra,
   };
   vm.createContext(context);
+  vm.runInContext(ranges, context);
   return {context, record, lines};
 }
+
+test("custom widths survive startup, broadcast and full width reset", () => {
+  const {context} = setup();
+  const sizes = {"sidebar-width": 317, "chat-width": 913};
+  context.clientParams = new URLSearchParams({displaySettings: JSON.stringify({sizes})});
+  vm.runInContext(initial + apply, context);
+  assert.deepEqual({...context.displaySizes}, sizes);
+  context.window.workspaceApplyDisplaySettings({sizes: {"sidebar-width": 389, "chat-width": 0}});
+  assert.deepEqual({...context.displaySizes}, {"sidebar-width": 389, "chat-width": 0});
+  for (const [sidebar, chat] of [[247, 299], [4097, 16385], [256.5, "713"]]) {
+    context.window.workspaceApplyDisplaySettings({sizes: {"sidebar-width": sidebar, "chat-width": chat}});
+    assert.deepEqual({...context.displaySizes}, {});
+  }
+});
 
 test("native display settings baked into the page URL replace per-host local values", () => {
   const {context} = setup();

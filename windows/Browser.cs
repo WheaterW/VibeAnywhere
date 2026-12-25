@@ -18,6 +18,7 @@ internal sealed partial class Workspace {
     static void Protect(WebView2 view,string origin,Func<bool> online) {
         var web = view.CoreWebView2;
         web.Settings.AreHostObjectsAllowed = false;
+        web.Settings.IsPinchZoomEnabled = false;
         web.Settings.IsWebMessageEnabled = true;
         web.Settings.AreDevToolsEnabled = false;
         web.Settings.IsPasswordAutosaveEnabled = false;
@@ -25,6 +26,11 @@ internal sealed partial class Workspace {
 
         web.PermissionRequested += (s,e) => e.State = CoreWebView2PermissionState.Deny;
         web.NavigationStarting += (s,e) => {
+            if (e.Uri==Dialogs.AuthorUrl) {
+                e.Cancel=true;
+                if (online() && e.IsUserInitiated && !e.IsRedirected) Dialogs.OpenLink(Dialogs.AuthorUrl);
+                return;
+            }
             if (!online() || !Allowed(e.Uri,origin) || (new Uri(e.Uri).AbsolutePath != "/" && !new Uri(e.Uri).AbsolutePath.StartsWith("/api/file-download"))) e.Cancel = true;
         };
         web.AddWebResourceRequestedFilter("*",CoreWebView2WebResourceContext.All);

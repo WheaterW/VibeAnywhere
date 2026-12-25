@@ -1,5 +1,9 @@
-"""Check bilingual guides, English project files, and local Markdown links offline."""
+"""Check documentation offline and optionally export a version's GitHub release notes."""
+import argparse
+import json
+import plistlib
 import re
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -30,9 +34,44 @@ def local_links(path, text):
         yield target
 
 
+def check_versions():
+    expected = json.loads(read("packaging/package.json"))["version"]
+    lock = json.loads(read("packaging/package-lock.json"))
+    android = ET.fromstring(read("android/app/src/main/AndroidManifest.xml"))
+    heading = re.search(r"^#{2,3} (\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?)(?:\s|$)", read("CHANGELOG.md"), re.M)
+    versions = {
+        "package-lock.json": lock["version"],
+        "package-lock.json root package": lock["packages"][""]["version"],
+        "mac/Info.plist": plistlib.loads((ROOT / "mac/Info.plist").read_bytes())["VibeClientVersion"],
+        "AndroidManifest.xml": android.get("{http://schemas.android.com/apk/res/android}versionName"),
+        "latest CHANGELOG.md version": heading[1] if heading else None,
+    }
+    for path, actual in versions.items():
+        if actual != expected:
+            raise SystemExit(f"{path}: expected {expected} from packaging/package.json, got {actual!r}")
+
+
+def changelog_entries():
+    sections = re.split(r"^## (.+)$", read("CHANGELOG.md"), flags=re.M)
+    entries = {}
+    for heading, body in zip(sections[1::2], sections[2::2]):
+        version = heading.split()[0]
+        if not version[0].isdigit() or "(local development)" in heading:
+            continue
+        if version in entries or not body.strip():
+            raise SystemExit(f"CHANGELOG.md: duplicate or empty entry for {version}")
+        entries[version] = body.strip()
+    return entries
+
+
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--release-notes", metavar="VERSION", help="print one public version as Markdown")
+    args = parser.parse_args()
+    check_versions()
+    entries = changelog_entries()
     pairs = [(f"{name}.md", f"{name}.en.md") for name in (
-        "README", "mac/RELEASE", "windows/README",
+        "README", "mac/RELEASE", "windows/README", "ios/README",
     )]
     names = {p.name for language in ("en", "zh-CN") for p in (ROOT / "docs" / language).glob("*.md")}
     pairs.extend((f"docs/zh-CN/{name}", f"docs/en/{name}") for name in sorted(names))
@@ -55,7 +94,16 @@ def main():
                 raise SystemExit(f"{path}: no language switch to {other}")
         if snippets[0] != snippets[1]:
             raise SystemExit(f"Shell examples differ between {zh} and {en}")
-    print(f"Verified {len(pairs)} guide pairs, {len(english)} English files, and {links} local links.")
+    if args.release_notes is not None:
+        version = args.release_notes.removeprefix("v")
+        if version not in entries:
+            raise SystemExit(f"CHANGELOG.md: missing public release notes for {version}")
+        repository = json.loads(read("packaging/update.json"))["repository"]
+        base = f"https://github.com/{repository}/blob/v{version}/"
+        # Relative guide links in the repository need a tag-specific URL on the Releases page.
+        print(re.sub(r"\]\((?![a-zA-Z]+:|/|#)", "](" + base, entries[version]))
+    else:
+        print(f"Verified {len(pairs)} guide pairs, {len(english)} English files, and {links} local links.")
 
 
 if __name__ == "__main__":

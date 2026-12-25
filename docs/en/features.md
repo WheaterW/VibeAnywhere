@@ -4,7 +4,7 @@
 
 ## Control coding agents on your server
 
-Vibe Anywhere works much like VS Code Remote - SSH. You provide the Linux server and sign in to Codex, Claude Code, or AGY under your own account there. You can control those agents over SSH from your computer or phone.
+Vibe Anywhere works much like VS Code Remote - SSH. You provide the Linux server and sign in to Codex, Claude Code, or AGY under your own account there. You can control those agents over SSH from your computer, phone, or tablet.
 
 | On your device | On the server |
 | --- | --- |
@@ -18,7 +18,7 @@ Direct access over the internet requires SSH login through the server’s public
 
 1. **Choose a project.** Select **Working directory** and star the folder. **Include subfolders** includes subprojects. **All directories** clears the directory filter.
 2. **Find a session.** Search by title, path, ID, or input. The All and Codex filters also search Codex input history. In **My inputs**, select a prompt or expand it to jump to individual replies.
-3. **Pin a tab.** Pinned tabs come first and reopen when possible on reconnect. Tabs show their source hosts. Add a host with `⌘T` on Mac or tap the host name on Android.
+3. **Pin a tab.** Pinned tabs come first and reopen when possible on reconnect. Tabs show their source hosts. Add a host with `⌘T` on Mac or tap the host name on Android. On [iPhone and iPad](../../ios/README.en.md#everyday-use), use the overlapping squares to switch tabs. iPad also supports split view and file drag and drop.
 4. **Inspect execution.** **Chat** renders Markdown, tables, math, and code. **Terminal** shows the CLI screen, including diffs, tool output, and approval prompts. Both views refer to the same session.
 5. **Branch from a specific turn.** In **Chat**, select **Fork** below the reply. The new session keeps stars in **My inputs** through that turn. Adding or removing a star later affects only that session. For branches created in a CLI, matching stars requires a known parent and shared history.
 
@@ -98,6 +98,6 @@ If you already have a wrapper, enter its name and choose **Use server environmen
 | Delete an agent session | One confirmation moves it to **Trash**. You can restore it. Native CLI history stays on disk |
 | Delete a terminal | Running jobs may stop. Check processes and unsaved work first |
 
-Try **Check and recover** first. On reload the app tries to restore tabs, drafts, and preview positions from memory. The snapshot excludes pending uploads and unsent terminal keystrokes. Android caps it at 524,288 UTF-16 code units. Save files before disconnecting, switching hosts, upgrading, or quitting.
+Try **Check and recover** first. On reload the app tries to restore tabs, drafts, and preview positions from memory. The snapshot excludes pending uploads and unsent terminal keystrokes. Android caps it at 524,288 UTF-16 code units. On iPhone and iPad, snapshots larger than 8 MiB stay in memory only. Save files before disconnecting, switching hosts, upgrading, or quitting.
 
 Cross-host tabs show connected hosts only. You can pin up to 40 tabs per host.

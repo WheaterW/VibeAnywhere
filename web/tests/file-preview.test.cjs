@@ -134,7 +134,7 @@ test("image preview loads bytes through the authenticated image endpoint and han
     created.push(node);
     return node;
   };
-  const {FilePreview} = preview({$: id => nodes[id] ??= {}, element});
+  const {FilePreview} = preview({$: id => nodes[id] ??= {}, element, ResizeObserver: class { observe() {} disconnect() {} }});
   const current = FilePreview.current = {kind: "image", host: "local", cwd: "/tmp",
     path: "/tmp/图表.png", revision: "rev1"};
   let status = null;
@@ -153,10 +153,24 @@ test("image preview loads bytes through the authenticated image endpoint and han
   assert.equal(src.searchParams.get("path"), "/tmp/图表.png");
   assert.equal(src.searchParams.get("cwd"), "/tmp");
   assert.equal(src.searchParams.get("v"), "rev1");
+  Object.assign(stage, {clientWidth: 320, clientHeight: 240, setPointerCapture() {},
+    getBoundingClientRect() { return {width: 320, height: 240, left: 0, top: 0}; }});
+  image.style = {};
   image.naturalWidth = 640;
   image.naturalHeight = 360;
   image.listeners.load[0]();
   assert.equal(status.text, "640 × 360");
+  assert.match(image.style.transform, /scale\(0.5\)/);
+  const touch = (pointerId, clientX) => ({pointerId, clientX, clientY: 120, button: 0});
+  stage.listeners.pointerdown[0](touch(1, 80));
+  stage.listeners.pointerdown[0](touch(2, 240));
+  stage.listeners.pointermove[0](touch(2, 320));
+  assert.match(image.style.transform, /scale\(0.75\)/);
+  stage.listeners.pointercancel[0](touch(1, 80));
+  stage.listeners.dblclick[0](touch(2, 240));
+  assert.match(image.style.transform, /scale\(0.5\)/);
+  FilePreview.closePdf();
+  assert.equal(FilePreview.imageObserver, null);
   image.listeners.error[0]();
   assert.equal(status.error, true);
   assert.match(nodes["file-body"].child.textContent, /图片无法显示/);

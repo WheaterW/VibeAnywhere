@@ -17,10 +17,12 @@ The app generates a dedicated key in Android Keystore on first use. Share only t
 3. Compare the eight-digit code and phone public key fingerprint on both screens. If they match, select **Authorize host** on Mac.
 4. Try connecting directly. For a jump host, choose **Copy phone SSH public key** in the enrollment window or under **Settings → SSH access** on Android. Enroll it separately on the jump host, then choose **Jump host authorized, connect**.
 
+If LAN pairing is unavailable, check that both devices can reach each other on the same network and that the Mac allows local network access. Select **Retry** and scan the new code. On isolated networks choose **Manual mode** or **Try manual mode** below the code.
+
 ## Manual setup
 
 - To skip scanning, use **Copy configuration** on Mac and **Paste configuration** on Android. Alternatively, enter verified details under **Settings → Connections → Add manually**.
-- Copy the phone's public key and verify it on Mac under **Pair phone → Paste phone key**. Without a Mac, copy the target enrollment command from **Authorize** on Android. If you entered an SSH alias, run it on the computer that defines the alias. Otherwise log into the target account first. Review the account and key before running it.
+- Copy the phone's public key and verify it on Mac under **Pair phone → Manual mode → Paste phone key**. Without a Mac, copy the target enrollment command from **Authorize** on Android. If you entered an SSH alias, run it on the computer that defines the alias. Otherwise log into the target account first. Review the account and key before running it.
 - If a central identity service shares keys between the destination and jump host and login fails, enable a separate target key under **Authorize** for that profile. Enroll the new key and confirm the connection before revoking the old grant.
 
 ## Verify and update

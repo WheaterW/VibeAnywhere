@@ -4,9 +4,10 @@
 
 **先确认你的设备能通过 SSH 登录自己的 Linux 服务器。** Vibe Anywhere 是远程客户端。代码、编程 Agent 和终端会话都在服务器上。首次连接可先用普通终端运行 `pwd`，断开后再接回同一个终端，全程不用模型账号。
 
-- **有 Mac**　确认下方主机要求，走 [macOS](#macos) 引导安装。有 Android 手机再扫码。
+- **有 Mac**　确认下方主机要求，走 [macOS](#macos) 引导安装。可以再用手机或平板扫码配对。
 - **使用 Windows 10/11 x64**　按 [Windows 安装指南](../../windows/README.md)解压客户端，验证 SSH 主机指纹后连接。
 - **只有 Android**　用一台能 SSH 登录的电脑[手动安装服务](#manual)，再[添加手机](#android)。
+- **使用 iPhone 或 iPad**　[自签安装 IPA](#ios)，扫码配对或手动添加服务器。
 
 <a id="language"></a>
 ## 选择界面语言
@@ -14,7 +15,7 @@
 默认跟随系统。中文系统使用简体中文，其他系统使用英文。也可以手动选择「简体中文」或「English」。
 
 - **Mac**　按 `⌘,`，在「Vibe Anywhere → 设置… → 界面语言」中选择，然后点「确定」。
-- **Android**　打开「设置 → 界面语言」。
+- **Android、iPhone 和 iPad**　打开「设置 → 界面语言」。
 - **已连接的工作台**　打开「显示与输入设置 → 界面语言」。手机上从「⋯」进入。
 
 选择保存在当前设备，对该客户端中的所有主机生效。切换时保留当前会话与草稿。消息、Agent 回复、终端输出和文件内容保留原文。
@@ -31,7 +32,7 @@ ssh -p 22 dev@203.0.113.10 pwd
 
 看到服务器上的目录路径（如 `/home/dev`）说明 SSH 登录成功。
 
-**如果服务器只有内网 IP**，可以在同一内网直接登录。外出时，可以通过有公网 IP 且能访问目标服务器的 SSH 跳板机连接。Android 支持一层跳板。扫码配对只完成设备配置和授权，手机在移动网络下仍需能连到服务器或跳板机。
+**如果服务器只有内网 IP**，可以在同一内网直接登录。外出时，可以通过有公网 IP 且能访问目标服务器的 SSH 跳板机连接。Android、iPhone 和 iPad 支持一层跳板。扫码配对只完成设备配置和授权，手机在移动网络下仍需能连到服务器或跳板机。
 
 后文用 `dev-linux` 作为 SSH 别名。已有可用别名就直接替换。首次配置直连时，可以把下例加入电脑的 `~/.ssh/config`，并换成刚才验证过的连接信息。
 
@@ -91,8 +92,18 @@ codesign --verify --strict --all-architectures "$app" &&
 
 连接后可以从「⋯ → 显示与输入设置」[配置 Agent](features.md#agent-settings)，也可以在列表中打开已有会话，或按上面第 2 步测试终端。
 
+<a id="ios"></a>
+## iPhone 与 iPad
+
+1. 用 Mac 或 Windows 电脑按[安装指南](../../ios/README.md#ipa)下载、签名并安装 iOS / iPadOS 17+ 通用 IPA。在主屏幕打开 **Anywhere**。
+2. 在目标 Linux 账号下安装一次工作台服务。可以用桌面客户端引导安装，也可以[手动安装](#manual)。
+3. 在同一局域网，用 iPhone 或 iPad 扫描 Mac「手机扫码」中的二维码，核对主机指纹和验证码并批准。也可[手动录入 SSH 主机和授权设备公钥](../../ios/README.md#connect)。
+4. 配对后可直接连接服务器，无需保持电脑在线。打开终端执行 `pwd`，再断开并接回同一会话。
+
+**更新和续签**　新版在 GitHub Releases 的 `ios-v` 预发布中单独提供。手动下载并用原签名身份覆盖安装。免费个人签名需每 7 天续签。
+
 <a id="updates"></a>
-## 客户端更新
+## macOS 和 Android 客户端更新
 
 首次安装时，从 [GitHub Releases](https://github.com/WheaterW/VibeAnywhere/releases) 获取对应的 ZIP 或 APK，核对 `SHA256SUMS` 后按上面的步骤安装。客户端默认在启动时后台检查更新，可以直接连接服务器。测试版也会提示新的 Beta，稳定版只提示稳定版。
 
@@ -127,7 +138,7 @@ sha256sum -c SHA256SUMS && python3 bootstrap.py install server.tar.gz "$(awk '$2
 python3 bootstrap.py status
 ```
 
-确认 `healthy` 为 `true`，`version` 和[源码版本](../../packaging/package.json)一致。下一步回到 [Android](#android) 添加连接。
+确认 `healthy` 为 `true`，`version` 和[源码版本](../../packaging/package.json)一致。接着在 [Android](#android) 或 [iPhone 与 iPad](#ios) 上添加连接。
 
 <a id="troubleshooting"></a>
 ## 连接与恢复

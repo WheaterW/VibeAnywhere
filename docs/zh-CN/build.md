@@ -59,7 +59,25 @@ bash android/build.sh
 
 产物在 `android/dist/`。可用 `BCPROV_JAR`、`ZXING_JAR`、`ANDROID_JSON_JAR` 指向本地依赖。首次构建默认在 `android/.signing/` 生成测试密钥。请私下备份并保管签名材料。覆盖安装需要同一签名。
 
-## 打包测试版
+<a id="ipa"></a>
+## iOS 与 iPadOS
+
+[安装预编译 IPA](../../ios/README.md#ipa) 可以跳过本节。构建真机包需要 Mac、带 iOS SDK 的完整 Xcode、Swift 6.2 以上、Python 3.12 和 Node.js。首次构建会下载锁定版本的 Swift 依赖。无需模拟器、Apple 账号或证书。
+
+```bash
+swift test --package-path ios --only-use-versions-from-resolved-file -j 3
+node --test ios/Tests/bridge.test.cjs
+python3.12 scripts/package-ios.py
+cd dist/ios-v0.1.0-beta.1
+shasum -a 256 -c SHA256SUMS
+```
+
+上例对应 `MARKETING_VERSION=0.1.0` 和 `CURRENT_PROJECT_VERSION=1`。每次发布递增 Debug 和 Release 中的构建号，目录与标签名均为 `ios-v<版本>-beta.<构建号>`。脚本拒绝覆盖已有目录。完成后回到仓库根目录。
+
+1. 在已审核的提交上手动运行 [iOS 工作流](../../.github/workflows/ios.yml)，或推送匹配的 `ios-v` 标签触发。工作流只生成构件。解压下载的构件，校验 IPA，在 iPhone 和 iPad 上按[真机清单](../../ios/README.md#测试)自签测试。
+2. 在同一提交上创建 GitHub 预发布，附上通过测试的原始 `-unsigned.ipa` 和同批 `SHA256SUMS`。在说明中链接两种语言的安装指南。个人签名包、证书和描述文件留在本机。iOS 独立发布，无需生成 `update.json`。
+
+## 打包 macOS 和 Android 测试版
 
 在 Mac 上准备好两端构建环境。妥善保管 Android 签名目录，使用全新的输出路径。Mac 测试版默认使用本地签名。如需 Developer ID 签名和公证，参阅 [Mac 分发指南](../../mac/RELEASE.md)。
 
@@ -76,7 +94,7 @@ bash scripts/package-client-beta.sh "$VIBE_ANYWHERE_MAC_OUTPUT/Vibe Anywhere.app
 
 真机测试包括 Wi-Fi 与移动网络切换、锁屏 10 秒、5 分钟和 30 分钟，以及多会话过夜。Mac 上还要测试睡眠唤醒、切换 VPN 和多个预览窗口。记录恢复时间、隧道重建和页面重载次数，并核对草稿和终端是否回到原来的标签。
 
-## 签名与发布
+## macOS 和 Android 签名与发布
 
 维护者在已审核、已提交的干净版本中完成上面的打包，再执行以下步骤。需要 OpenSSL 3、Python 3.12 和 Android SDK。`packaging/update.json` 只保存仓库名与验证公钥，随两个客户端一起构建。发布附件 `update.json` 由脚本生成，签名覆盖仓库、版本及两个客户端的构建号、大小和 SHA-256。请区分这两个文件。
 

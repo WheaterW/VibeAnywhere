@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
   <meta name="color-scheme" content="light">
   <title>Vibe Anywhere</title>
+  <link rel="icon" type="image/png" href="/static/va.png">
   <link rel="stylesheet" href="/static/xterm.css">
   <link rel="stylesheet" href="/static/katex.css">
   <link rel="stylesheet" href="/static/style.css">
@@ -55,7 +56,7 @@
   </svg>
   <main id="login-view" class="login-view" hidden>
     <form id="login-form" class="login-card">
-      <div class="brand-icon"><svg><use href="#i-terminal"/></svg></div>
+      <img class="brand-icon" src="/static/va.png" alt="">
       <h1>Vibe Anywhere</h1>
       <label for="login-language">界面语言</label>
       <select id="login-language" data-ui-language>
@@ -72,7 +73,7 @@
   <main id="workspace" class="workspace" hidden>
     <header class="top">
       <div class="brand">
-        <div class="brand-icon"><svg><use href="#i-terminal"/></svg></div><h1>Vibe Anywhere</h1>
+        <img class="brand-icon" src="/static/va.png" alt=""><h1>Vibe Anywhere</h1>
         <button id="project-toggle" class="icon-button bare desktop-layout-button" type="button" title="收起项目栏" aria-label="收起项目栏" aria-controls="sidebar" aria-expanded="true"><svg><use href="#i-sidebar"/></svg></button>
         <button id="files-toggle" class="icon-button bare" type="button" title="文件" aria-label="文件" aria-controls="file-sidebar" aria-expanded="false"><svg><use href="#i-folder"/></svg></button>
       </div>
@@ -120,6 +121,8 @@
         </div>
         <div id="session-list" class="session-list" aria-live="polite"></div>
       </div>
+      <div id="sidebar-resizer" class="width-grip" role="separator" tabindex="0"
+           aria-orientation="vertical" aria-label="调整会话栏宽度" aria-controls="sidebar"></div>
     </aside>
     <button id="files-backdrop" type="button" class="files-backdrop" aria-label="收起文件侧栏" tabindex="-1" hidden></button>
     <aside id="file-sidebar" class="file-sidebar" aria-labelledby="files-title" hidden>
@@ -178,7 +181,7 @@
     </aside>
     <section class="content" aria-label="会话内容">
       <div id="placeholder" class="placeholder">
-        <div class="empty-icon"><svg><use href="#i-terminal"/></svg></div>
+        <img class="empty-icon" src="/static/va.png" alt="">
         <h2>选择一个会话</h2>
         <p>查看或恢复会话，也可以在当前目录新建对话或终端。</p>
       </div>
@@ -238,7 +241,11 @@
           <div class="chat-scrollbox">
             <div id="chat-scroll" class="chat-scroll" tabindex="0" aria-label="对话记录">
               <div id="chat-heading"></div>
-              <div class="conversation">
+              <div class="conversation" id="conversation-column">
+                <div id="chat-resizer-left" class="width-grip" role="separator" tabindex="0"
+                     aria-orientation="vertical" aria-label="从左侧调整对话行宽" aria-controls="conversation-column"></div>
+                <div id="chat-resizer-right" class="width-grip" role="separator" tabindex="0"
+                     aria-orientation="vertical" aria-label="从右侧调整对话行宽" aria-controls="conversation-column"></div>
                 <button id="older-messages" class="quiet history-earlier" type="button" hidden>加载更早消息</button>
                 <p id="chat-empty" class="chat-empty" role="status"></p>
                 <div id="chat-messages"></div>
@@ -386,6 +393,7 @@
         <p id="table-column-hint" class="settings-hint" data-scope="conversation">可用宽度不足时，表格可左右滑动。</p>
         <label for="size-terminal" data-scope="terminal">终端字号</label><select id="size-terminal" data-size="terminal" data-scope="terminal"></select>
         <label for="size-sessions" data-scope="list">会话列表字号</label><select id="size-sessions" data-size="sessions" data-scope="list"></select>
+        <label class="desktop-display-setting" for="size-sidebar-width" data-scope="conversation terminal list">会话栏宽度</label><select class="desktop-display-setting" id="size-sidebar-width" data-size="sidebar-width" data-scope="conversation terminal list"></select>
         <label for="size-files" data-scope="list">文件目录字号</label><select id="size-files" data-size="files" data-scope="list"></select>
         <label for="size-preview" data-scope="preview">文件预览字号</label><select id="size-preview" data-size="preview" data-scope="preview"></select>
         <label for="size-pdf" data-scope="preview">PDF 缩放</label><select id="size-pdf" data-size="pdf" data-scope="preview"></select>
@@ -396,6 +404,7 @@
       </div>
       <p id="display-settings-error" class="error" role="status"></p>
       <button id="logout-web" class="text-button" type="button" hidden>退出网页登录</button>
+      <footer class="project-credit">© 2026 <a id="project-author" href="https://github.com/WheaterW" rel="noopener noreferrer" target="_blank">WheaterW</a> &amp; contributors</footer>
     </div>
   </dialog>
   <dialog id="terminal-copy-dialog" aria-labelledby="terminal-copy-title">

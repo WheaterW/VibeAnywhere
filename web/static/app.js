@@ -34,8 +34,13 @@ const uiDate = () => new Intl.DateTimeFormat(uiLanguage.locale, {month: "numeric
 let date = uiDate();
 const encoder = new TextEncoder();
 const clientParams = new URLSearchParams(location.search);
-const displayClient = clientParams.get("android") === "1" ? "android" : clientParams.get("mac") === "1" ? "mac" : clientParams.get("windows") === "1" ? "windows" : null;
-const nativeClient = Boolean(displayClient);
+const displayClient = ["ios", "android", "mac", "windows"].find(name => clientParams.get(name) === "1") || null;
+const nativeClient = Boolean(displayClient) || clientParams.get("nativeBrand") === "1";
+if (nativeClient) {
+  const viewport = document.querySelector('meta[name="viewport"]');
+  viewport.content += ", maximum-scale=1, user-scalable=no";
+  document.documentElement.classList.add("native-workspace");
+}
 const connectionLabel = (clientParams.get("label") || "").slice(0, 160);
 const hostLabel = (host) => host === "local" ? connectionLabel || uiText("当前 SSH 主机") : host;
 // The native client identifies this host connection; session tabs are shared across hosts by it.
@@ -55,6 +60,7 @@ const displayChoices = {
   base: listSizes,
   chat: messageSizes, composer: messageSizes, preview: messageSizes,
   "chat-width": [720, 960, 1200, 1440, 1680, 1920, 0],
+  "sidebar-width": [248, 280, 320, 376, 420, 480, 560, 640, 720],
   "table-column": [72, 88, 112, 144, 180, 220, 280],
   terminal: sizesBetween(10, 24), sessions: listSizes, files: listSizes, pdf: [75, 90, 100, 110, 125, 150, 175, 200],
   "error-notice": [2, 3, 8, 10, 15, 30],
@@ -74,6 +80,13 @@ let searchTimer, searchRequest, searchResults;
 let renameTarget;
 let goalTarget;
 let draftLines = stored("bridge-draft-lines", Number($("input-lines").value));
+// Width menus are shortcuts. A pixel value from dragging must survive every settings round trip.
+const widthRanges = {"sidebar-width": [248, 4096], "chat-width": [300, 16384]};
+function validDisplaySize(module, choices, size) {
+  const range = widthRanges[module];
+  return choices.includes(size) || Boolean(range && Number.isInteger(size) && size >= range[0] && size <= range[1]);
+}
+
 const initialNativeDisplaySettings = (() => {
   try {
     const value = JSON.parse(clientParams.get("displaySettings") || "null");
@@ -84,7 +97,7 @@ if (initialNativeDisplaySettings?.sizes && typeof initialNativeDisplaySettings.s
   displaySizes = {};
   for (const [module, choices] of Object.entries(displayChoices)) {
     const size = initialNativeDisplaySettings.sizes[module];
-    if (choices.includes(size)) displaySizes[module] = size;
+    if (validDisplaySize(module, choices, size)) displaySizes[module] = size;
   }
 }
 if (Number.isInteger(initialNativeDisplaySettings?.draftLines) &&
@@ -245,6 +258,12 @@ function loginView() {
   state.favoriteLoad++;
   $("workspace").hidden = true;
   $("login-view").hidden = false;
+  if (nativeClient) {
+    for (const field of $("login-form").querySelectorAll('label[for="access-key"], #access-key, button[type="submit"]')) {
+      field.hidden = true;
+    }
+    $("login-error").textContent = uiText("连接授权已过期，请在 App 中重新连接。");
+  }
 }
 
 async function workspace(inventory = null) {
@@ -957,6 +976,8 @@ function moveFolderHighlight(event) {
 }
 
 function dimensions() {
+  // Fit the final PTY once instead of forwarding a resize for every pixel of a sidebar drag.
+  if ($("workspace").classList.contains("resizing-width")) return;
   cancelAnimationFrame(resizeFrame);
   resizeFrame = requestAnimationFrame(() => {
     if (!terminal || $("terminal").clientWidth < 10 || $("terminal").clientHeight < 10) return;
@@ -1262,19 +1283,60 @@ function moveSessionTab(tab, before) {
   renderSessionTabs();
 }
 
-function initSessionTabControls() {
-  const tabs = $("session-tabs");
-  tabs.addEventListener("wheel", (event) => {
+function enableHorizontalWheel(strip) {
+  strip.addEventListener("wheel", (event) => {
     if (event.defaultPrevented || !event.cancelable || event.ctrlKey || event.metaKey ||
         Math.abs(event.deltaX) >= Math.abs(event.deltaY)) return;
-    const limit = tabs.scrollWidth - tabs.clientWidth;
+    const limit = strip.scrollWidth - strip.clientWidth;
     const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 :
-      event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? tabs.clientWidth : 1;
-    const left = Math.max(0, Math.min(limit, tabs.scrollLeft + event.deltaY * unit));
-    if (limit <= 0 || left === tabs.scrollLeft) return;
+      event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? strip.clientWidth : 1;
+    const left = Math.max(0, Math.min(limit, strip.scrollLeft + event.deltaY * unit));
+    if (limit <= 0 || left === strip.scrollLeft) return;
     event.preventDefault();
-    tabs.scrollLeft = left;
+    strip.scrollLeft = left;
   }, {passive: false});
+}
+
+function footerSecondRow(available, widths, gap) {
+  const total = widths.reduce((sum, width) => sum + width, 0) + gap * (widths.length - 1);
+  if (widths.length < 2 || total <= available) return -1;
+  // Keep the original order when possible. In a narrower pane, put the terminal keys alone.
+  if (widths.length === 3 && widths[0] + widths[1] + gap > available && widths[1] > widths[2]) return 1;
+  return widths.length - 1;
+}
+
+function initMacFooter() {
+  if (displayClient !== "mac") return;
+  const footer = $("footer-actions");
+  const groups = Array.from(footer.children);
+  enableHorizontalWheel(footer);
+  let frame = 0;
+  function arrange() {
+    frame = 0;
+    if (!footer.clientWidth) return;
+    const visible = groups.filter(group => !group.hidden);
+    const widths = visible.map(group => group.getBoundingClientRect().width);
+    const index = footerSecondRow(footer.clientWidth, widths, parseFloat(getComputedStyle(footer).columnGap));
+    const second = visible[index];
+    if (footer.querySelector(".second-row") === (second || null)) return;
+    const follow = Conversation.nearBottom();
+    for (const group of groups) group.classList.toggle("second-row", group === second);
+    footer.classList.toggle("two-rows", Boolean(second));
+    footer.scrollLeft = 0;
+    if (follow) $("chat-scroll").scrollTop = $("chat-scroll").scrollHeight;
+    Conversation.syncScroll();
+  }
+  // Widths also change with language, agent, attachment state and queue feedback.
+  const observer = new ResizeObserver(() => {
+    if (!frame) frame = requestAnimationFrame(arrange);
+  });
+  observer.observe(footer);
+  for (const group of groups) observer.observe(group);
+}
+
+function initSessionTabControls() {
+  const tabs = $("session-tabs");
+  enableHorizontalWheel(tabs);
   let sessionTabDrag = null;
   let ignoreClick = false;
   const isPinnedTab = (tab) => tab?.querySelector?.(".session-tab-pin")?.getAttribute("aria-pressed") === "true";
@@ -1718,6 +1780,7 @@ function activateSession(session, anchor = null, {show = true} = {}) {
     activeView = view;
     state.current = session;
     ({terminal, fit, socket} = view);
+    if (!previous && focusLayout) applyWorkspaceLayout();
     if (view.screen) view.screen.hidden = false;
     $("message").value = view.draft;
     composingMessage = false;
@@ -1852,7 +1915,7 @@ function displayMode(mode, focus = true) {
 }
 
 function placeUsageShortcut() {
-  const useFooter = (displayClient === "mac" || displayClient === "windows") || displayClient === "android" || mobileWorkspace.matches;
+  const useFooter = (displayClient === "mac" || displayClient === "windows") || displayClient === "android" || displayClient === "ios" || mobileWorkspace.matches;
   const next = $(useFooter ? "shortcut-agy-fork" : "terminal-copy");
   const shortcut = $("shortcut-usage");
   if (shortcut.nextElementSibling !== next) next.before(shortcut);
@@ -1875,8 +1938,10 @@ function applyWorkspaceLayout() {
   const workspace = $("workspace");
   workspace.classList.toggle("project-collapsed", Boolean(workspaceLayout.project));
   workspace.classList.toggle("session-info-collapsed", Boolean(workspaceLayout.info));
-  workspace.classList.toggle("focus-layout", focusLayout);
-  $("focus-exit").hidden = !focusLayout;
+  // A sibling host can be focused before this window has any open sessions.
+  const focused = focusLayout && Boolean(state.current);
+  workspace.classList.toggle("focus-layout", focused);
+  $("focus-exit").hidden = !focused;
   for (const [id, collapsed, label] of [
     ["project-toggle", workspaceLayout.project, uiText("项目栏")],
     ["session-info-toggle", workspaceLayout.info, uiText("会话信息")],
@@ -2841,14 +2906,20 @@ $("exit-session").addEventListener("click", exitCurrentSession);
 $("rename-current").addEventListener("click", () => showSessionRename(state.current, state.current?.host));
 $("rename-form").addEventListener("submit", renameSession);
 $("rename-input").addEventListener("input", (event) => event.target.setCustomValidity(""));
-$("logout-web").hidden = nativeClient;
-$("logout-web").addEventListener("click", async () => {
-  try {
-    await api("/api/logout", {data: {}});
-    $("input-dialog").close();
-    loginView();
-  } catch (error) { notice(error.message, true); }
-});
+// Native navigation delegates open external links in the system browser.
+if (nativeClient) {
+  $("project-author").removeAttribute("target");
+  $("logout-web").remove();
+} else {
+  $("logout-web").hidden = false;
+  $("logout-web").addEventListener("click", async () => {
+    try {
+      await api("/api/logout", {data: {}});
+      $("input-dialog").close();
+      loginView();
+    } catch (error) { notice(error.message, true); }
+  });
+}
 $("refresh").addEventListener("click", () => loadCatalog(true));
 $("search").addEventListener("input", searchInputs);
 $("descendants").addEventListener("change", render);
@@ -2924,12 +2995,22 @@ $("session-info-toggle").addEventListener("click", () => {
 });
 $("focus-enter").addEventListener("click", () => {
   setFocusLayout(true);
-  if (focusLayout) $("focus-exit").focus({preventScroll: true});
+  if (!focusLayout) return;
+  if (displayClient === "mac") {
+    // Only a deliberate action enters a macOS Space, never restoring or syncing a tab.
+    window.webkit?.messageHandlers?.workspaceFocus?.postMessage("present");
+    if ($("chat-pane").hidden) terminal?.focus();
+    else $("chat-scroll").focus({preventScroll: true});
+  } else $("focus-exit").focus({preventScroll: true});
 });
 $("focus-exit").addEventListener("click", () => {
   setFocusLayout(false);
   $("focus-enter").focus({preventScroll: true});
 });
+window.workspaceToggleFocus = () => {
+  if (!document.querySelector("dialog[open]")) $(focusLayout ? "focus-exit" : "focus-enter").click();
+};
+window.workspaceExitFocus = () => setFocusLayout(false);
 $("close-terminal").addEventListener("click", () => leaveCurrent(true));
 $("disconnect-session").addEventListener("click", () => leaveCurrent());
 $("reconnect").addEventListener("click", () => {
@@ -3319,18 +3400,19 @@ function fitTerminalFont() {
 
 function applyDisplaySize(module) {
   const size = displaySizes[module];
-  $("size-" + module).value = size ?? "";
+  if (widthRanges[module]) displayOptions(module, displayChoices[module]);
+  else $("size-" + module).value = size ?? "";
   if (module === "error-notice") return;
   if (module === "terminal") {
     fitTerminalFont();
     return;
   }
   const scroll = $("chat-scroll");
-  const chatLayout = ["base", "chat", "chat-width", "table-column"].includes(module) && scroll.clientHeight;
+  const chatLayout = (widthRanges[module] || ["base", "chat", "table-column"].includes(module)) && scroll.clientHeight;
   const keepBottom = chatLayout && Conversation.nearBottom();
   const anchor = chatLayout && !keepBottom ? Conversation.firstVisible() : null;
   const top = anchor?.getBoundingClientRect().top;
-  const prop = {"pdf": "--pdf-zoom", "chat-width": "--chat-width"}[module] || "--" + module + "-size";
+  const prop = widthRanges[module] ? "--" + module : module === "pdf" ? "--pdf-zoom" : "--" + module + "-size";
   const css = document.documentElement.style;
   if (module === "base") {
     if (size === undefined) css.removeProperty("font-size");
@@ -3360,7 +3442,7 @@ window.workspaceApplyDisplaySettings = (message) => {
   if (!payload || typeof payload !== "object") return false;
   if (payload.sizes && typeof payload.sizes === "object") {
     for (const [module, choices] of Object.entries(displayChoices)) {
-      if (choices.includes(payload.sizes[module])) displaySizes[module] = payload.sizes[module];
+      if (validDisplaySize(module, choices, payload.sizes[module])) displaySizes[module] = payload.sizes[module];
       else delete displaySizes[module];
     }
     displayRevision++;
@@ -3393,7 +3475,7 @@ async function restoreDisplaySizes() {
     const {sizes} = await api("/api/display-settings", {params: {client: displayClient}});
     if (revision !== displayRevision) return;
     displaySizes = Object.fromEntries(Object.entries(displayChoices)
-      .filter(([module, choices]) => choices.includes(sizes[module]))
+      .filter(([module, choices]) => validDisplaySize(module, choices, sizes[module]))
       .map(([module]) => [module, sizes[module]]));
     remember("bridge-display-settings", displaySizes);
     for (const module of Object.keys(displayChoices)) applyDisplaySize(module);
@@ -3405,6 +3487,7 @@ async function restoreDisplaySizes() {
 function displayDefaultLabel(module) {
   const value = {
     "chat-width": focusLayout ? uiText("铺满可用宽度") : "880 px",
+    "sidebar-width": Math.round(23.5 * currentDefaultFontSize()) + " px",
     "table-column": "112 px",
     terminal: defaultTerminalFontSize() + " px",
     pdf: "100%",
@@ -3441,6 +3524,10 @@ $("file-default-host").addEventListener("change", () => {
 
 function displayOptions(module, choices) {
   const select = $("size-" + module);
+  const current = displaySizes[module];
+  if (widthRanges[module] && current != null && !choices.includes(current)) {
+    choices = [current, ...choices];
+  }
   const unit = module === "pdf" ? "%" : module === "error-notice" ? uiText(" 秒") : " px";
   select.replaceChildren(new Option(displayDefaultLabel(module), ""),
     ...choices.map((size) => new Option(module === "chat-width" && size === 0 ? uiText("铺满可用宽度") : size + unit, size)));
@@ -3470,31 +3557,175 @@ function refreshWorkspaceLanguage() {
   resizeDraft();
 }
 
-for (const [module, choices] of Object.entries(displayChoices)) {
-  const select = $("size-" + module);
-  if (!choices.includes(displaySizes[module])) delete displaySizes[module];
-  displayOptions(module, choices);
-  applyDisplaySize(module);
-  select.addEventListener("change", () => {
-    const size = select.value ? Number(select.value) : null;
-    if (size === null) delete displaySizes[module];
-    else displaySizes[module] = size;
-    displayRevision++;
-    remember("bridge-display-settings", displaySizes);
-    applyDisplaySize(module);
-    if (nativeDisplayBridge()) sendNativeDisplaySettings();
-    else if (displayClient) {
-      displaySave = displaySave.then(async () => {
-        const feedback = $("display-settings-error");
-        try {
-          await api("/api/display-settings", {params: {client: displayClient}, data: {module, size}});
-          feedback.textContent = "";
-        } catch (error) {
-          feedback.textContent = uiText("当前窗口已应用，写入工作台失败。 ") + error.message;
-        }
+function initWidthGrips() {
+  const workspace = $("workspace"), scroll = $("chat-scroll"), sidebar = $("sidebar");
+  const column = $("conversation-column");
+  let drag = null;
+
+  function bounds(panel) {
+    const [min, limit] = widthRanges[panel === sidebar ? "sidebar-width" : "chat-width"];
+    const width = workspace.clientWidth;
+    const available = panel === sidebar ? Math.floor(Math.min(width * .68, width - 360)) : scroll.clientWidth;
+    return {min, max: Math.min(limit, available)};
+  }
+
+  // Keep the paragraph under the reader's eyes in place even inside a long reply.
+  function readingAnchor() {
+    if (!scroll.clientHeight) return () => {};
+    if (Conversation.nearBottom()) return () => { scroll.scrollTop = scroll.scrollHeight; };
+    const edge = scroll.getBoundingClientRect().top;
+    const first = Conversation.firstVisible();
+    const anchor = first && (Array.from(first.querySelectorAll(".chat-body > *"))
+      .find(node => node.getBoundingClientRect().bottom > edge) || first);
+    const top = anchor?.getBoundingClientRect().top;
+    return () => {
+      if (anchor?.isConnected) scroll.scrollTop += anchor.getBoundingClientRect().top - top;
+    };
+  }
+
+  function listAnchor() {
+    const list = $("session-scroll"), controls = $("list-controls");
+    if (list.scrollTop < $("sidebar-project-controls").offsetHeight - 1) return () => {};
+    const edge = () => controls.getBoundingClientRect().bottom;
+    const start = edge();
+    const card = Array.from($("session-list").children).find(node => node.getBoundingClientRect().bottom > start);
+    const offset = card?.getBoundingClientRect().top - start;
+    return () => {
+      if (card?.isConnected) list.scrollTop += card.getBoundingClientRect().top - edge() - offset;
+    };
+  }
+
+  function point(grip, y) {
+    grip.style.setProperty("--grip-y", (y - grip.getBoundingClientRect().top) + "px");
+  }
+
+  function draw() {
+    const d = drag;
+    d.frame = 0;
+    // Preview locally. The native broadcast and persistent write happen only at release.
+    document.documentElement.style.setProperty("--" + d.module, d.next + "px");
+    d.restoreList();
+    d.restoreReading();
+    Conversation.syncScroll();
+    point(d.grip, d.y);
+  }
+
+  function finish(save) {
+    const d = drag;
+    if (!d) return;
+    drag = null;
+    cancelAnimationFrame(d.frame);
+    d.grip.classList.remove("dragging");
+    workspace.classList.remove("resizing-width");
+    if (d.grip.hasPointerCapture(d.id)) d.grip.releasePointerCapture(d.id);
+    if (save && d.next !== d.width) commitDisplaySize(d.module, d.next);
+    else applyDisplaySize(d.module);
+    d.restoreList();
+    d.restoreReading();
+    Conversation.syncScroll();
+    if (d.panel === sidebar) dimensions();
+  }
+
+  function bind(grip, panel, direction) {
+    const module = panel === sidebar ? "sidebar-width" : "chat-width";
+    function updateRange() {
+      if (!grip.getClientRects().length) return;
+      const {min, max} = bounds(panel);
+      grip.setAttribute("aria-valuemin", Math.min(min, max));
+      grip.setAttribute("aria-valuemax", max);
+      grip.setAttribute("aria-valuenow", panel.offsetWidth);
+    }
+    const observer = new ResizeObserver(updateRange);
+    observer.observe(panel);
+    observer.observe(panel === sidebar ? workspace : scroll);
+    grip.addEventListener("pointerdown", event => {
+      if (drag || !event.isPrimary || event.button !== 0 || bounds(panel).max <= bounds(panel).min) return;
+      event.preventDefault();
+      grip.setPointerCapture(event.pointerId);
+      const width = panel.offsetWidth;
+      drag = {grip, panel, module, id: event.pointerId, x: event.clientX, y: event.clientY, width, next: width,
+        frame: 0, restoreReading: readingAnchor(), restoreList: panel === sidebar ? listAnchor() : () => {}};
+      grip.classList.add("dragging");
+      workspace.classList.add("resizing-width");
+      point(grip, event.clientY);
+    });
+    function move(event) {
+      if (!drag) { point(grip, event.clientY); return; }
+      if (drag.grip !== grip || drag.id !== event.pointerId) return;
+      const {min, max} = bounds(panel);
+      if (max <= min) { finish(false); return; }
+      // The reading column is centered. Both edges move when either one is dragged.
+      const width = drag.width + direction * (event.clientX - drag.x);
+      drag.next = Math.max(min, Math.min(max, Math.round(width)));
+      drag.y = event.clientY;
+      if (!drag.frame) drag.frame = requestAnimationFrame(draw);
+    }
+    grip.addEventListener("pointermove", move);
+    grip.addEventListener("pointerup", event => {
+      if (drag?.grip !== grip || drag.id !== event.pointerId) return;
+      move(event);
+      finish(true);
+    });
+    for (const type of ["pointercancel", "lostpointercapture"]) {
+      grip.addEventListener(type, event => {
+        if (drag?.grip === grip && drag.id === event.pointerId) finish(false);
       });
     }
-  });
+    grip.addEventListener("dblclick", () => commitDisplaySize(module, null));
+    grip.addEventListener("focus", () => {
+      const rect = (panel === sidebar ? workspace : scroll).getBoundingClientRect();
+      point(grip, rect.top + rect.height / 2);
+    });
+    grip.addEventListener("keydown", event => {
+      if (drag || event.altKey || event.metaKey || event.ctrlKey) return;
+      const {min, max} = bounds(panel);
+      const step = Math.sign(direction) * (event.shiftKey ? 1 : 16);
+      const target = {ArrowLeft: panel.offsetWidth - step, ArrowRight: panel.offsetWidth + step,
+        Home: min, End: max}[event.key];
+      if (!Number.isFinite(target) || max <= min) return;
+      event.preventDefault();
+      commitDisplaySize(module, Math.max(min, Math.min(max, target)));
+    });
+  }
+  bind($("sidebar-resizer"), sidebar, 1);
+  bind($("chat-resizer-left"), column, -2);
+  bind($("chat-resizer-right"), column, 2);
+  window.addEventListener("keydown", event => {
+    if (!drag || event.key !== "Escape") return;
+    event.preventDefault();
+    event.stopPropagation();
+    finish(false);
+  }, true);
+  window.addEventListener("blur", () => finish(false));
+  mobileWorkspace.addEventListener("change", () => finish(false));
+}
+
+function commitDisplaySize(module, size) {
+  if (size === null) delete displaySizes[module];
+  else displaySizes[module] = size;
+  displayRevision++;
+  remember("bridge-display-settings", displaySizes);
+  applyDisplaySize(module);
+  if (nativeDisplayBridge()) sendNativeDisplaySettings();
+  else if (displayClient) {
+    displaySave = displaySave.then(async () => {
+      const feedback = $("display-settings-error");
+      try {
+        await api("/api/display-settings", {params: {client: displayClient}, data: {module, size}});
+        feedback.textContent = "";
+      } catch (error) {
+        feedback.textContent = uiText("当前窗口已应用，写入工作台失败。 ") + error.message;
+      }
+    });
+  }
+}
+
+for (const [module, choices] of Object.entries(displayChoices)) {
+  const select = $("size-" + module);
+  if (!validDisplaySize(module, choices, displaySizes[module])) delete displaySizes[module];
+  if (!widthRanges[module]) displayOptions(module, choices);
+  applyDisplaySize(module);
+  select.addEventListener("change", () => commitDisplaySize(module, select.value ? Number(select.value) : null));
 }
 
 $("input-lines").value = String(draftLines);
@@ -3565,7 +3796,9 @@ mobileWorkspace.addEventListener("change", () => {
 usableHeight();
 Conversation.init();
 initSessionTabControls();
+initMacFooter();
 initSessionListScroll();
+initWidthGrips();
 TerminalClipboard.init();
 FilePreview.init();
 DiagramViewer.init();

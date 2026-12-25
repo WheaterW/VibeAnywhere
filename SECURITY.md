@@ -10,15 +10,17 @@ Include client, host, and CLI versions, prerequisites, minimal reproduction step
 
 - Authorized devices on the same Linux account can change [agent commands and proxy settings](docs/en/features.md#agent-settings). Use only trusted launchers and proxies. Review these settings after revoking a device, especially on shared accounts.
 - The service listens on the Linux host's loopback interface. It can read CLI history, edit files, and run commands as the target user. Use a trusted host and consider a dedicated unprivileged account. Keep the service port off the public network.
-- macOS uses system OpenSSH host verification. Android checks saved host keys. Verify both the destination and any jump host. Clients check the forwarded service before using the workspace. A cached port alone grants no access.
-- QR pairing uses a single-use code valid for two minutes. On a trusted LAN, compare the eight-digit code and the phone public key fingerprint. Android Keystore holds the device's private key. Manage jump-host grants separately.
+- macOS uses system OpenSSH host verification. Android, iOS and iPadOS check saved host keys. Verify both the destination and any jump host. Clients check the forwarded service before using the workspace. A cached port alone grants no access.
+- QR pairing uses a single-use code valid for two minutes. On a trusted LAN, compare the eight-character code and the phone public key fingerprint. Android stores device keys in Android Keystore. iPhone and iPad use local Keychain items accessible only when the device is unlocked. Manage jump-host grants separately.
 - tmux jobs can outlive a tab. Trash hides agent sessions in the workspace while their original CLI history stays on disk. Hiding an agent button leaves account permissions unchanged.
 
 ## Client updates
 
-Startup checks contact the GitHub Releases API by default. GitHub receives standard network request metadata, including the device's outbound IP. The check uses no GitHub account, SSH profiles, or conversation content. Disable it in settings. An explicitly selected Android SSH update source uses the configured host instead.
+On Mac and Android, startup checks contact the GitHub Releases API by default. GitHub receives standard network request metadata, including the device's outbound IP. The check uses no GitHub account, SSH profiles, or conversation content. Disable it in settings. An explicitly selected Android SSH update source uses the configured host instead.
 
-For GitHub updates, the clients verify a signed Ed25519 manifest with an embedded public key, then check the package size and SHA-256 digest. Android also checks the APK identity and signing certificate. The Mac beta uses an ad hoc signature and requires manual replacement. Follow the [installation and verification steps](docs/en/quickstart.md#macos) for the first download. Keep the release signing key and Android keystore private and backed up.
+For GitHub updates, these clients verify a signed Ed25519 manifest with an embedded public key, then check the package size and SHA-256 digest. Android also checks the APK identity and signing certificate. The Mac beta uses an ad hoc signature and requires manual replacement. Follow the [installation and verification steps](docs/en/quickstart.md#macos) for the first download. Keep the release signing key and Android keystore private and backed up.
+
+iPhone and iPad use [manual installation](ios/README.en.md#ipa). Download the original unsigned IPA from the project's `ios-v` prerelease. Verify its SHA-256 digest before signing. The checksum checks file integrity and shares the release's trust boundary. Only use a signing tool you trust. Keep Apple Account credentials, verification codes and signed builds private.
 
 ## Lost device or unexpected authorization
 

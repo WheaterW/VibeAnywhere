@@ -133,13 +133,18 @@ internal sealed partial class Workspace {
     void Resource(CoreWebView2 web,CoreWebView2WebResourceRequestedEventArgs e) {
         if(!Online || !Allowed(e.Request.Uri,Origin)||e.Response!=null)return;
         var path=new Uri(e.Request.Uri).AbsolutePath;
-        if(!Demo && ((version!="0.2.0-beta.24" && version!="0.2.0-beta.23") || (path!="/static/app.js" && path!="/static/preview.js" && path!="/static/style.css")))return;
+        if(!Demo && ((version!="0.2.0-beta.24" && version!="0.2.0-beta.23") || (path!="/" && path!="/static/app.js" && path!="/static/preview.js" && path!="/static/style.css" && path!="/static/i18n.js" && path!="/static/va.png")))return;
         try {
             string file=path=="/"?"index.html":path.StartsWith("/static/")?path.Substring(8):null;
-            if(file!=null && System.Text.RegularExpressions.Regex.IsMatch(file,@"\A(?:fonts/)?[a-zA-Z0-9_.-]+\.(js|css|html|woff2?|ttf)\z")) {
+            if(file!=null && System.Text.RegularExpressions.Regex.IsMatch(file,@"\A(?:fonts/)?[a-zA-Z0-9_.-]+\.(js|css|html|woff2?|ttf|png)\z")) {
                 var bytes=File.ReadAllBytes(Path.Combine(Application.StartupPath,"static",file));
-                string mime=file.EndsWith(".js")?"application/javascript":file.EndsWith(".css")?"text/css":file.EndsWith(".html")?"text/html; charset=utf-8":"font/woff2";
-                e.Response=web.Environment.CreateWebResourceResponse(new MemoryStream(bytes),200,"OK","Content-Type: "+mime+"\r\nCache-Control: no-store");return;
+                string mime=file.EndsWith(".png")?"image/png":file.EndsWith(".js")?"application/javascript":file.EndsWith(".css")?"text/css":file.EndsWith(".html")?"text/html; charset=utf-8":"font/woff2";
+                string headers="Content-Type: "+mime+"\r\nCache-Control: no-store";
+                if(file=="index.html") {
+                    headers+="\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer";
+                    headers+="\r\nContent-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' "+new Uri(Origin).GetLeftPart(UriPartial.Authority).Replace("http:","ws:")+"; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+                }
+                e.Response=web.Environment.CreateWebResourceResponse(new MemoryStream(bytes),200,"OK",headers);return;
             }
             if(Demo) {
                 var result=SampleResponse(path);

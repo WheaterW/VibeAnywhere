@@ -25,6 +25,8 @@ test("the Mac shortcut footer includes the usage button", () => {
 });
 
 test("usage keeps its existing placement for other clients", () => {
+  assert.equal(placement("ios", false), "shortcut-agy-fork");
+  assert.equal(placement("windows", false), "shortcut-agy-fork");
   assert.equal(placement("android", false), "shortcut-agy-fork");
   assert.equal(placement(null, true), "shortcut-agy-fork");
   assert.equal(placement(null, false), "terminal-copy");

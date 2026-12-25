@@ -20,6 +20,7 @@ internal sealed class MainWindow : Form {
     readonly ToolStripLabel status=new ToolStripLabel();
     readonly ToolStripDropDownButton menu=new ToolStripDropDownButton("☰");
     readonly TabPage home=new TabPage("Home") { BackColor=Color.FromArgb(248,248,249) };
+    LinkLabel homeCredit;
     readonly Button reveal=new Button { Text="⌄",Width=34,Height=24,FlatStyle=FlatStyle.Flat,Visible=false };
     bool exiting,barHidden,sizingBar;
     internal Workspace Active { get {return Tabs.SelectedTab as Workspace;} }
@@ -84,6 +85,7 @@ internal sealed class MainWindow : Form {
     }
     void LayoutHome() {
         var panel=home.Controls[0];
+        homeCredit.Height=D(48);
         int i=0;
         foreach(Control c in panel.Controls) {
             c.Size=i==3?new Size(D(182),D(36)):new Size(D(500),D(new[]{64,48,34}[i]));
@@ -125,11 +127,14 @@ internal sealed class MainWindow : Form {
         Add(L("设置…","Settings…"),Settings,"Ctrl+,");
         Add(L("检查更新…","Check for updates…"),delegate{CheckUpdate(true);},"");
         Add(L("双主机离线演示","Offline demo"),ShowDemo,"");
-        Add(L("关于 Vibe Anywhere","About Vibe Anywhere"),delegate{MessageBox.Show(this,"Vibe Anywhere  ·  Windows x64\n"+Remote.Release+"\nApache-2.0");},"");
+        Add(L("关于 Vibe Anywhere","About Vibe Anywhere"),delegate{if(Dialogs.About(this))CheckUpdate(true);},"");
         Add(L("退出","Quit"),delegate{foreach(var f in Windows.ToArray())f.Close();},"");
         while(home.Controls.Count>0)home.Controls[0].Dispose();
         var center=new FlowLayoutPanel { FlowDirection=FlowDirection.TopDown,WrapContents=false,AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink };
         home.Controls.Add(center);
+        homeCredit=Dialogs.Credit(0);
+        homeCredit.Dock=DockStyle.Bottom;
+        home.Controls.Add(homeCredit);
         Action<string,int,Color> line=(t,size,c)=>center.Controls.Add(new Label { Text=t,ForeColor=c,TextAlign=ContentAlignment.MiddleCenter,Size=new Size(510,size*2+12),Font=new Font(size==26?"Consolas":"Microsoft YaHei UI",size,size>12?FontStyle.Bold:FontStyle.Regular) });
         line(">_",26,Color.RoyalBlue);line("Vibe Anywhere",18,Color.FromArgb(32,34,39));
         line(L("选择 SSH 主机，打开远端会话与文件。","Choose an SSH host to open remote sessions and files."),10,Color.DimGray);

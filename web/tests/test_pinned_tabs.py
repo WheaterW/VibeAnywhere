@@ -53,7 +53,12 @@ class PinnedTabsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.get("android"), [])
         self.assertEqual(await self.get("windows"), [])
         await self.post("windows", [record])
+        self.assertEqual(await self.get("ios"), [])
+        self.assertEqual(await self.post("ios", [record, record]), [record])
+        self.assertEqual(await self.get("mac"), saved)
         await self.post("mac", [])
+        self.assertEqual(await self.get("ios"), [record])
+        await self.post("ios", [])
         self.assertEqual(await self.get("windows"), [record])
         self.assertEqual(await self.get("mac"), [])
 

@@ -3,6 +3,36 @@ import Network
 import WebKit
 
 @MainActor
+private enum ProjectCredits {
+    static let author = "https://github.com/WheaterW"
+    static let repository = author + "/VibeAnywhere"
+
+    static func line(_ text: String, links: [(String, String)]) -> NSTextField {
+        let label = NSTextField(labelWithString: "")
+        let style = NSMutableParagraphStyle()
+        style.alignment = .center
+        let title = NSMutableAttributedString(string: text, attributes: [
+            .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize),
+            .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: style
+        ])
+        for (name, address) in links {
+            let range = (text as NSString).range(of: name)
+            if range.location != NSNotFound, let url = URL(string: address) {
+                title.addAttribute(.link, value: url, range: range)
+            }
+        }
+        label.allowsEditingTextAttributes = true
+        label.isSelectable = true
+        label.attributedStringValue = title
+        return label
+    }
+
+    static func footer() -> NSTextField {
+        line("© 2026 WheaterW & contributors", links: [("WheaterW", author)])
+    }
+}
+
+@MainActor
 private final class DownloadMeter {
     let row: NSStackView
     let title: NSTextField
@@ -170,6 +200,7 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
     private var connectionBarCollapsed = UserDefaults.standard.bool(forKey: "connectionBarCollapsed")
     private var focusLayout = false
     private var placeholder: NSStackView!
+    private let credits = ProjectCredits.footer()
     private var placeholderInfo: NSTextField!
     private var placeholderChoose: NSButton!
     private weak var loadedTunnel: SSHTunnel?
@@ -213,6 +244,7 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
                           backing: .buffered, defer: false)
         window.title = "Vibe Anywhere"
         window.tabbingMode = .preferred
+        window.collectionBehavior.insert(.fullScreenPrimary)
         window.tabbingIdentifier = "vibe-anywhere.hosts"
         window.isReleasedWhenClosed = false
         window.delegate = self
@@ -263,6 +295,29 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         capture(browser, background: true)
     }
 
+    func toggleFocus() {
+        web?.evaluateJavaScript("window.workspaceToggleFocus?.()", completionHandler: nil)
+    }
+
+    func window(_ sender: NSWindow, willUseFullScreenPresentationOptions options: NSApplication.PresentationOptions) -> NSApplication.PresentationOptions {
+        guard sender === window, focusLayout else { return options }
+        return options.subtracting([.hideDock, .hideMenuBar]).union([.fullScreen, .autoHideDock, .autoHideMenuBar, .autoHideToolbar])
+    }
+
+    func windowDidEnterFullScreen(_ notification: Notification) {
+        guard notification.object as? NSWindow === window else { return }
+        app?.didEnterFocusWindow(window, focused: focusLayout)
+    }
+
+    func windowDidFailToEnterFullScreen(_ sender: NSWindow) {
+        if sender === window { app?.clearFocusWindow(window) }
+    }
+
+    func windowDidExitFullScreen(_ notification: Notification) {
+        guard notification.object as? NSWindow === window, app?.clearFocusWindow(window) == true else { return }
+        web?.evaluateJavaScript("window.workspaceExitFocus?.()", completionHandler: nil)
+    }
+
     func windowWillClose(_ notification: Notification) {
         if let closing = notification.object as? NSWindow, closing === previewWindow {
             previewWeb?.uiDelegate = nil
@@ -282,6 +337,18 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         disconnect()
     }
 
+    private func appMark(size: CGFloat) -> NSImageView {
+        let view = NSImageView()
+        view.image = NSApp.applicationIconImage
+        view.imageScaling = .scaleProportionallyUpOrDown
+        view.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            view.widthAnchor.constraint(equalToConstant: size),
+            view.heightAnchor.constraint(equalToConstant: size)
+        ])
+        return view
+    }
+
     private func buildWindow() -> NSView {
         let root = NSView()
         status = NSTextField(labelWithString: L("未连接"))
@@ -296,14 +363,11 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         phoneButton = NSButton(title: L("手机扫码"), target: self, action: #selector(showPhoneCode))
         phoneButton.image = NSImage(systemSymbolName: "qrcode", accessibilityDescription: nil)
         phoneButton.imagePosition = .imageLeading
-        phoneButton.toolTip = L("用 Android 扫码添加当前 SSH 连接")
+        phoneButton.toolTip = L("用手机或平板扫码添加当前 SSH 连接")
 
         let spacer = NSView()
         spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        let mark = NSImageView()
-        mark.image = NSImage(systemSymbolName: "terminal.fill", accessibilityDescription: nil)
-        mark.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 19, weight: .medium)
-        mark.contentTintColor = .controlAccentColor
+        let mark = appMark(size: 28)
         let bar = NSStackView(views: [mark, status, spacer, phoneButton, hostButton, refreshButton, connectButton])
         bar.orientation = .horizontal
         bar.alignment = .centerY
@@ -343,10 +407,7 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
             content.bottomAnchor.constraint(equalTo: root.bottomAnchor)
         ])
 
-        let logo = NSImageView()
-        logo.image = NSImage(systemSymbolName: "terminal", accessibilityDescription: nil)
-        logo.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 31, weight: .medium)
-        logo.contentTintColor = .controlAccentColor
+        let logo = appMark(size: 80)
         let heading = NSTextField(labelWithString: "Vibe Anywhere")
         heading.font = .systemFont(ofSize: 23, weight: .semibold)
         let info = NSTextField(labelWithString: L("选择 SSH 主机，打开远端会话与文件。"))
@@ -361,7 +422,11 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         placeholder.spacing = 12
         placeholder.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(placeholder)
+        credits.translatesAutoresizingMaskIntoConstraints = false
+        content.addSubview(credits)
         NSLayoutConstraint.activate([
+            credits.centerXAnchor.constraint(equalTo: content.centerXAnchor),
+            credits.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -18),
             placeholder.centerXAnchor.constraint(equalTo: content.centerXAnchor),
             placeholder.centerYAnchor.constraint(equalTo: content.centerYAnchor)
         ])
@@ -394,6 +459,7 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
             downloadsBelowBar.isActive = true
         }
         connectionBarButton.title = hidden ? L("展开连接栏") : L("收起连接栏")
+        connectionBarButton.isHidden = focusLayout && available
         connectionBarButton.isEnabled = available && !focusLayout
     }
 
@@ -502,7 +568,7 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
                 enrollment.finished = { [weak self] in self?.phoneEnrollment = nil }
                 let path = self.network.currentPath
                 let names = path.availableInterfaces.filter { path.usesInterfaceType($0.type) }.map(\.name)
-                enrollment.start(address: PhoneLAN.address(preferred: names))
+                enrollment.start(preferred: names)
             case .failure(let error):
                 let alert = NSAlert()
                 alert.messageText = L("无法生成 %@ 的连接配置", alias)
@@ -990,7 +1056,9 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
                 browser.bottomAnchor.constraint(equalTo: content.bottomAnchor)
             ])
             placeholder.isHidden = true
+            credits.isHidden = true
         }
+        browser.pageZoom = app?.pageZoom ?? 1
         var page = URLComponents(url: url, resolvingAgainstBaseURL: false)!
         var query = [URLQueryItem(name: "mac", value: "1"), URLQueryItem(name: "nativeBrand", value: "1"),
                      URLQueryItem(name: "fileDownload", value: "1"), URLQueryItem(name: "filePopout", value: "1")]
@@ -1088,6 +1156,7 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         web?.removeFromSuperview()
         web = nil
         placeholder.isHidden = false
+        credits.isHidden = false
         connectButton.title = L("连接")
         refreshButton.isEnabled = false
         updateConnectionStatus(message)
@@ -1116,7 +1185,7 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         refreshButton.title = L("刷新")
         hostButton.title = L("SSH 主机…")
         phoneButton.title = phoneRequest == nil ? L("手机扫码") : L("正在读取…")
-        phoneButton.toolTip = L("用 Android 扫码添加当前 SSH 连接")
+        phoneButton.toolTip = L("用手机或平板扫码添加当前 SSH 连接")
         placeholderInfo.stringValue = L("选择 SSH 主机，打开远端会话与文件。")
         placeholderChoose.title = L("选择 SSH 主机…")
         connectButton.title = activeHost == nil ? L("连接") : tunnel == nil ? L("取消连接") : L("断开")
@@ -1131,8 +1200,26 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         previewWeb?.evaluateJavaScript(script, completionHandler: nil)
     }
 
-    func applyDisplaySettings(_ text: String) {
-        web?.evaluateJavaScript("window.workspaceApplyDisplaySettings?.(\(jsString(text)))", completionHandler: nil)
+    func applyDisplaySettings(_ text: String, to target: WKWebView? = nil) {
+        let encoded = jsString(text)
+        if target == nil || target === web {
+            web?.evaluateJavaScript("window.workspaceApplyDisplaySettings?.(\(encoded))", completionHandler: nil)
+        }
+        // Applying the main layout in a detached preview would also open its file sidebar.
+        if let previewWeb, target == nil || target === previewWeb {
+            let script = "window.workspaceApplyDisplaySettings?.({sizes: JSON.parse(\(encoded)).sizes})"
+            previewWeb.evaluateJavaScript(script, completionHandler: nil)
+        }
+    }
+
+    func containsPage(in owner: NSWindow) -> Bool {
+        web?.window === owner || previewWeb?.window === owner || interactivePreview.owns(owner)
+    }
+
+    func applyZoom(_ factor: CGFloat) {
+        web?.pageZoom = factor
+        previewWeb?.pageZoom = factor
+        interactivePreview.pageZoom = factor
     }
 
     private var hasStoredSharedLayout: Bool {
@@ -1251,6 +1338,7 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
                 .queryItems?.contains(URLQueryItem(name: "previewWindow", value: "1")) == true else { return nil }
         previewWindow?.close()
         let browser = WKWebView(frame: .zero, configuration: configuration)
+        browser.pageZoom = app?.pageZoom ?? 1
         browser.navigationDelegate = self
         browser.uiDelegate = self
         let popup = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 760),
@@ -1319,16 +1407,44 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
                 guard let owner = sender.window, owner.attachedSheet == nil else { return }
                 interactivePreview.openInBrowser(markup, from: owner)
             } else {
+                interactivePreview.pageZoom = app?.pageZoom ?? 1
                 interactivePreview.open(markup)
+            }
+            return
+        }
+        if message.name == "workspaceDisplaySettings", sender === web || sender === previewWeb {
+            guard let text = message.body as? String, text.utf8.count <= 64 * 1024,
+                  let data = text.data(using: .utf8),
+                  let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let action = payload["action"] as? String else { return }
+            if action == "language", let choice = payload["choice"] as? String {
+                app?.chooseLanguage(choice)
+            } else if action == "set", sender === previewWeb {
+                guard let sizes = payload["sizes"] as? [String: Int],
+                      let merged = app?.preferences.applyDisplay(WorkspaceDisplay(sizes: sizes), previewOnly: true)
+                else { return }
+                app?.broadcastDisplaySettings(merged)
+            } else if action == "set" {
+                if payload["seedLayout"] as? Bool == true, hasStoredSharedLayout { return }
+                app?.preferences.displaySettingsJSON = text
+                app?.broadcastDisplaySettings(text)
+            } else if action == "request" {
+                sendLanguage()
+                if let saved = app?.preferences.displaySettingsJSON { applyDisplaySettings(saved, to: sender) }
             }
             return
         }
         guard sender === web else { return }
         switch message.name {
         case "workspaceFocus":
+            if message.body as? String == "present", focusLayout {
+                app?.presentFocusWindow(window)
+                return
+            }
             guard let enabled = message.body as? Bool else { return }
             focusLayout = enabled
             updateConnectionBar()
+            if !enabled { app?.dismissFocusWindow(window) }
         case "workspaceLocation":
             guard let location = message.body as? [String: String],
                   let host = activeHost, let path = location["path"] else { return }
@@ -1346,21 +1462,6 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
                 app?.broadcastTabs()
             } else if let host = payload["host"] as? String, let key = payload["key"] as? String {
                 app?.tabAction(action, host: host, key: key)
-            }
-        case "workspaceDisplaySettings":
-            guard let text = message.body as? String, text.utf8.count <= 64 * 1024,
-                  let data = text.data(using: .utf8),
-                  let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let action = payload["action"] as? String else { return }
-            if action == "language", let choice = payload["choice"] as? String {
-                app?.chooseLanguage(choice)
-            } else if action == "set" {
-                if payload["seedLayout"] as? Bool == true, hasStoredSharedLayout { return }
-                app?.preferences.displaySettingsJSON = text
-                app?.broadcastDisplaySettings(text)
-            } else if action == "request" {
-                sendLanguage()
-                if let saved = app?.preferences.displaySettingsJSON { applyDisplaySettings(saved) }
             }
         case "workspaceOpenFile":
             guard let text = message.body as? String, text.utf8.count <= 64 * 1024,
@@ -1666,13 +1767,116 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
 }
 
 @MainActor
-final class WorkbenchApp: NSObject, NSApplicationDelegate {
+private final class DisplayDefaultsForm: NSObject {
+    let view = NSStackView()
+    private let zoom = NSPopUpButton(frame: .zero, pullsDown: false)
+    private var controls: [String: NSPopUpButton] = [:]
+
+    init(_ initial: WorkspaceDisplay) {
+        super.init()
+        let labels = [
+            "base": L("默认字号"), "chat": L("对话字号"), "chat-width": L("对话文本行宽"),
+            "composer": L("输入框字号"), "terminal": L("终端字号"), "sessions": L("会话列表字号"),
+            "sidebar-width": L("会话栏宽度"), "files": L("文件目录字号"), "preview": L("文件预览字号"),
+            "table-column": L("表格最小列宽"), "pdf": L("PDF 缩放")
+        ]
+        let automatic = ["base": "16 px", "chat-width": L("自动（专注时铺满）"), "sidebar-width": L("自动（随默认字号）"),
+                         "table-column": "112 px", "pdf": "100%", "terminal": L("自动（随默认字号）")]
+        func add(_ popup: NSPopUpButton, _ title: String, _ tag: Int) {
+            popup.addItem(withTitle: title)
+            popup.lastItem?.tag = tag
+        }
+        for percent in WorkspaceDisplay.zoomSteps { add(zoom, "\(percent)%", percent) }
+        zoom.selectItem(withTag: initial.zoom)
+        zoom.setAccessibilityLabel(L("工作台缩放"))
+        var rows: [[NSView]] = [[NSTextField(labelWithString: L("工作台缩放")), zoom]]
+        for (key, choices) in WorkspaceDisplay.fields {
+            let popup = NSPopUpButton(frame: .zero, pullsDown: false)
+            let label = labels[key] ?? key
+            popup.setAccessibilityLabel(label)
+            let fallback = automatic[key] ?? L("跟随默认字号")
+            let hasExplicitChoice = ["base", "table-column", "pdf"].contains(key)
+            add(popup, hasExplicitChoice ? L("内置（%@）", fallback) : fallback, -1)
+            if let custom = initial.sizes[key], !choices.contains(custom) {
+                add(popup, "\(custom) px", custom)
+            }
+            for size in choices {
+                let title = size == 0 ? L("铺满可用宽度") : String(size) + (key == "pdf" ? "%" : " px")
+                add(popup, title, size)
+            }
+            popup.selectItem(withTag: initial.sizes[key] ?? -1)
+            controls[key] = popup
+            rows.append([NSTextField(labelWithString: label), popup])
+        }
+        let grid = NSGridView(views: rows)
+        grid.columnSpacing = 16
+        grid.rowSpacing = 5
+        grid.column(at: 0).xPlacement = .trailing
+        grid.column(at: 1).xPlacement = .fill
+        grid.rowAlignment = .firstBaseline
+        let help = NSTextField(wrappingLabelWithString: L("默认显示在这台 Mac 的所有主机间共享，启动时自动应用。临时缩放后按 Control 0 恢复默认比例。"))
+        help.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        help.textColor = .secondaryLabelColor
+        help.preferredMaxLayoutWidth = 330
+        help.widthAnchor.constraint(equalToConstant: 330).isActive = true
+        let reset = NSButton(title: L("使用内置值"), target: self, action: #selector(useBuiltIn))
+        view.orientation = .vertical
+        view.alignment = .leading
+        view.spacing = 10
+        view.addArrangedSubview(grid)
+        view.addArrangedSubview(help)
+        view.addArrangedSubview(reset)
+    }
+
+    var value: WorkspaceDisplay {
+        WorkspaceDisplay(sizes: controls.mapValues { $0.selectedTag() }, zoom: zoom.selectedTag())
+    }
+
+    @objc private func useBuiltIn() {
+        zoom.selectItem(withTag: 100)
+        for popup in controls.values { popup.selectItem(withTag: -1) }
+    }
+}
+
+@MainActor
+final class WorkbenchApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
+    private var zoomPercent = 100
+    var pageZoom: CGFloat { CGFloat(zoomPercent) / 100 }
+    private var zoomMonitor: Any?
+    private var zoomLabel: NSMenuItem?
+    private weak var focusWindow: NSWindow?
+    private var enteringFocus = false
+
     let preferences = WorkspacePreferences()
     private let recentPreference = "sshRecentAliases"
     private var windows: [WorkspaceWindow] = []
     private var upgrades = StartupUpgrades<UpgradeOffer>(hosts: [])
     private var upgradePromptScheduled = false
     private let updates = ClientUpdates()
+
+    @objc private func showAbout() {
+        let info = Bundle.main.infoDictionary ?? [:]
+        let version = (info["VibeClientVersion"] ?? info["CFBundleShortVersionString"]) as? String ?? ""
+        let alert = NSAlert()
+        alert.messageText = "Vibe Anywhere"
+        alert.informativeText = version
+        let credits = NSStackView(views: [
+            ProjectCredits.line(L("作者") + "  WheaterW", links: [("WheaterW", ProjectCredits.author)]),
+            ProjectCredits.line("GitHub  ·  Apache-2.0", links: [
+                ("GitHub", ProjectCredits.repository),
+                ("Apache-2.0", ProjectCredits.repository + "/blob/master/LICENSE")
+            ]),
+            ProjectCredits.footer()
+        ])
+        credits.orientation = .vertical
+        credits.alignment = .centerX
+        credits.spacing = 10
+        credits.setFrameSize(NSSize(width: 280, height: credits.fittingSize.height))
+        alert.accessoryView = credits
+        alert.addButton(withTitle: L("关闭"))
+        alert.addButton(withTitle: L("检查更新…"))
+        if alert.runModal() == .alertSecondButtonReturn { checkUpdates() }
+    }
 
     @objc private func checkUpdates() { updates.check(manual: true) }
 
@@ -1698,7 +1902,21 @@ final class WorkbenchApp: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSWindow.allowsAutomaticWindowTabbing = true
+        if let saved = preferences.displayDefaults {
+            preferences.applyDisplay(saved)
+            zoomPercent = saved.zoom
+        }
         setupMenus()
+        // Handle Control before WebKit/xterm can forward it to the active PTY.
+        zoomMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, self.zoomTarget(event.window),
+                  event.modifierFlags.intersection([.control, .command, .option, .function]) == .control,
+                  let key = event.charactersIgnoringModifiers,
+                  let action = WorkspaceDisplay.ZoomAction.shortcut(key, shift: event.modifierFlags.contains(.shift))
+            else { return event }
+            self.adjustZoom(action)
+            return nil
+        }
         let first = WorkspaceWindow(app: self)
         windows.append(first)
         first.show()
@@ -1847,11 +2065,89 @@ final class WorkbenchApp: NSObject, NSApplicationDelegate {
     @objc private func exportPhoneCode() { activeWindow?.showPhoneCode() }
     @objc private func connectionInfo() { activeWindow?.showConnectionInfo() }
     @objc private func reloadActivePage() { activeWindow?.reloadPage() }
+    @objc private func toggleFocus() { activeWindow?.toggleFocus() }
 
-    @objc private func showSettings() {
+    // Native full screen belongs to the host tab group. A pre-existing full screen belongs to the user.
+    private func ownsFocusWindow(_ window: NSWindow) -> Bool {
+        guard let focusWindow else { return false }
+        return window === focusWindow || window.tabGroup?.windows.contains(focusWindow) == true
+    }
+
+    func presentFocusWindow(_ window: NSWindow) {
+        guard window.isKeyWindow, window.attachedSheet == nil, focusWindow == nil,
+              !window.styleMask.contains(.fullScreen) else { return }
+        focusWindow = window
+        enteringFocus = true
+        window.toggleFullScreen(nil)
+    }
+
+    func didEnterFocusWindow(_ window: NSWindow, focused: Bool) {
+        guard ownsFocusWindow(window) else { return }
+        enteringFocus = false
+        if !focused { dismissFocusWindow(window) }
+    }
+
+    @discardableResult
+    func clearFocusWindow(_ window: NSWindow) -> Bool {
+        guard ownsFocusWindow(window) else { return false }
+        focusWindow = nil
+        enteringFocus = false
+        return true
+    }
+
+    func dismissFocusWindow(_ window: NSWindow) {
+        guard !enteringFocus, window.isKeyWindow, window.styleMask.contains(.fullScreen),
+              clearFocusWindow(window) else { return }
+        window.toggleFullScreen(nil)
+    }
+
+    private func zoomTarget(_ owner: NSWindow?) -> Bool {
+        guard let owner, owner.isKeyWindow, owner.attachedSheet == nil, NSApp.modalWindow == nil else { return false }
+        return windows.contains { $0.containsPage(in: owner) }
+    }
+
+    private func setZoom(_ percent: Int) {
+        zoomPercent = percent
+        zoomLabel?.title = L("工作台缩放 · %@", "\(percent)%")
+        for window in windows { window.applyZoom(pageZoom) }
+    }
+
+    private func adjustZoom(_ action: WorkspaceDisplay.ZoomAction) {
+        let value = action.apply(to: zoomPercent, defaultZoom: preferences.displayDefaults?.zoom ?? 100)
+        if value != zoomPercent { setZoom(value) }
+    }
+
+    @objc private func zoomIn() { adjustZoom(.increase) }
+    @objc private func zoomOut() { adjustZoom(.decrease) }
+    @objc private func resetZoom() { adjustZoom(.reset) }
+    @objc private func saveCurrentDisplay() {
+        preferences.displayDefaults = preferences.currentDisplay(zoom: zoomPercent)
+    }
+    @objc private func restoreDisplay() {
+        guard let saved = preferences.displayDefaults else { return }
+        setZoom(saved.zoom)
+        if let text = preferences.applyDisplay(saved) { broadcastDisplaySettings(text) }
+    }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        switch item.action {
+        case #selector(toggleFocus):
+            return activeWindow?.window === NSApp.keyWindow && zoomTarget(NSApp.keyWindow)
+        case #selector(zoomIn), #selector(zoomOut), #selector(resetZoom), #selector(saveCurrentDisplay):
+            return zoomTarget(NSApp.keyWindow)
+        case #selector(restoreDisplay):
+            return preferences.displayDefaults != nil
+        default:
+            return true
+        }
+    }
+
+    @objc private func showSettings() { presentSettings(display: false) }
+    @objc private func showDisplayDefaults() { presentSettings(display: true) }
+
+    private func presentSettings(display: Bool) {
         let dialog = NSAlert()
-        dialog.messageText = L("启动设置")
-        dialog.informativeText = L("打开 Vibe Anywhere 时，自动连接上次使用的 SSH 主机，并恢复该主机的工作目录。")
+        dialog.messageText = L("设置")
         let restore = NSButton(checkboxWithTitle: L("启动时自动恢复工作区"), target: nil, action: nil)
         restore.state = preferences.restoreAtLaunch ? .on : .off
         restore.sizeToFit()
@@ -1866,13 +2162,38 @@ final class WorkbenchApp: NSObject, NSApplicationDelegate {
         options.orientation = .vertical
         options.alignment = .leading
         options.spacing = 12
-        options.frame.size = options.fittingSize
-        dialog.accessoryView = options
+        let initial = preferences.displayDefaults ?? preferences.currentDisplay(zoom: 100)
+        let form = DisplayDefaultsForm(initial)
+        let tabs = NSTabView()
+        func addTab(_ title: String, content: NSView) -> NSTabViewItem {
+            let item = NSTabViewItem(identifier: title)
+            item.label = title
+            let container = NSView()
+            container.addSubview(content)
+            content.translatesAutoresizingMaskIntoConstraints = false
+            NSLayoutConstraint.activate([
+                content.topAnchor.constraint(equalTo: container.topAnchor, constant: 12),
+                content.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 12)
+            ])
+            item.view = container
+            tabs.addTabViewItem(item)
+            return item
+        }
+        let generalTab = addTab(L("通用"), content: options)
+        let displayTab = addTab(L("默认显示"), content: form.view)
+        tabs.frame.size = NSSize(width: max(options.fittingSize.width, form.view.fittingSize.width) + 48,
+                                height: max(options.fittingSize.height, form.view.fittingSize.height) + 82)
+        tabs.selectTabViewItem(display ? displayTab : generalTab)
+        dialog.accessoryView = tabs
         dialog.addButton(withTitle: L("确定"))
         dialog.addButton(withTitle: L("取消"))
         if dialog.runModal() == .alertFirstButtonReturn {
             UserDefaults.standard.set(automatic.state == .on, forKey: "checkGitHubUpdates")
             preferences.restoreAtLaunch = restore.state == .on
+            if form.value != initial || tabs.selectedTabViewItem === displayTab {
+                preferences.displayDefaults = form.value
+                restoreDisplay()
+            }
             chooseLanguage(AppLanguage.choices[language.indexOfSelectedItem])
         }
     }
@@ -1890,8 +2211,8 @@ final class WorkbenchApp: NSObject, NSApplicationDelegate {
         main.addItem(appItem)
         let appMenu = NSMenu()
         let about = appMenu.addItem(withTitle: L("关于 Vibe Anywhere"),
-                                   action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
-        about.target = NSApp
+                                   action: #selector(showAbout), keyEquivalent: "")
+        about.target = self
         let check = appMenu.addItem(withTitle: L("检查更新…"), action: #selector(checkUpdates), keyEquivalent: "")
         check.target = self
         updates.menu = check
@@ -1913,6 +2234,25 @@ final class WorkbenchApp: NSObject, NSApplicationDelegate {
         main.addItem(viewItem)
         let view = NSMenu(title: L("视图"))
         viewItem.submenu = view
+        let focus = view.addItem(withTitle: L("切换全屏专注"), action: #selector(toggleFocus), keyEquivalent: "f")
+        focus.keyEquivalentModifierMask = [.command, .shift]
+        focus.target = self
+        view.addItem(.separator())
+        let status = view.addItem(withTitle: L("工作台缩放 · %@", "\(zoomPercent)%"), action: nil, keyEquivalent: "")
+        zoomLabel = status
+        for (title, selector, key) in [
+            (L("放大工作台"), #selector(zoomIn), "+"),
+            (L("缩小工作台"), #selector(zoomOut), "-"),
+            (L("恢复默认缩放"), #selector(resetZoom), "0")
+        ] {
+            let item = view.addItem(withTitle: title, action: selector, keyEquivalent: key)
+            item.keyEquivalentModifierMask = [.control]
+            item.target = self
+        }
+        view.addItem(withTitle: L("设置默认显示…"), action: #selector(showDisplayDefaults), keyEquivalent: "").target = self
+        view.addItem(withTitle: L("将当前显示设为默认"), action: #selector(saveCurrentDisplay), keyEquivalent: "").target = self
+        view.addItem(withTitle: L("恢复默认显示"), action: #selector(restoreDisplay), keyEquivalent: "").target = self
+        view.addItem(.separator())
         let reload = view.addItem(withTitle: L("刷新页面"), action: #selector(reloadActivePage), keyEquivalent: "r")
         reload.target = self
         view.addItem(withTitle: L("连接详情…"), action: #selector(connectionInfo), keyEquivalent: "").target = self
@@ -1933,6 +2273,7 @@ final class WorkbenchApp: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
     func applicationWillTerminate(_ notification: Notification) {
+        if let zoomMonitor { NSEvent.removeMonitor(zoomMonitor) }
         windows.forEach { $0.shutdown() }
     }
 }

@@ -15,4 +15,6 @@ Run `python3.12 scripts/check-docs.py` for documentation changes. See [Build and
 
 ## Releases
 
-Update [the changelog](CHANGELOG.md). Keep `packaging/package*.json`, `mac/Info.plist`, and the Android manifest in sync. Increment both client build numbers.
+Update [the changelog](CHANGELOG.md). For a joint macOS and Android release, keep `packaging/package*.json`, `mac/Info.plist`, and the Android manifest in sync. Increment both client build numbers.
+
+For [iPhone and iPad](docs/en/build.md#ipa), use a separate `ios-v` prerelease. Keep personal team IDs, provisioning profiles, certificates, user schemes and build products out of commits. Verify the original unsigned IPA on both device families before publishing.

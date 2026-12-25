@@ -59,7 +59,25 @@ bash android/build.sh
 
 Find the APK in `android/dist/`. Set `BCPROV_JAR`, `ZXING_JAR`, or `ANDROID_JSON_JAR` to use local dependency files. The first build generates a test key under `android/.signing/` by default. Keep the signing material private and backed up. Updates require the same signing key.
 
-## Package a beta for testing
+<a id="ipa"></a>
+## iOS and iPadOS
+
+Skip this section to [install the prebuilt IPA](../../ios/README.en.md#ipa). To build for devices, use a Mac with full Xcode and the iOS SDK, Swift 6.2 or newer, Python 3.12 and Node.js. The first build fetches pinned Swift dependencies. You can build without a simulator, Apple Account or signing certificate.
+
+```bash
+swift test --package-path ios --only-use-versions-from-resolved-file -j 3
+node --test ios/Tests/bridge.test.cjs
+python3.12 scripts/package-ios.py
+cd dist/ios-v0.1.0-beta.1
+shasum -a 256 -c SHA256SUMS
+```
+
+The example uses `MARKETING_VERSION=0.1.0` and `CURRENT_PROJECT_VERSION=1`. Increment the build number in both Debug and Release for each release. The directory and tag use `ios-v<version>-beta.<build>`. Packaging refuses to overwrite an existing directory. Return to the repository root afterward.
+
+1. Run the [iOS workflow](../../.github/workflows/ios.yml) manually on a reviewed commit or push a matching `ios-v` tag. It only builds artifacts. Extract the artifact, verify the IPA, sign locally and run the [hardware checklist](../../ios/README.en.md#tests) on both iPhone and iPad.
+2. Create a GitHub prerelease at that same commit. Attach the tested original `-unsigned.ipa` and its matching `SHA256SUMS`. Link both installation guides in the release notes. Keep personal signatures, certificates and profiles local. iOS releases are independent and omit `update.json`.
+
+## Package a macOS and Android beta for testing
 
 Prepare both build environments on a Mac. Keep the Android signing directory private and start with fresh output paths. The Mac beta uses an ad hoc signature. For optional Developer ID signing and notarization, see the [Mac release guide](../../mac/RELEASE.en.md).
 
@@ -76,7 +94,7 @@ bash scripts/package-client-beta.sh "$VIBE_ANYWHERE_MAC_OUTPUT/Vibe Anywhere.app
 
 Test Wi-Fi and cellular transitions, screen locks of 10 seconds, 5 minutes, and 30 minutes, and multiple sessions overnight. On Mac, check sleep and wake, VPN switches, and multiple preview windows. Record recovery time, tunnel rebuilds, page reloads, and whether drafts and terminals return to their original tabs.
 
-## Signing and publishing
+## Signing and publishing for macOS and Android
 
 Maintainers should package a clean, reviewed commit as above. The commands below require OpenSSL 3, Python 3.12, and the Android SDK. Both clients embed `packaging/update.json` with the repository name and verification key. The generated release asset `update.json` carries a signature over the repository, version, and both client packages’ build numbers, sizes, and SHA-256 digests. Keep the two files separate.
 
