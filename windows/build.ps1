@@ -55,6 +55,11 @@ try {
     $release = (Get-Item -LiteralPath $exe).VersionInfo.ProductVersion
     if ($release -notmatch '^\d+\.\d+\.\d+(-beta\.\d+)?$') { throw 'Invalid client version' }
     $package = "vibe-anywhere-$release-windows-x64.zip"
+    # Reproducible Linux archives use 1970 timestamps. ZIP starts at 1980.
+    $zipEpoch = [datetime]::new(1980, 1, 2)
+    Get-ChildItem -LiteralPath $out -Force -Recurse | Where-Object { $_.LastWriteTime -lt $zipEpoch } | ForEach-Object {
+        $_.LastWriteTime = $zipEpoch
+    }
     Compress-Archive -LiteralPath $out -DestinationPath "$scratch\$package"
     Copy-Item -LiteralPath "$scratch\$package" -Destination "$root\dist" -Force
     Copy-Item -Path "$out\*" -Destination $destination -Recurse -Force

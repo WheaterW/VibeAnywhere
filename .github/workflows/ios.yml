@@ -2,6 +2,7 @@ name: iOS and iPadOS
 on:
   workflow_dispatch:
   push:
+    branches: ["candidate/*"]
     tags: ["ios-v*"]
   pull_request:
     paths:
