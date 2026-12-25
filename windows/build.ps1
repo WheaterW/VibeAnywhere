@@ -50,8 +50,11 @@ try {
         & $tester
         if ($LASTEXITCODE) { throw 'Windows tests failed' }
     }
-    Compress-Archive -LiteralPath $out -DestinationPath "$scratch\VibeAnywhere-Windows-x64.zip"
-    Copy-Item -LiteralPath "$scratch\VibeAnywhere-Windows-x64.zip" -Destination "$root\dist" -Force
+    $release = (Get-Item -LiteralPath $exe).VersionInfo.ProductVersion
+    if ($release -notmatch '^\d+\.\d+\.\d+(-beta\.\d+)?$') { throw 'Invalid client version' }
+    $package = "vibe-anywhere-$release-windows-x64.zip"
+    Compress-Archive -LiteralPath $out -DestinationPath "$scratch\$package"
+    Copy-Item -LiteralPath "$scratch\$package" -Destination "$root\dist" -Force
     Copy-Item -Path "$out\*" -Destination $destination -Recurse -Force
     Write-Output (Join-Path $destination 'VibeAnywhere.exe')
 } finally {

@@ -1,10 +1,12 @@
-# Vibe Anywhere for Windows · x64 预览版 3
+# Vibe Anywhere 0.2.0-beta.24 · Windows x64
 
 [English](README.en.md) · [项目首页](https://github.com/WheaterW/VibeAnywhere) · [Linux 安装说明](https://github.com/WheaterW/VibeAnywhere/blob/master/docs/zh-CN/quickstart.md#manual)
 
 ## 开始使用
 
-在 Windows 10/11 x64 解压整个 ZIP 后运行 VibeAnywhere.exe。保留同目录的配置、DLL、static 和 remote。需要 .NET Framework 4.8、Windows OpenSSH 客户端和 WebView2 Evergreen 运行时。此本地版本未签名。
+[下载 Windows x64 ZIP](https://github.com/WheaterW/VibeAnywhere/releases/download/v0.2.0-beta.24/vibe-anywhere-0.2.0-beta.24-windows-x64.zip)。此测试版未进行代码签名，请先核对[发布页](https://github.com/WheaterW/VibeAnywhere/releases/tag/v0.2.0-beta.24)中的 SHA-256。解压整个 ZIP，运行 windows 目录内的 VibeAnywhere.exe，保留同目录的配置、DLL、static 和 remote。
+
+需要 Windows 10/11 x64、.NET Framework 4.8、Windows OpenSSH 客户端和 WebView2 Evergreen 运行时。
 
 - 先看界面可以选左上角菜单 → 双主机离线演示。两个标签使用实际工作台和虚构历史，只供浏览。演示没有真实终端、服务器文件或模型。
 - 首次连接前用 PowerShell 执行 `ssh dev-linux`，把 dev-linux 换成别名或 user@host。通过可信渠道核验指纹。配置密钥或 ssh-agent，使 `ssh -o BatchMode=yes dev-linux true` 成功。
@@ -26,11 +28,11 @@
 - 网络恢复或睡眠唤醒时检查工作台。正常连接每分钟检查一次，失败后两秒复查，连续两次失败时重连。凭据续期会另发一次 SSH 命令，保留数据隧道。点击状态可查看网络接口、验证时间和恢复次数，也能手动检查连接。
 - 切换标签、窗口失焦和活动页面每隔 15 秒尝试将草稿快照保存在内存中。渲染进程意外退出时尝试恢复，最近一次快照之后的输入可能丢失。关闭程序、手动断开或关闭主机标签会释放快照。
 - 跨主机打开文件需要确认，可按需连接已保存的目标主机，等页面就绪后打开。每个下载单独显示进度、平均速度和取消按钮，可续传的下载最多重试三次。超出内置预览限制的 HTML 可以确认后下载并交给系统浏览器。
-- 「检查更新」查询 GitHub 上的桌面客户端版本。仅当新版提供 Windows x64 ZIP 和受信任签名的 update.json 中的 windows 条目时，才会提供下载。客户端校验版本、大小、签名和 SHA-256 后保存，由用户解压替换。上游 beta.24 未提供 Windows 包。连接时的升级提示只更新 Linux 工作台。
+- Windows 与 macOS、Android 共用发布版本。beta.24 的 Windows 包为后续补发，需手动下载。应用内下载要求新版的签名清单 update.json 包含 windows 条目。连接时的升级提示只更新 Linux 工作台。
 
 ## 构建与验证
 
-在仓库根目录使用 PowerShell 执行。首次构建下载并验证依赖。产物位于 dist/windows 和 dist/VibeAnywhere-Windows-x64.zip。
+Windows 源码晚于 beta.24 标签加入仓库。请使用发布说明中的 Windows 源码链接或 master 分支。在仓库根目录使用 PowerShell 执行。首次构建下载并验证依赖。产物位于 dist/windows 和 dist/vibe-anywhere-0.2.0-beta.24-windows-x64.zip。
 
 ```powershell
 .\windows\build.ps1 -Test

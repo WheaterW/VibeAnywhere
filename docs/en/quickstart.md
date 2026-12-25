@@ -5,6 +5,7 @@
 **First check that you can log in to your own Linux server over SSH.** Vibe Anywhere is a remote client. Your code, coding agents, and terminal sessions live on the server. For a first test, run `pwd` in a regular terminal and reconnect to it. You can do this without a model account.
 
 - **With a Mac**, check the host requirements below and let the [macOS client](#macos) install the service. Pair Android afterward if desired.
+- **On Windows 10/11 x64**, follow the [Windows setup guide](../../windows/README.en.md) to extract the client, verify the SSH host key and connect.
 - **With Android only**, use a computer with SSH to [install the service manually](#manual), then [add your phone](#android).
 
 <a id="language"></a>

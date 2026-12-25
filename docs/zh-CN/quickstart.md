@@ -5,6 +5,7 @@
 **先确认你的设备能通过 SSH 登录自己的 Linux 服务器。** Vibe Anywhere 是远程客户端。代码、编程 Agent 和终端会话都在服务器上。首次连接可先用普通终端运行 `pwd`，断开后再接回同一个终端，全程不用模型账号。
 
 - **有 Mac**　确认下方主机要求，走 [macOS](#macos) 引导安装。有 Android 手机再扫码。
+- **使用 Windows 10/11 x64**　按 [Windows 安装指南](../../windows/README.md)解压客户端，验证 SSH 主机指纹后连接。
 - **只有 Android**　用一台能 SSH 登录的电脑[手动安装服务](#manual)，再[添加手机](#android)。
 
 <a id="language"></a>

@@ -116,6 +116,7 @@ internal static class Tests {
         return window.Controls.Find("closeHost",true).OfType<Button>().Single(b=>b.Tag==page && b.Visible);
     }
     static void TestUpdates() {
+        Assert(FileVersionInfo.GetVersionInfo(Application.ExecutablePath).ProductVersion==Remote.Release,"Windows package and client use the same release version");
         var latest=ClientUpdates.Latest(new[]{
             new ClientUpdates.Release{tag_name="v0.2.0-beta.9"},new ClientUpdates.Release{tag_name="v0.2.0-beta.25"},
             new ClientUpdates.Release{tag_name="v1.0.0",draft=true},new ClientUpdates.Release{tag_name="v0.2.0-beta.3"}});

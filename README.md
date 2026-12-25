@@ -18,15 +18,15 @@
 
 ## 从哪里开始
 
-从 [GitHub Releases](https://github.com/WheaterW/VibeAnywhere/releases) 下载 Mac 通用版 ZIP 或 Android APK。首次手动安装，之后可在客户端[检查更新](docs/zh-CN/quickstart.md#updates)。
+在 [GitHub Releases](https://github.com/WheaterW/VibeAnywhere/releases) 的同一版本下选择适合你的 macOS、Windows 或 Android 安装包。
 
 | 平台 | 状态 | 入口 |
 | --- | --- | --- |
 | macOS 14+ · Apple Silicon / Intel | Beta | [安装通用版 ZIP 并连接](docs/zh-CN/quickstart.md#macos) |
 | Android 9+ | Beta | [扫码配对或手动连接](docs/zh-CN/quickstart.md#android) |
-| Windows x64 | 本地预览版 | [构建客户端、安装或连接工作台](windows/README.md) |
+| Windows 10/11 x64 | Beta | [下载 ZIP](https://github.com/WheaterW/VibeAnywhere/releases/download/v0.2.0-beta.24/vibe-anywhere-0.2.0-beta.24-windows-x64.zip) · [安装与连接](windows/README.md) |
 
-首次连接时，Mac 可引导安装服务器端的工作台服务，也可以[手动安装](docs/zh-CN/quickstart.md#manual)。服务只监听服务器上的 `127.0.0.1`，无需对公网开放工作台端口。授权设备可读写该账号的文件并执行命令，详见[权限范围（英文）](SECURITY.md)。只用普通终端时，无需安装 Agent。
+首次连接时，Mac 和 Windows 客户端可引导安装服务器端的工作台服务，也可以[手动安装](docs/zh-CN/quickstart.md#manual)。服务只监听服务器上的 `127.0.0.1`，无需对公网开放工作台端口。授权设备可读写该账号的文件并执行命令，详见[权限范围（英文）](SECURITY.md)。只用普通终端时，无需安装 Agent。
 
 ## 日常使用
 
@@ -39,7 +39,7 @@
 
 ## 一起开发
 
-欢迎参与 [Windows 客户端开发](windows/README.md)。双主机演示与本地集成测试无需 SSH 账号。也欢迎改进现有客户端、文档和测试。
+欢迎改进各平台客户端、文档和测试。[Windows 双主机演示与本地集成测试](windows/README.md)无需 SSH 账号。
 
 [构建与测试](docs/zh-CN/build.md) · [贡献指南（英文）](CONTRIBUTING.md) · [安全报告（英文）](SECURITY.md) · [更新日志（英文）](CHANGELOG.md)
 

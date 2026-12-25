@@ -18,15 +18,15 @@ Ask Codex to fix a test from your computer, then disconnect. The workspace keeps
 
 ## Choose a platform
 
-Download the universal Mac ZIP or Android APK from [GitHub Releases](https://github.com/WheaterW/VibeAnywhere/releases). Install it once by hand, then [check for updates](docs/en/quickstart.md#updates) from the app.
+Choose the macOS, Windows or Android download under the same version on [GitHub Releases](https://github.com/WheaterW/VibeAnywhere/releases).
 
 | Platform | Status | Start here |
 | --- | --- | --- |
 | macOS 14+ · Apple Silicon / Intel | Beta | [Install the universal ZIP and connect](docs/en/quickstart.md#macos) |
 | Android 9+ | Beta | [Pair by QR code or connect manually](docs/en/quickstart.md#android) |
-| Windows x64 | Local preview | [Build, install and connect to a workspace](windows/README.en.md) |
+| Windows 10/11 x64 | Beta | [Download ZIP](https://github.com/WheaterW/VibeAnywhere/releases/download/v0.2.0-beta.24/vibe-anywhere-0.2.0-beta.24-windows-x64.zip) · [Install and connect](windows/README.en.md) |
 
-The Mac client can install the workspace service on the server, or you can [install it manually](docs/en/quickstart.md#manual). It listens only on `127.0.0.1`. Keep the workspace port private. An authorized device can edit files and run commands as that user. See the [access model](SECURITY.md). For shell access alone, you can skip agent setup.
+The Mac and Windows clients can install the workspace service on the server, or you can [install it manually](docs/en/quickstart.md#manual). It listens only on `127.0.0.1`. Keep the workspace port private. An authorized device can edit files and run commands as that user. See the [access model](SECURITY.md). For shell access alone, you can skip agent setup.
 
 ## What you can do
 
@@ -37,9 +37,9 @@ The Mac client can install the workspace service on the server, or you can [inst
 
 [CLI features and Goal](docs/en/features.md#agents) · [Recovery and troubleshooting](docs/en/quickstart.md#troubleshooting) · [Architecture](docs/en/architecture.md)
 
-## Help build the Windows client
+## Contributing
 
-Join [Windows client development](windows/README.en.md). The two-host demo and local integration tests work without an SSH account. Improvements to existing clients, documentation and tests are welcome too.
+Contributions to all clients, documentation and tests are welcome. The [Windows two-host demo and local integration tests](windows/README.en.md) work without an SSH account.
 
 [Build and test](docs/en/build.md) · [Contributing](CONTRIBUTING.md) · [Security reports](SECURITY.md) · [Changelog](CHANGELOG.md)
 

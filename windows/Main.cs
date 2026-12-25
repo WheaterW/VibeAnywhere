@@ -9,6 +9,8 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
+[assembly: System.Reflection.AssemblyInformationalVersion(Remote.Release)]
+[assembly: System.Reflection.AssemblyProduct("Vibe Anywhere")]
 
 internal sealed class MainWindow : Form {
     internal readonly TabControl Tabs = new TabControl { Dock=DockStyle.Fill,Appearance=TabAppearance.FlatButtons,SizeMode=TabSizeMode.Fixed,ItemSize=new Size(0,1),Multiline=true };
@@ -123,7 +125,7 @@ internal sealed class MainWindow : Form {
         Add(L("设置…","Settings…"),Settings,"Ctrl+,");
         Add(L("检查更新…","Check for updates…"),delegate{CheckUpdate(true);},"");
         Add(L("双主机离线演示","Offline demo"),ShowDemo,"");
-        Add(L("关于 Vibe Anywhere","About Vibe Anywhere"),delegate{MessageBox.Show(this,"Vibe Anywhere  ·  Windows x64\n0.2.0-beta.24  /  Windows Preview 3\nApache-2.0");},"");
+        Add(L("关于 Vibe Anywhere","About Vibe Anywhere"),delegate{MessageBox.Show(this,"Vibe Anywhere  ·  Windows x64\n"+Remote.Release+"\nApache-2.0");},"");
         Add(L("退出","Quit"),delegate{foreach(var f in Windows.ToArray())f.Close();},"");
         while(home.Controls.Count>0)home.Controls[0].Dispose();
         var center=new FlowLayoutPanel { FlowDirection=FlowDirection.TopDown,WrapContents=false,AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink };

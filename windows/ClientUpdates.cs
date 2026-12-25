@@ -89,7 +89,7 @@ internal static class ClientUpdates {
         string file="vibe-anywhere-"+version+"-windows-x64.zip";
         var assets=(latest.assets??new Asset[0]).Select(a=>a.name).ToArray();
         if(!Remote.CanUpgrade(Remote.Release,version) || !assets.Contains(file) || !assets.Contains("update.json")) {
-            if(manual)MessageBox.Show(owner,owner.L("上游最新发布 ","Latest release ")+latest.tag_name+"\nWindows Preview 3 · "+Remote.Release+"\n"+
+            if(manual)MessageBox.Show(owner,owner.L("最新发布 ","Latest release ")+latest.tag_name+"\nWindows x64 · "+Remote.Release+"\n"+
                 owner.L("暂无可验证的 Windows 新版。","No newer verifiable Windows package."),"Vibe Anywhere");
             return;
         }

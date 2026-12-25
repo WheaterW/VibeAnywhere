@@ -1,8 +1,10 @@
-# Vibe Anywhere for Windows · x64 Preview 3
+# Vibe Anywhere 0.2.0-beta.24 · Windows x64
 
 [简体中文](README.md) · [Project](https://github.com/WheaterW/VibeAnywhere) · [Linux setup](https://github.com/WheaterW/VibeAnywhere/blob/master/docs/en/quickstart.md#manual)
 
-Extract the entire ZIP on Windows 10/11 x64. Keep the config, DLLs, static and remote directories beside VibeAnywhere.exe. This unsigned build needs .NET Framework 4.8, Windows OpenSSH Client and the WebView2 Evergreen Runtime.
+[Download the Windows x64 ZIP](https://github.com/WheaterW/VibeAnywhere/releases/download/v0.2.0-beta.24/vibe-anywhere-0.2.0-beta.24-windows-x64.zip). This beta is unsigned. Verify its SHA-256 on the [release page](https://github.com/WheaterW/VibeAnywhere/releases/tag/v0.2.0-beta.24), extract the entire ZIP and launch VibeAnywhere.exe from the windows directory. Keep the config, DLLs, static and remote directories beside it.
+
+Requires Windows 10/11 x64, .NET Framework 4.8, Windows OpenSSH Client and the WebView2 Evergreen Runtime.
 
 ## Connect
 
@@ -24,11 +26,11 @@ Each host uses a separate private browser profile. Host selections, paths, setti
 - The client probes on wake and network changes, then every minute. Two failures two seconds apart trigger a reconnect. Renewal uses an extra SSH command while keeping the data tunnel. Click the status for interface information, verification time, recovery counts and a manual check.
 - The active page takes in-memory snapshots every 15 seconds, when switching tabs and when the window loses focus. Renderer recovery can lose changes after the last snapshot. Disconnecting, closing a host or quitting discards the snapshot.
 - Confirm a cross-host file request to connect to a saved host and queue the file until its page loads. Each transfer shows progress, average speed and a cancel button. Resumable transfers allow three retries. Oversized HTML can be downloaded and opened externally after confirmation.
-- Desktop updates require a newer Windows x64 ZIP and a signed update.json with a windows entry. The client checks the version, size, signature and SHA-256 before saving. Extract the verified archive manually. Upstream beta.24 has no Windows package. Connection prompts update the Linux workspace only.
+- Windows follows the same releases as macOS and Android. The Windows package was added to beta.24 later and requires a manual download. In-app downloads require a windows entry in the newer release's signed update.json. Connection prompts update the Linux workspace only.
 
 ## Build and test
 
-Run from the repository root. The first build downloads and checks pinned dependencies. Outputs are dist/windows and dist/VibeAnywhere-Windows-x64.zip.
+Windows support landed after the beta.24 tag. Use the Windows source link in the release notes or the master branch. Run from the repository root. The first build downloads and checks pinned dependencies. Outputs are dist/windows and dist/vibe-anywhere-0.2.0-beta.24-windows-x64.zip.
 
 ```powershell
 .\windows\build.ps1 -Test

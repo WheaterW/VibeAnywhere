@@ -140,7 +140,7 @@ internal sealed partial class Workspace : TabPage {
                 tunnel=new Tunnel(sshPath);
                 login=await tunnel.Open(resolved,port);
                 version=login.version;
-            }else version="0.2.0-beta.24";
+            }else version=Remote.Release;
             if(closed)return;
             if(!configured) {
                 await Init(Browser,Origin,()=>Online&&!closed&&(Demo||tunnel.Alive));
