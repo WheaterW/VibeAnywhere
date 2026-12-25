@@ -9,7 +9,7 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
-[assembly: System.Reflection.AssemblyInformationalVersion(Remote.Release)]
+[assembly: System.Reflection.AssemblyInformationalVersion(ClientUpdates.Version)]
 [assembly: System.Reflection.AssemblyProduct("Vibe Anywhere")]
 
 internal sealed class MainWindow : Form {
@@ -19,7 +19,9 @@ internal sealed class MainWindow : Form {
     readonly FlowLayoutPanel hosts = new FlowLayoutPanel { Dock=DockStyle.Top,Height=36,WrapContents=true,AutoScroll=true,BackColor=Color.FromArgb(232,233,237) };
     readonly ToolStripLabel status=new ToolStripLabel();
     readonly ToolStripDropDownButton menu=new ToolStripDropDownButton("☰");
+    readonly ToolStripMenuItem zoomMenu=new ToolStripMenuItem();
     readonly TabPage home=new TabPage("Home") { BackColor=Color.FromArgb(248,248,249) };
+    readonly Image brand=Image.FromFile(Path.Combine(Application.StartupPath,"static","va.png"));
     LinkLabel homeCredit;
     readonly Button reveal=new Button { Text="⌄",Width=34,Height=24,FlatStyle=FlatStyle.Flat,Visible=false };
     bool exiting,barHidden,sizingBar;
@@ -58,20 +60,21 @@ internal sealed class MainWindow : Form {
             if(Pref.Updates) CheckUpdate(false);
         };
         FormClosing+=delegate {exiting=true; Pref.Save();Broadcast();};
-        FormClosed+=delegate {if(!Pref.Testing && !Windows.Any())Application.ExitThread();};
+        FormClosed+=delegate {brand.Dispose();if(!Pref.Testing && !Windows.Any())Application.ExitThread();};
         Build();
         Load+=delegate { FitDisplay(true); };
         DpiChanged+=(s,e)=>BeginInvoke(new Action(()=>FitDisplay(false)));
-        Resize+=delegate { if(top.Items.Count>0){SizeBar(null,null);SizeHosts();} };
+        Resize+=delegate { if(top.Items.Count>0){SizeBar(null,null);SizeHosts();if(home.Visible)LayoutHome();} };
     }
     internal static int Px(int value,int dpi) {return (int)Math.Round(value*dpi/96.0);}
-    int D(int value) {return Px(value,DeviceDpi);}
+    int D(int value) {return (int)Math.Round(value*DeviceDpi*Pref.ZoomPercent/9600.0);}
     internal static Size InitialSize(Rectangle work,int dpi) {
-        return new Size(Math.Min(Px(1140,dpi),(int)(work.Width*.94)),Math.Min(Px(760,dpi),(int)(work.Height*.9)));
+        double heightFraction=work.Height<Px(720,dpi) ? .96 : .90;
+        return new Size(Math.Min(Px(1140,dpi),(int)(work.Width*.94)),Math.Min(Px(760,dpi),(int)(work.Height*heightFraction)));
     }
     void FitDisplay(bool initial) {
         Rectangle area=Screen.FromControl(this).WorkingArea;
-        MinimumSize=new Size(Math.Min(D(540),area.Width),Math.Min(D(400),area.Height));
+        MinimumSize=new Size(Math.Min(Px(540,DeviceDpi),area.Width),Math.Min(Px(400,DeviceDpi),area.Height));
         if(initial) {
             var size=InitialSize(area,DeviceDpi);
             Bounds=new Rectangle(area.Left+(area.Width-size.Width)/2,area.Top+(area.Height-size.Height)/2,size.Width,size.Height);
@@ -79,17 +82,35 @@ internal sealed class MainWindow : Form {
             Size=new Size(Math.Min(area.Width,Width),Math.Min(area.Height,Height));
             Location=new Point(Math.Max(area.Left,Math.Min(Left,area.Right-Width)),Math.Max(area.Top,Math.Min(Top,area.Bottom-Height)));
         }
-        top.Height=D(42); hosts.Height=D(38); reveal.Size=new Size(D(34),D(24));
+        ApplyZoom();
+    }
+    void ApplyZoom() {
+        float factor=Pref.ZoomPercent/100f;
+        SuspendLayout();
+        top.Font=new Font("Microsoft YaHei UI",9f*factor);
+        top.ImageScalingSize=new Size(D(21),D(21));
+        hosts.Font=home.Font=Tabs.Font=new Font(Font.FontFamily,Font.Size*factor);
+        for(int i=1;i<3;i++)
+            home.Controls[0].Controls[i].Font=new Font("Microsoft YaHei UI",(i==1?18f:10f)*factor,i<2?FontStyle.Bold:FontStyle.Regular);
+        top.Height=D(42);
+        top.Padding=new Padding(D(6),D(2),D(5),D(2));
+        reveal.Size=new Size(D(34),D(24));
+        zoomMenu.Text=L("界面缩放","Zoom")+"  "+Pref.ZoomPercent+"%";
+        zoomMenu.DropDownItems[0].Enabled=Pref.ZoomPercent<150;
+        zoomMenu.DropDownItems[1].Enabled=Pref.ZoomPercent>70;
+        foreach(var w in Pages)if(w.Browser.CoreWebView2!=null)w.Browser.ZoomFactor=Pref.ZoomPercent/100.0;
         LayoutHome();
+        ResumeLayout(true);
         Center(null,null);UpdateBar();
     }
     void LayoutHome() {
         var panel=home.Controls[0];
         homeCredit.Height=D(48);
+        int width=Math.Min(D(500),Math.Max(1,ClientSize.Width-D(24)));
         int i=0;
         foreach(Control c in panel.Controls) {
-            c.Size=i==3?new Size(D(182),D(36)):new Size(D(500),D(new[]{64,48,34}[i]));
-            c.Margin=i==3?new Padding(D(162),D(12),0,0):new Padding(D(3));
+            c.Size=i==3?new Size(D(182),D(36)):new Size(width,D(new[]{64,48,34}[i]));
+            c.Margin=i==3?new Padding((width-c.Width)/2+D(3),D(12),0,0):new Padding(D(3));
             i++;
         }
     }
@@ -100,7 +121,7 @@ internal sealed class MainWindow : Form {
     void Build() {
         top.Items.Clear(); menu.DropDownItems.Clear();
         top.Items.Add(menu);
-        top.Items.Add(new ToolStripLabel(">_") {Font=new Font("Consolas",14,FontStyle.Bold),ForeColor=Color.RoyalBlue});
+        top.Items.Add(new ToolStripLabel(brand));
         status.IsLink=true; status.LinkBehavior=LinkBehavior.NeverUnderline; status.LinkColor=Color.DimGray;
         status.AutoSize=false;status.TextAlign=ContentAlignment.MiddleLeft;
         status.Overflow=ToolStripItemOverflow.Never;
@@ -119,6 +140,12 @@ internal sealed class MainWindow : Form {
         Add(L("刷新页面","Reload page"),delegate{if(Active!=null)Active.Reload();},"Ctrl+R");
         Add(L("文件管理","Files"),delegate{if(Active!=null)Active.Script("window.workspaceToggleFiles?.()");},"");
         Add(L("显示设置","Display settings"),delegate{if(Active!=null)Active.Script("window.workspaceOpenDisplaySettings?.()");},"");
+        Add(L("切换专注模式","Toggle focus mode"),delegate{Shortcut(Keys.F11);},"F11");
+        zoomMenu.DropDownItems.Clear();
+        zoomMenu.DropDownItems.Add(new ToolStripMenuItem(L("放大","Zoom in"),null,delegate{Zoom(10);}) {ShortcutKeyDisplayString="Ctrl++"});
+        zoomMenu.DropDownItems.Add(new ToolStripMenuItem(L("缩小","Zoom out"),null,delegate{Zoom(-10);}) {ShortcutKeyDisplayString="Ctrl+-"});
+        zoomMenu.DropDownItems.Add(new ToolStripMenuItem(L("还原为 100%","Reset to 100%"),null,delegate{Zoom(0);}) {ShortcutKeyDisplayString="Ctrl+0"});
+        menu.DropDownItems.Add(zoomMenu);
         Add(L("隐藏连接栏","Hide connection bar"),delegate{ShowBar(false);},"Ctrl+Shift+B");
         Add(L("移到新窗口","Move tab to new window"),Detach,"");
         Add(L("合并所有窗口","Merge all windows"),Merge,"");
@@ -135,13 +162,14 @@ internal sealed class MainWindow : Form {
         homeCredit=Dialogs.Credit(0);
         homeCredit.Dock=DockStyle.Bottom;
         home.Controls.Add(homeCredit);
-        Action<string,int,Color> line=(t,size,c)=>center.Controls.Add(new Label { Text=t,ForeColor=c,TextAlign=ContentAlignment.MiddleCenter,Size=new Size(510,size*2+12),Font=new Font(size==26?"Consolas":"Microsoft YaHei UI",size,size>12?FontStyle.Bold:FontStyle.Regular) });
-        line(">_",26,Color.RoyalBlue);line("Vibe Anywhere",18,Color.FromArgb(32,34,39));
-        line(L("选择 SSH 主机，打开远端会话与文件。","Choose an SSH host to open remote sessions and files."),10,Color.DimGray);
+        Action<string,Color> line=(t,c)=>center.Controls.Add(new Label { Text=t,ForeColor=c,TextAlign=ContentAlignment.MiddleCenter });
+        center.Controls.Add(new PictureBox {Image=brand,SizeMode=PictureBoxSizeMode.Zoom});
+        line("Vibe Anywhere",Color.FromArgb(32,34,39));
+        line(L("选择 SSH 主机，打开远端会话与文件。","Choose an SSH host to open remote sessions and files."),Color.DimGray);
         var pick=new Button { Text=L("选择 SSH 主机…","Choose SSH host…"),Size=new Size(170,35),Margin=new Padding(173,12,0,0),BackColor=Color.FromArgb(30,107,228),ForeColor=Color.White,FlatStyle=FlatStyle.Flat };
         pick.Click+=delegate{Choose();};center.Controls.Add(pick);
         home.Resize-=Center;home.Resize+=Center;
-        if(IsHandleCreated)LayoutHome();
+        if(IsHandleCreated)ApplyZoom();
         Center(null,null);
         top.Resize-=SizeBar;top.Resize+=SizeBar;SizeBar(null,null);
         UpdateBar();
@@ -156,7 +184,9 @@ internal sealed class MainWindow : Form {
         top.SuspendLayout();
         try {
             top.Items["phone"].Available=ClientSize.Width>=D(700);
-            top.Items["reload"].Available=Active!=null || ClientSize.Width>=D(700);
+            top.Items["connect"].Available=Active!=null;
+            top.Items["choose"].Available=Active!=null;
+            top.Items["reload"].Available=Active!=null;
             int buttons=top.Items.Cast<ToolStripItem>().Where(i=>i!=status && i.Available)
                 .Sum(i=>i.GetPreferredSize(Size.Empty).Width+i.Margin.Horizontal);
             int width=Math.Max(1,top.Width-top.Padding.Horizontal-buttons-D(12));
@@ -196,7 +226,7 @@ internal sealed class MainWindow : Form {
         var page=Active;
         Text=page==null?"Vibe Anywhere":page.Text+"  —  Vibe Anywhere";
         status.ToolTipText=page==null?L("未连接","Not connected"):page.State;
-        top.Items["connect"].Text=page==null||(!page.Online&&!page.Busy)?L("连接","Connect"):page.Busy?L("取消连接","Cancel"):L("断开","Disconnect");
+        top.Items["connect"].Text=page==null||(!page.Online&&!page.Busy)?L("连接","Connect"):page.Busy?L("取消连接","Cancel"):L("断开主机","Disconnect host");
         top.Items["reload"].Enabled=page!=null && page.Online;
         menu.DropDownItems["upgrade"].Enabled=page!=null && page.CanUpgrade;
         RememberActive();
@@ -234,7 +264,7 @@ internal sealed class MainWindow : Form {
         hosts.SuspendLayout();
         foreach(Control tab in hosts.Controls) {
             var w=(Workspace)tab.Tag;
-            tab.Size=new Size(Math.Min(Math.Min(D(250),width),TextRenderer.MeasureText(w.Text,Font).Width+D(50)),D(32));
+            tab.Size=new Size(Math.Min(Math.Min(D(250),width),TextRenderer.MeasureText(w.Text,hosts.Font).Width+D(50)),D(32));
         }
         hosts.Height=hosts.GetPreferredSize(new Size(ClientSize.Width,0)).Height>D(39)?D(76):D(38);
         hosts.ResumeLayout(true);
@@ -357,9 +387,31 @@ internal sealed class MainWindow : Form {
         catch(Exception ex){if(manual&&!IsDisposed)MessageBox.Show(this,L("更新检查或校验失败。","Update check or verification failed.")+"\n"+ex.Message);}
         finally{checkingUpdates=false;}
     }
+    internal static int? ZoomStep(Keys key) {
+        switch(key) {
+            case Keys.Control|Keys.Oemplus:
+            case Keys.Control|Keys.Shift|Keys.Oemplus:
+            case Keys.Control|Keys.Add: return 10;
+            case Keys.Control|Keys.OemMinus:
+            case Keys.Control|Keys.Subtract: return -10;
+            case Keys.Control|Keys.D0:
+            case Keys.Control|Keys.NumPad0: return 0;
+            default: return null;
+        }
+    }
+    void Zoom(int step) {
+        int next=step==0?100:Math.Max(70,Math.Min(150,Pref.ZoomPercent+step));
+        if(Pref.ZoomPercent==next)return;
+        Pref.ZoomPercent=next;
+        foreach(var window in Windows)window.ApplyZoom();
+        Pref.Save();
+    }
     internal bool Shortcut(Keys key) {
-        if(key==(Keys.Control|Keys.T))Choose();
+        var step=ZoomStep(key);
+        if(step.HasValue)Zoom(step.Value);
+        else if(key==(Keys.Control|Keys.T))Choose();
         else if(key==(Keys.Control|Keys.W))CloseTab();
+        else if(key==Keys.F11){if(Active!=null)Active.Script("window.workspaceToggleFocus?.()");}
         else if(key==(Keys.Control|Keys.R) || key==Keys.F5){if(Active!=null)Active.Reload();}
         else if(key==(Keys.Control|Keys.Oemcomma))Settings();
         else if(key==(Keys.Control|Keys.Shift|Keys.B))ShowBar(!top.Visible);

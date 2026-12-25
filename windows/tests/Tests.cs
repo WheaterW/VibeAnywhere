@@ -83,7 +83,7 @@ internal static class Tests {
         var signer=Org.BouncyCastle.Security.SignerUtilities.GetSigner("SHA-256withECDSA");
         signer.Init(true,pair.Private);signer.BlockUpdate(hash,0,hash.Length);
         var packet=PhoneDialog.Gcm(true,secret,blob.Concat(signer.GenerateSignature()).ToArray(),hash);
-        Assert(PhoneDialog.VerifyClaim(packet,secret,invitation).SequenceEqual(blob),"Android enrollment claim");
+        Assert(PhoneDialog.VerifyClaim(packet,secret,invitation).SequenceEqual(blob),"mobile enrollment claim");
         using(var qr=new QRCoder.QRCodeGenerator())
         using(var data=qr.CreateQrCode(invitation,QRCoder.QRCodeGenerator.ECCLevel.M))
         using(var code=new QRCoder.QRCode(data))
@@ -116,7 +116,9 @@ internal static class Tests {
         return window.Controls.Find("closeHost",true).OfType<Button>().Single(b=>b.Tag==page && b.Visible);
     }
     static void TestUpdates() {
-        Assert(FileVersionInfo.GetVersionInfo(Application.ExecutablePath).ProductVersion==Remote.Release,"Windows package and client use the same release version");
+        Assert(FileVersionInfo.GetVersionInfo(Application.ExecutablePath).ProductVersion==ClientUpdates.Version,"Windows package and client use the same release version");
+        Assert(Workspace.LocalAsset("0.2.0-beta.24","/") && !Workspace.LocalAsset("0.2.0-beta.26","/static/app.js") &&
+            !Workspace.LocalAsset("0.2.0-beta.27","/") && !Workspace.LocalAsset("0.2.0-beta.26","/api/sessions"),"local assets limited to compatible workspaces");
         var latest=ClientUpdates.Latest(new[]{
             new ClientUpdates.Release{tag_name="v0.2.0-beta.9"},new ClientUpdates.Release{tag_name="v0.2.0-beta.25"},
             new ClientUpdates.Release{tag_name="v1.0.0",draft=true},new ClientUpdates.Release{tag_name="v0.2.0-beta.3"}});
@@ -126,7 +128,7 @@ internal static class Tests {
         string digest;
         var file=Encoding.ASCII.GetBytes("fixture");
         using(var sha=System.Security.Cryptography.SHA256.Create())digest=BitConverter.ToString(sha.ComputeHash(file)).Replace("-","").ToLowerInvariant();
-        var bytes=Encoding.UTF8.GetBytes(Preferences.Json.Serialize(new{schema=1,repository="WheaterW/VibeAnywhere",version="0.2.0-beta.25",windows=new{build=4,size=file.Length,sha256=digest}}));
+        var bytes=Encoding.UTF8.GetBytes(Preferences.Json.Serialize(new{schema=1,repository="WheaterW/VibeAnywhere",version="0.2.0-beta.25",windows=new{build=ClientUpdates.Build+1,size=file.Length,sha256=digest}}));
         signer.Init(true,key);signer.BlockUpdate(bytes,0,bytes.Length);
         var envelope=Preferences.Json.Serialize(new{payload=Convert.ToBase64String(bytes),signature=Convert.ToBase64String(signer.GenerateSignature())});
         var pkg=ClientUpdates.Verify(envelope,"0.2.0-beta.25",key.GeneratePublicKey().GetEncoded());
@@ -151,6 +153,120 @@ internal static class Tests {
         Assert(pref.History().First().Host==b.Destination,"recent host order");
         Assert(Workspace.HtmlPath("/tmp/demo.HTML") && !Workspace.HtmlPath("/tmp/demo.html.exe") && !Workspace.HtmlPath("file:///a.html"),"large HTML path restriction");
     }
+    static async Task TestZoom(MainWindow window,Workspace page) {
+        var bar=window.Controls.OfType<ToolStrip>().Single();
+        int initial=bar.Height;
+        var key=new KeyEventArgs(Keys.Control|Keys.Shift|Keys.Oemplus);
+        typeof(Control).GetMethod("OnKeyDown",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance)
+            .Invoke(page.Browser,new object[]{key});
+        await Until(()=>window.Pref.ZoomPercent==110,"WebView Ctrl++ routed to host");
+        Assert(key.Handled && key.SuppressKeyPress && bar.Height>initial &&
+            window.AllPages.All(w=>Math.Abs(w.Browser.ZoomFactor-1.1)<.001),"one step zooms toolbar and all tabs");
+        Assert(Preferences.Json.Deserialize<Preferences>(Preferences.Json.Serialize(window.Pref)).ZoomPercent==110 &&
+            Preferences.Json.Deserialize<Preferences>("{}").ZoomPercent==100 &&
+            Preferences.Json.Deserialize<Preferences>("{\"ZoomPercent\":-50}").ZoomPercent==100,"saved zoom, legacy and invalid preferences");
+        Assert(!window.Shortcut(Keys.Oemplus) && !window.Shortcut(Keys.Control|Keys.Alt|Keys.OemMinus),"plain and AltGr input pass through");
+        window.Shortcut(Keys.Control|Keys.Subtract);
+        window.Shortcut(Keys.Control|Keys.OemMinus);
+        Assert(window.Pref.ZoomPercent==90 && bar.Height<initial,"keyboard and keypad zoom out");
+        window.Shortcut(Keys.Control|Keys.NumPad0);
+        Assert(window.Pref.ZoomPercent==100 && bar.Height==initial,"reset restores original DPI layout");
+        window.Shortcut(Keys.Control|Keys.Add);
+        window.Shortcut(Keys.Control|Keys.Oemplus);
+        Assert(window.Pref.ZoomPercent==120,"keypad plus and Ctrl+=");
+        window.Shortcut(Keys.Control|Keys.D0);
+    }
+    static async Task TestHDLayout(Workspace page) {
+        var window=page.Owner;
+        var normal=window.Size;
+        var web=page.Browser.CoreWebView2;
+        string saved=await web.ExecuteScriptAsync("JSON.stringify(workspaceLayout)");
+        // Simulate a 720p display with a 48 logical pixel taskbar at 100% and 125%.
+        foreach(int dpi in new[]{96,120}) {
+            var work=new System.Drawing.Rectangle(0,0,1280,720-MainWindow.Px(48,dpi));
+            var size=MainWindow.InitialSize(work,dpi);
+            window.Size=new System.Drawing.Size(size.Width*window.DeviceDpi/dpi,size.Height*window.DeviceDpi/dpi);
+            await Task.Delay(350);
+            var fits=await web.ExecuteScriptAsync(@"(()=>{
+                const pane=$('chat-pane').getBoundingClientRect();
+                const send=$('send-message').getBoundingClientRect();
+                return pane.height>=180 && pane.width>=500 && send.width>0 && send.bottom<=innerHeight+1 &&
+                    send.right<=innerWidth+1 && $('footer-actions').scrollWidth<=$('footer-actions').clientWidth+1;
+            })()");
+            Assert(fits=="true","720p conversation, footer and send fit at DPI "+dpi);
+        }
+        window.Shortcut(Keys.Control|Keys.Oemplus);
+        await Task.Delay(350);
+        Assert(await web.ExecuteScriptAsync(@"(()=>{
+            const project=$('project-toggle'), info=$('session-info-toggle');
+            if(project.getAttribute('aria-expanded')!=='false' || info.getAttribute('aria-expanded')!=='false')return false;
+            project.click(); info.click();
+            const shown=$('sidebar').offsetWidth>0 && $('terminal-heading').offsetHeight>0;
+            project.click(); info.click();
+            return shown;
+        })()")=="true","compact panels can be reopened");
+        for(int i=0;i<5;i++)window.Shortcut(Keys.Control|Keys.Add);
+        await Task.Delay(600);
+        Assert(window.Pref.ZoomPercent==150 && await web.ExecuteScriptAsync(@"(()=>{
+            const pane=$('chat-pane').getBoundingClientRect();
+            return pane.height>=50 && $('show-list').offsetWidth>0 &&
+                $('send-message').getBoundingClientRect().bottom<=innerHeight+1;
+        })()")=="true","upper zoom limit retains conversation and session list access at 720p");
+        window.Shortcut(Keys.Control|Keys.D0);
+        window.Size=normal;
+        await Task.Delay(350);
+        Assert(await web.ExecuteScriptAsync("JSON.stringify(workspaceLayout)")==saved,"compact view preserves shared layout");
+    }
+    static async Task TestSessionActions(Workspace page) {
+        // Use only the offline demo and record requests without sending terminal input.
+        Assert(page.Demo,"session action fixture is offline");
+        var web=page.Browser.CoreWebView2;
+        string ready=await web.ExecuteScriptAsync(@"(()=>{
+            const current=state.current;
+            if (!current || current.kind==='shell') return false;
+            window.exitCommands=[];
+            sendSlash=command=>exitCommands.push(command);
+            emptyNativePrompt=()=>true;
+            current.attached=true;
+            socket=activeView.socket={readyState:WebSocket.OPEN,close(){},send(){}};
+            updateConnectionControls();
+            return ['disconnect-session','close-terminal'].every(id=>getComputedStyle($(id)).display==='none')
+              && !$('exit-session').hidden && !$('reconnect').hidden
+              && !!document.querySelector('.session-tab.active .session-tab-close');
+        })()");
+        Assert(ready=="true","Windows keeps tab close, reconnect and exit without duplicate header actions");
+        await TestHDLayout(page);
+        string dialog=await web.ExecuteScriptAsync(@"(()=>{
+            $('exit-session').click();
+            const d=$('exit-confirm');
+            return d.open && d.textContent.includes(state.current.title) && d.textContent.includes('/exit')
+              && document.activeElement===d.querySelector('.secondary') && !exitCommands.length;
+        })()");
+        Assert(dialog=="true","exit confirmation identifies current session and defaults to cancel");
+        await web.ExecuteScriptAsync("$('exit-confirm').querySelector('.secondary').click()");
+        await Task.Delay(150);
+        Assert(await web.ExecuteScriptAsync("!$('exit-confirm') && !exitCommands.length && state.current.attached")=="true","cancel leaves session attached");
+        await web.ExecuteScriptAsync(@"$('exit-session').click(); socket=activeView.socket={readyState:WebSocket.OPEN,close(){}};
+            $('exit-confirm').querySelector('.danger').click()");
+        await Task.Delay(150);
+        Assert(await web.ExecuteScriptAsync("!exitCommands.length")=="true","stale confirmation cannot exit a reconnected session");
+        await web.ExecuteScriptAsync("$('exit-session').click();$('exit-confirm').querySelector('.danger').click()");
+        await Task.Delay(150);
+        Assert(await web.ExecuteScriptAsync("exitCommands.join(',')")=="\"exit\"","explicit confirmation requests exit exactly once");
+        Assert(await web.ExecuteScriptAsync(@"(()=>{
+            const current=state.current;
+            const card=sessionCard(current);
+            const disconnect=card.querySelector('.session-actions .secondary');
+            if (disconnect.textContent.trim()!==uiText('断开')) return false;
+            disconnect.click();
+            return !current.attached && openSessions.has(current) && exitCommands.length===1;
+        })()")=="true","session card disconnect keeps the tab without sending exit");
+        Assert(await web.ExecuteScriptAsync(@"(()=>{
+            const current=state.current;
+            document.querySelector('.session-tab.active .session-tab-close').click();
+            return !openSessions.has(current) && exitCommands.length===1;
+        })()")=="true","tab close removes view without sending exit");
+    }
     static async Task Run(MainWindow window) {
         var context=GetWindowDpiAwarenessContext(window.Handle);
         Assert(AreDpiAwarenessContextsEqual(context,new IntPtr(-4)),"native window PerMonitorV2");
@@ -162,18 +278,21 @@ internal static class Tests {
         try { new Profile("-oProxyCommand=oops",0,18765); throw new Exception("invalid destination"); }
         catch (ArgumentException) { Assert(true,"reject SSH options"); }
         foreach(int dpi in new[]{96,120,144,192}) {
-            foreach(var work in new[]{new System.Drawing.Rectangle(0,0,1366,728),new System.Drawing.Rectangle(0,0,1920,1040),new System.Drawing.Rectangle(0,0,3840,2080)}) {
+            foreach(var work in new[]{new System.Drawing.Rectangle(0,0,1280,672),new System.Drawing.Rectangle(0,0,1366,728),new System.Drawing.Rectangle(0,0,1920,1040),new System.Drawing.Rectangle(0,0,2560,1392),new System.Drawing.Rectangle(0,0,3840,2080)}) {
                 var size=MainWindow.InitialSize(work,dpi);
                 Assert(size.Width<=work.Width && size.Height<=work.Height && size.Width<=MainWindow.Px(1140,dpi),"DPI "+dpi+" / "+work.Width);
             }
         }
         Assert(Remote.Frame().Length>1000000,"verified Linux bootstrap frame");
-        Assert(Remote.CanUpgrade("0.2.0-beta.23") && !Remote.CanUpgrade("0.2.0-beta.24") &&
-            !Remote.CanUpgrade("0.2.0-beta.25"),"optional upgrades never downgrade a current or newer release");
+        Assert(Remote.CanUpgrade("0.2.0-beta.23") && Remote.CanUpgrade("0.2.0-beta.24") && Remote.CanUpgrade("0.2.0-beta.25") &&
+            !Remote.CanUpgrade(Remote.Release) && !Remote.CanUpgrade("0.2.0-beta.27"),"optional upgrades never downgrade a current or newer release");
         Assert(Remote.CanUpgrade("0.1.9") && !Remote.CanUpgrade("0.2.0") && !Remote.CanUpgrade("0.2.0-beta.023")
             && !Remote.CanUpgrade("0.2.0-beta.100") && !Remote.CanUpgrade("unknown"),"compare release and beta versions numerically");
-        var status=new Remote.Status{protocol=1,installed=true,healthy=true,canInstall=true,port=23456,version="0.2.0-beta.23"};
+        var status=new Remote.Status{protocol=1,installed=true,healthy=true,canInstall=true,port=23456,version="0.2.0-beta.24"};
         Assert(Remote.Offer(status,true) && !Remote.Offer(status,false),"prompt on interactive connect only");
+        status.version=Remote.Release;
+        Assert(!Remote.Offer(status,true),"no repeat upgrade after another desktop updates the account");
+        status.version="0.2.0-beta.24";
         status.canInstall=false;
         Assert(!Remote.Offer(status,true),"skip unavailable update");
         status.canInstall=true;status.protocol=2;
@@ -188,10 +307,22 @@ internal static class Tests {
         string state=await wb.Browser.CoreWebView2.ExecuteScriptAsync("JSON.stringify([displayClient,state.current?.title,document.querySelector('#workspace').hidden,document.body.innerText.slice(0,350)])");
         using(var shot=File.Create(Path.Combine(Application.StartupPath,"desktop.png")))await wb.Browser.CoreWebView2.CapturePreviewAsync(Microsoft.Web.WebView2.Core.CoreWebView2CapturePreviewImageFormat.Png,shot);
         Assert(window.Active==wb && state.Contains("Release checklist") && state.Contains("windows"),"real workspace loads B");
+        var ui=wb.Browser.CoreWebView2;
+        Assert(!ui.Settings.IsPinchZoomEnabled && !ui.Settings.IsZoomControlEnabled,"workspace zoom owned by desktop");
+        await ui.ExecuteScriptAsync("commitDisplaySize('sidebar-width',322);commitDisplaySize('chat-width',683)");
+        await Until(()=>window.Pref.Display!=null && window.Pref.Display.Contains("683"),"custom desktop widths saved");
+        await Task.Delay(300);
+        Assert(await wa.Browser.CoreWebView2.ExecuteScriptAsync("displaySizes['sidebar-width']===322 && displaySizes['chat-width']===683")=="true","custom widths shared across hosts");
+        await ui.ExecuteScriptAsync("commitDisplaySize('sidebar-width',null);commitDisplaySize('chat-width',null)");
+        window.Shortcut(Keys.F11);
+        await Until(()=>wb.FocusMode,"F11 enters focus");
+        window.Shortcut(Keys.F11);
+        await Until(()=>!wb.FocusMode,"F11 restores desktop controls");
         var foreign=await wb.Browser.CoreWebView2.ExecuteScriptAsync("foreignTabs.map(t=>t.title)");
         Assert(foreign.Contains("Pagination test"),"foreign session from A");
         var ratio=await wb.Browser.CoreWebView2.ExecuteScriptAsync("Math.round(window.devicePixelRatio*96)");
         Assert(ratio==nativeDpi.ToString(),"WebView physical DPI: "+ratio);
+        await TestZoom(window,wb);
         foreach(double scale in new[]{1.0,1.25,1.5,2.0}) {
             wb.Browser.ZoomFactor=scale;
             await Task.Delay(350);
@@ -211,8 +342,12 @@ internal static class Tests {
         Assert(await wb.Browser.CoreWebView2.ExecuteScriptAsync("document.getElementById('message').value")=="\"crash-safe\"","reload renderer from background snapshot");
         window.MoveHost(wb,1);
         Assert(window.Pages.First()==wb && window.Active==wb,"reorder active host");
+        window.Shortcut(Keys.Control|Keys.OemMinus);
         window.Detach();
         Assert(wb.Owner!=window && window.AllPages.Count()==2,"detach to a shared host window");
+        Assert(Math.Abs(wb.Browser.ZoomFactor-.9)<.001 && wb.Owner.Controls.OfType<ToolStrip>().Single().Height==window.Controls.OfType<ToolStrip>().Single().Height,"detached host inherits zoom");
+        wb.Owner.Shortcut(Keys.Control|Keys.D0);
+        Assert(window.AllPages.All(w=>Math.Abs(w.Browser.ZoomFactor-1)<.001),"zoom reset applies across windows");
         window.Merge();
         Assert(wb.Owner==window && window.Windows.Count()==1 && window.Pages.Count()==2,"merge host windows");
         window.Tabs.SelectedTab=wb;
@@ -227,6 +362,7 @@ internal static class Tests {
         window.Size=window.MinimumSize;
         await Task.Delay(500);
         Assert(wa.State.Contains("Offline") && bar.Items["choose"].Placement==ToolStripItemPlacement.Main,"English narrow toolbar");
+        Assert(bar.Items["connect"].Text=="Disconnect host" && bar.Items["connect"].Placement==ToolStripItemPlacement.Main,"English host action fits narrow toolbar");
         TestReview(window,wa,wb,DialogResult.No);
         string fits=await wa.Browser.CoreWebView2.ExecuteScriptAsync("(()=>{const f=document.getElementById('footer-actions');return f.scrollWidth<=f.clientWidth+1 && ['resume-current','fork-current'].every(id=>document.getElementById(id).getBoundingClientRect().right<=innerWidth+1)})()");
         Assert(fits=="true","narrow footer actions fit without horizontal scrolling");
@@ -246,6 +382,9 @@ internal static class Tests {
         interrupted.Failed(wa);await interrupted.Checked(wb,null);
         Assert(cancelled.IsCompleted && cancelled.Result==DialogResult.Cancel && window.Active==wb,"closed and unreachable hosts do not block startup");
         window.Size=normal;
+        await Task.Delay(250);
+        Assert(bar.Items["connect"].Text=="断开主机","Chinese disconnect explains host scope");
+        await TestSessionActions(wb);
         CloseButton(window,wb).PerformClick();
         Assert(wb.IsDisposed && window.Active==wa,"close active host selects adjacent host");
         CloseButton(window,wa).PerformClick();

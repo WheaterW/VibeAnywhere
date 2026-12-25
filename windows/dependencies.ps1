@@ -6,23 +6,39 @@ function Get-VerifiedPackage($name,$url,$sha) {
 }
 Get-VerifiedPackage qrcoder 'https://api.nuget.org/v3-flatcontainer/qrcoder/1.6.0/qrcoder.1.6.0.nupkg' 'D84BFFE9DECF1FA2B8755610407959F998209029C3B6B95A1B282CEB9983A36F'
 Get-VerifiedPackage bouncycastle.cryptography 'https://api.nuget.org/v3-flatcontainer/bouncycastle.cryptography/2.5.1/bouncycastle.cryptography.2.5.1.nupkg' '2120DDF1F4BAFDC2092170450DDEC5DC5434C335A4028E2BF1DBF271BF224FA7'
-Get-VerifiedPackage 'vibe-anywhere-0.2.0-beta.24-remote' 'https://github.com/WheaterW/VibeAnywhere/releases/download/v0.2.0-beta.24/vibe-anywhere-0.2.0-beta.24-remote.zip' '8b3b07fd9a2f390549838f83a3b05717be7227baaa4f857da196d003a3e07eca'
 $qr = "$cache\qrcoder\lib\net40\QRCoder.dll"
 $bc = "$cache\bouncycastle.cryptography\lib\net461\BouncyCastle.Cryptography.dll"
 Copy-Item $qr,$bc,"$PSScriptRoot\QRCoder-LICENSE.txt","$cache\bouncycastle.cryptography\LICENSE.md","$root\THIRD-PARTY-NOTICES.md" $out -Force
 $refs += @("/r:$qr","/r:$bc")
-$remote = "$cache\vibe-anywhere-0.2.0-beta.24-remote\remote-0.2.0-beta.24"
+# Consume the same verified Linux bundle as mac/build.sh. Do not rebuild it here.
 New-Item -ItemType Directory -Force "$out\remote","$out\static","$scratch\vendor" | Out-Null
-Copy-Item -LiteralPath "$remote\server.tar.gz" -Destination "$out\remote"
-# Bundle the reviewed bootstrap fix alongside the unmodified upstream server archive.
-$source = [IO.File]::ReadAllText("$root\remote\bootstrap.py").Replace("`r`n","`n")
-[IO.File]::WriteAllText("$out\remote\bootstrap.py",$source,[Text.UTF8Encoding]::new($false))
-$hashes = foreach ($name in 'bootstrap.py','server.tar.gz') {
-    $digest = (Get-FileHash "$out\remote\$name").Hash.ToLowerInvariant()
-    if (![IO.File]::ReadAllText("$PSScriptRoot\Remote.cs").Contains($digest)) { throw "Unexpected hash for $name" }
-    "$digest  $name"
+foreach ($name in 'bootstrap.py','server.tar.gz','SHA256SUMS') {
+    $source = Join-Path $RemoteDir $name
+    if (!(Test-Path -LiteralPath $source -PathType Leaf)) { throw "Missing $source. Build scripts/build-remote.sh first or pass -RemoteDir." }
+    Copy-Item -LiteralPath $source -Destination "$out\remote"
 }
-[IO.File]::WriteAllText("$out\remote\SHA256SUMS",($hashes -join "`n")+"`n",[Text.Encoding]::ASCII)
+$sums = Get-Content -LiteralPath "$out\remote\SHA256SUMS"
+$digests = @{}
+foreach ($name in 'bootstrap.py','server.tar.gz') {
+    $digest = (Get-FileHash -Algorithm SHA256 -LiteralPath "$out\remote\$name").Hash.ToLowerInvariant()
+    if ($sums -notcontains "$digest  $name") { throw "Invalid remote checksum for $name" }
+    $digests[$name] = $digest
+}
+$clientVersion = (Get-Content -Raw "$root\packaging\package.json" | ConvertFrom-Json).version
+$entry = tar -xOzf "$out\remote\server.tar.gz" manifest.json
+if ($LASTEXITCODE) { throw 'Missing remote manifest' }
+$manifest = ($entry -join ' ') | ConvertFrom-Json
+if ($clientVersion -cnotmatch '^\d+\.\d+\.\d+(-beta\.\d+)?$' -or $manifest.version -cne $clientVersion -or $manifest.protocol -ne 1) {
+    throw "Expected protocol 1 service $clientVersion, got $($manifest.version) (protocol $($manifest.protocol))"
+}
+# Pin both verified files in the executable so replacement after packaging fails at runtime.
+@"
+internal static class Bundle {
+    internal const string Version="$clientVersion";
+    internal const string BootstrapHash="$($digests['bootstrap.py'])";
+    internal const string ServerHash="$($digests['server.tar.gz'])";
+}
+"@ | Set-Content -Encoding ASCII -LiteralPath "$scratch\Bundle.cs"
 # Keep local notes, screenshots and other files out of the distribution.
 $assets = @(
     'app.js','approval.js','conversation.js','file-actions.js','files.js','i18n.js',

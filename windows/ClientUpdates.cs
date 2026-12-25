@@ -13,6 +13,8 @@ using Org.BouncyCastle.Crypto.Signers;
 // Same repository and release verification key as packaging/update.json.
 // Only an explicit signed Windows entry can authorize a Windows download.
 internal static class ClientUpdates {
+    internal const string Version=Bundle.Version;
+    internal const int Build=4;
     const string Repo="WheaterW/VibeAnywhere";
     const string Key="IkzjE8izOGdzO/eWrHIZBJRLMnJORDb1Oezpkq0c9v4=";
     internal class Asset {public string name {get;set;}}
@@ -48,7 +50,7 @@ internal static class ClientUpdates {
         var manifest=Preferences.Json.Deserialize<Manifest>(Encoding.UTF8.GetString(payload));
         var pkg=manifest.windows;
         if(manifest.schema!=1 || manifest.repository!=Repo || manifest.version!=version || pkg==null ||
-            pkg.build<=3 || pkg.size<1 || pkg.size>134217728 || !Regex.IsMatch(pkg.sha256??"",@"\A[a-f0-9]{64}\z"))
+            pkg.build<=Build || pkg.size<1 || pkg.size>134217728 || !Regex.IsMatch(pkg.sha256??"",@"\A[a-f0-9]{64}\z"))
             throw new InvalidDataException("Invalid Windows update manifest");
         return pkg;
     }
@@ -88,8 +90,8 @@ internal static class ClientUpdates {
         var version=latest.tag_name.Substring(1);
         string file="vibe-anywhere-"+version+"-windows-x64.zip";
         var assets=(latest.assets??new Asset[0]).Select(a=>a.name).ToArray();
-        if(!Remote.CanUpgrade(Remote.Release,version) || !assets.Contains(file) || !assets.Contains("update.json")) {
-            if(manual)MessageBox.Show(owner,owner.L("最新发布 ","Latest release ")+latest.tag_name+"\nWindows x64 · "+Remote.Release+"\n"+
+        if(!Remote.CanUpgrade(Version,version) || !assets.Contains(file) || !assets.Contains("update.json")) {
+            if(manual)MessageBox.Show(owner,owner.L("最新发布 ","Latest release ")+latest.tag_name+"\nWindows x64 · "+Version+"\n"+
                 owner.L("暂无可验证的 Windows 新版。","No newer verifiable Windows package."),"Vibe Anywhere");
             return;
         }

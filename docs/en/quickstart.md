@@ -20,7 +20,7 @@ The default is **System default**. Chinese system locales use Simplified Chinese
 
 Each device saves its own choice for all hosts in that client. Switching languages keeps your session and draft. Messages, agent replies, terminal output, and files stay in their original language.
 
-**Upgrading from an earlier release?** The Linux service serves the workspace UI. Save open files, update the service for each target account using the latest [Mac client](#macos) or [manual package](#manual), and reopen the workspace.
+**Upgrading from an earlier release?** Save open files and update the Linux service once per target account using the latest [Mac client](#macos), [Windows client](../../windows/README.en.md) or [manual package](#manual). Reconnect other devices after the service restarts. Update the client apps separately.
 
 ## Linux
 

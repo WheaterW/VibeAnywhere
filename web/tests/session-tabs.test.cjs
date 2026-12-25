@@ -257,6 +257,16 @@ test("pin identity remembers the session id discovered after pinning", async () 
   assert.equal(env.pinnedTabs[0].title, "新会话 · 已命名");
 });
 
+test("a narrow Windows workspace keeps the only session close button", () => {
+  const env = fixture();
+  env.displayClient = "windows";
+  env.mobileWorkspace.matches = true;
+  addSession(env, {kind: "codex", id: "a", host: "local", title: "唯一标签"});
+  env.window.workspaceForeignTabs([]);
+  assert.equal(tabs.hidden, false);
+  assert.ok(tabs.children[0].querySelector(".session-tab-close"));
+});
+
 test("a lone mobile tab hides the strip and a second tab brings it back", () => {
   const env = fixture();
   env.mobileWorkspace.matches = true;

@@ -6,11 +6,12 @@
 
 ### 0.2.0-beta.26 · Testing
 
-macOS build 60 · Android build 37 · Linux service `0.2.0-beta.26`
+macOS build 60 · Windows x64 build 4 · Android build 37 · Linux service `0.2.0-beta.26`
 
 - Unified the Android app name as **Anywhere** on the home screen, in system settings and inside the app. macOS and Windows keep **Vibe Anywhere**.
 - Added draggable sidebar and conversation widths, saved display preferences, keyboard zoom and a compact focus mode on Mac.
-- Updated the VA icons and desktop shortcut layout. Windows test builds still bundle the published beta.24 Linux installer and can connect to a running beta.26 service.
+- Updated the VA icons and desktop shortcut layout. Windows and macOS now package the same independently built Linux service. Updating a Linux account once makes the new service available to every client of that account.
+- Windows adds persistent interface zoom, F11 focus mode, compact layouts for 720p, LAN pairing retry and a confirmation before exiting an agent session.
 
 - Added project credits and a link to WheaterW’s GitHub profile in the desktop, mobile and web interfaces.
 

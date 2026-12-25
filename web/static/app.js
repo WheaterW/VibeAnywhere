@@ -46,6 +46,13 @@ const hostLabel = (host) => host === "local" ? connectionLabel || uiText("当前
 // The native client identifies this host connection; session tabs are shared across hosts by it.
 const nativeHostKey = clientParams.get("hostKey") || (nativeClient ? connectionLabel || "host" : "");
 const mobileWorkspace = matchMedia("(max-width: 740px)");
+// Compact views are local to the window. Resizing must not change other hosts' saved layouts.
+const compactWindows = displayClient === "windows" ? {
+  project: matchMedia("(min-width: 741px) and (max-width: 940px)"),
+  info: matchMedia("(max-height: 460px)"),
+} : {};
+const compactOverrides = {};
+const singleWindowsBar = displayClient === "windows" ? matchMedia("(min-width: 560px) and (max-width: 740px)") : null;
 let workspaceLayout = stored("bridge-layout", {});
 let focusLayout = false;
 let applyingSharedLayout = false;
@@ -497,8 +504,8 @@ function sessionCard(session) {
   const opened = [...openSessions.keys()].find((item) => sameSession(item, {...session, host: state.host, token: live}));
   const view = openSessions.get(opened);
   const connected = opened?.attached && view.socket?.readyState === WebSocket.OPEN;
-  const switchable = mobileListVisible() && connected;
   const attached = opened === state.current && connected;
+  const switchable = mobileListVisible() && connected && !(displayClient === "windows" && attached);
   const opening = Boolean(opened?.opening || view?.connectScheduled || view?.retryTimer || view?.socket?.readyState === WebSocket.CONNECTING);
   const blocked = opened === state.current && opened?.attached ? activeView.nativeLocked : session.blocked;
   const action = opening ? uiText("连接中…") : switchable ? uiText("切换") : attached ? uiText("断开") : view?.online ? uiText("切换") :
@@ -1043,12 +1050,14 @@ function placeMacActions(merged) {
     $("files-toggle").before($("project-toggle"));
     workspace.querySelector(".top").append(actions);
   }
+  if (displayClient === "windows") applyWorkspaceLayout();
 }
 
 function updateConnectionControls() {
   const current = state.current;
   if (typeof displayClient === "string" && (displayClient === "mac" || displayClient === "windows")) {
-    placeMacActions(Boolean(current) && !mobileWorkspace.matches);
+    const singleBar = singleWindowsBar?.matches && !mobileListVisible();
+    placeMacActions(Boolean(current) && (!mobileWorkspace.matches || singleBar));
   }
   const shell = current?.kind === "shell";
   $("focus-enter").disabled = !current;
@@ -1306,7 +1315,7 @@ function footerSecondRow(available, widths, gap) {
 }
 
 function initMacFooter() {
-  if (displayClient !== "mac") return;
+  if (displayClient !== "mac" && displayClient !== "windows") return;
   const footer = $("footer-actions");
   const groups = Array.from(footer.children);
   enableHorizontalWheel(footer);
@@ -1712,7 +1721,8 @@ function renderSessionTabs() {
   const ordered = ranked.map(({entry}) => entry.node);
   // On phones a lone tab only repeats the session heading below; keep the strip
   // for switching when a second local or another host's tab is open.
-  const hideTabs = mobileWorkspace.matches && ordered.length <= 1;
+  // On Windows the tab provides the only close button, even in a narrow window.
+  const hideTabs = displayClient !== "windows" && mobileWorkspace.matches && ordered.length <= 1;
   tabs.hidden = ordered.length === 0 || hideTabs;
   const viewbar = $("viewbar");
   if (viewbar) viewbar.classList.toggle("tabs-hidden", tabs.hidden);
@@ -1930,21 +1940,45 @@ function placeChatHeader() {
   dock.append($("session-lock"), $("codex-update"));
 }
 
+function useCompactLayout(key) {
+  return compactWindows[key]?.matches && (key !== "project" || Boolean(state.current));
+}
+
+function layoutCollapsed(key) {
+  return useCompactLayout(key) ? compactOverrides[key] ?? true : Boolean(workspaceLayout[key]);
+}
+
+function toggleWorkspacePanel(key) {
+  if (useCompactLayout(key)) {
+    compactOverrides[key] = !layoutCollapsed(key);
+    applyWorkspaceLayout();
+    return;
+  }
+  workspaceLayout[key] = !workspaceLayout[key];
+  remember("bridge-layout", workspaceLayout);
+  applyWorkspaceLayout();
+  syncMacLayout();
+}
+
 function applyWorkspaceLayout() {
   const scroll = $("chat-scroll");
   const keepBottom = scroll.clientHeight && Conversation.nearBottom();
   const anchor = scroll.clientHeight && !keepBottom ? Conversation.firstVisible() : null;
   const top = anchor?.getBoundingClientRect().top;
   const workspace = $("workspace");
-  workspace.classList.toggle("project-collapsed", Boolean(workspaceLayout.project));
-  workspace.classList.toggle("session-info-collapsed", Boolean(workspaceLayout.info));
+  const project = layoutCollapsed("project"), info = layoutCollapsed("info");
+  workspace.classList.toggle("project-collapsed", project);
+  workspace.classList.toggle("session-info-collapsed", info);
   // A sibling host can be focused before this window has any open sessions.
   const focused = focusLayout && Boolean(state.current);
+  if (displayClient === "windows" && workspace.classList.contains("focus-layout") !== focused) {
+    window.webkit?.messageHandlers?.workspaceFocus?.postMessage(focused);
+  }
   workspace.classList.toggle("focus-layout", focused);
   $("focus-exit").hidden = !focused;
   for (const [id, collapsed, label] of [
-    ["project-toggle", workspaceLayout.project, uiText("项目栏")],
-    ["session-info-toggle", workspaceLayout.info, uiText("会话信息")],
+    ["project-toggle", project, uiText("项目栏")],
+    ["session-info-toggle", info, uiText("会话信息")],
   ]) {
     const control = $(id);
     control.title = (collapsed ? uiText("展开") : uiText("收起")) + (uiLanguage.locale === "en" ? " " : "") + label;
@@ -1977,7 +2011,7 @@ function applySharedWorkspaceLayout(payload) {
     remember("bridge-layout", workspaceLayout);
     if (typeof payload.focusLayout === "boolean") {
       focusLayout = payload.focusLayout;
-      window.webkit?.messageHandlers?.workspaceFocus?.postMessage(focusLayout);
+      if (displayClient !== "windows") window.webkit?.messageHandlers?.workspaceFocus?.postMessage(focusLayout);
       const width = $("size-chat-width");
       if (width?.options?.length) width.options[0].textContent = displayDefaultLabel("chat-width");
     }
@@ -2005,7 +2039,7 @@ function setFocusLayout(enabled) {
   focusLayout = enabled;
   $("size-chat-width").options[0].textContent = displayDefaultLabel("chat-width");
   applyWorkspaceLayout();
-  window.webkit?.messageHandlers?.workspaceFocus?.postMessage(enabled);
+  if (displayClient !== "windows") window.webkit?.messageHandlers?.workspaceFocus?.postMessage(enabled);
   syncMacLayout();
 }
 
@@ -2802,14 +2836,41 @@ function interruptSession() {
 
 function exitCurrentSession() {
   const current = state.current;
-  if (!current?.attached || socket?.readyState !== WebSocket.OPEN) return;
-  const ready = emptyNativePrompt();
-  displayMode("terminal", false);
-  if (ready) {
-    sendSlash("exit");
-  } else {
-    notice(uiText("请等终端回到空输入框，再输入 /exit。"));
+  if (!current?.attached || current.kind === "shell" || socket?.readyState !== WebSocket.OPEN) return;
+  const channel = socket;
+  function requestExit() {
+    // A reconnect or a tab switch while the dialog is open invalidates consent.
+    if (state.current !== current || socket !== channel || !current.attached || channel.readyState !== WebSocket.OPEN) return;
+    const ready = emptyNativePrompt();
+    displayMode("terminal", false);
+    if (ready) sendSlash("exit");
+    else notice(uiText("请等终端回到空输入框，再输入 /exit。"));
   }
+  if (displayClient !== "windows") return requestExit();
+  if ($("exit-confirm")) return;
+
+  // Older workspaces supply their own index.html. Create the dialog on demand.
+  const dialog = element("dialog");
+  dialog.id = "exit-confirm";
+  const heading = element("div", "dialog-heading");
+  const title = element("h2", "", uiText("确定退出当前会话？"));
+  title.id = "exit-confirm-title";
+  dialog.setAttribute("aria-labelledby", title.id);
+  heading.append(title);
+  const body = element("div", "dialog-body");
+  body.append(element("strong", "", [hostLabel(current.host), kindName[current.kind], current.title].filter(Boolean).join(" · ")),
+    element("p", "", uiText("将向此会话发送 /exit，可能中断正在运行的任务。若想让任务继续运行，请取消并关闭会话标签。")));
+  const footer = element("div", "dialog-footer");
+  const cancel = button(uiText("取消"), "secondary", () => dialog.close());
+  cancel.autofocus = true;
+  footer.append(cancel, button(uiText("退出会话"), "danger", () => dialog.close("exit")));
+  dialog.append(heading, body, footer);
+  dialog.addEventListener("close", () => {
+    dialog.remove();
+    if (dialog.returnValue === "exit") requestExit();
+  }, {once: true});
+  document.body.append(dialog);
+  dialog.showModal();
 }
 
 const keys = { Escape: "\x1b", Tab: "\t", Up: "\x1b[A", Down: "\x1b[B", Left: "\x1b[D",
@@ -2982,23 +3043,15 @@ for (const node of document.querySelectorAll("[data-close]")) node.addEventListe
 $("show-list").addEventListener("click", window.workspaceBack);
 $("project-toggle").addEventListener("click", () => {
   FileBrowser.close(false);
-  workspaceLayout.project = !workspaceLayout.project;
-  remember("bridge-layout", workspaceLayout);
-  applyWorkspaceLayout();
-  syncMacLayout();
+  toggleWorkspacePanel("project");
 });
-$("session-info-toggle").addEventListener("click", () => {
-  workspaceLayout.info = !workspaceLayout.info;
-  remember("bridge-layout", workspaceLayout);
-  applyWorkspaceLayout();
-  syncMacLayout();
-});
+$("session-info-toggle").addEventListener("click", () => toggleWorkspacePanel("info"));
 $("focus-enter").addEventListener("click", () => {
   setFocusLayout(true);
   if (!focusLayout) return;
-  if (displayClient === "mac") {
+  if (displayClient === "mac" || displayClient === "windows") {
     // Only a deliberate action enters a macOS Space, never restoring or syncing a tab.
-    window.webkit?.messageHandlers?.workspaceFocus?.postMessage("present");
+    if (displayClient === "mac") window.webkit?.messageHandlers?.workspaceFocus?.postMessage("present");
     if ($("chat-pane").hidden) terminal?.focus();
     else $("chat-scroll").focus({preventScroll: true});
   } else $("focus-exit").focus({preventScroll: true});
@@ -3785,6 +3838,8 @@ window.visualViewport?.addEventListener("resize", usableHeight);
 window.addEventListener("resize", usableHeight);
 document.addEventListener("focusin", usableHeight);
 document.addEventListener("focusout", () => requestAnimationFrame(usableHeight));
+for (const query of Object.values(compactWindows)) query.addEventListener("change", applyWorkspaceLayout);
+if (singleWindowsBar) singleWindowsBar.addEventListener("change", updateConnectionControls);
 mobileWorkspace.addEventListener("change", () => {
   $("size-terminal").options[0].textContent = displayDefaultLabel("terminal");
   placeUsageShortcut();

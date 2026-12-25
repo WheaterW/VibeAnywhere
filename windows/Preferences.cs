@@ -11,6 +11,11 @@ internal class Preferences {
     internal static readonly string Folder=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"VibeAnywhere");
     static string FileName { get { return Path.Combine(Folder,"desktop.json"); } }
     public string Language {get;set;}
+    int zoomPercent=100;
+    public int ZoomPercent {
+        get {return zoomPercent;}
+        set {zoomPercent=value>=70 && value<=150 && value%10==0 ? value : 100;}
+    }
     public string Display {get;set;}
     public string Last {get;set;}
     public string[] Recent {get;set;}

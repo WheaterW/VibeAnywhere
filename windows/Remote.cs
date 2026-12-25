@@ -11,8 +11,6 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 
 internal static class Remote {
-    const string BootstrapHash="57a9b8b0fee4deee0c6a34f6546b20212e1d99448547980e4476215c3078ff35";
-    const string ServerHash="6ffb3037fd2e30912cffa0b192a7b7e38b53d48b3c475b88a0726e9123b8295a";
     const string Python="for py in \"$HOME/.vibe-anywhere/current/.venv/bin/python\" python3.12 python3 python3.14 python3.13 python3.11 python3.10; do if \"$py\" -I -c 'import sys;sys.exit(not (3,10)<=sys.version_info[:2]<=(3,14))' </dev/null 2>/dev/null; then exec \"$py\" -I ";
     const string End="; fi; done; echo 'Python 3.10 - 3.14 required' >&2; exit 1";
     const string Loader="import sys;s=sys.stdin.buffer;n=int.from_bytes(s.read(8),\"big\");assert 0<n<=1048576;b=s.read(n);assert len(b)==n;sys.argv=[\"bootstrap.py\",\"install\",\"-\",sys.argv[1]];exec(compile(b,\"bootstrap.py\",\"exec\"),{\"__name__\":\"__main__\",\"__file__\":\"bootstrap.py\",\"BOOTSTRAP_SOURCE\":b})";
@@ -22,8 +20,8 @@ internal static class Remote {
         return bytes;
     }
     internal static byte[] Frame() {
-        var bootstrap=Verified("bootstrap.py",BootstrapHash);
-        var payload=Verified("server.tar.gz",ServerHash);
+        var bootstrap=Verified("bootstrap.py",Bundle.BootstrapHash);
+        var payload=Verified("server.tar.gz",Bundle.ServerHash);
         using(var output=new MemoryStream()) {
             var size=BitConverter.GetBytes(System.Net.IPAddress.HostToNetworkOrder((long)bootstrap.Length));
             output.Write(size,0,8);output.Write(bootstrap,0,bootstrap.Length);output.Write(payload,0,payload.Length);return output.ToArray();
@@ -65,9 +63,9 @@ internal static class Remote {
         public string[] issues {get;set;}
     }
     internal static async Task<Status> Probe(Profile p,CancellationToken ct) {
-        return Preferences.Json.Deserialize<Status>(await Run(p,Python+"- status"+End,Verified("bootstrap.py",BootstrapHash),ct));
+        return Preferences.Json.Deserialize<Status>(await Run(p,Python+"- status"+End,Verified("bootstrap.py",Bundle.BootstrapHash),ct));
     }
-    internal const string Release="0.2.0-beta.24";
+    internal const string Release=Bundle.Version;
     static bool Numeric(string part) {return part.All(c=>c>='0' && c<='9');}
     internal static bool CanUpgrade(string version,string target=Release) {
         if(version==null || !Regex.IsMatch(version,@"\A[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}(?:-[a-z0-9]+(?:\.[a-z0-9]+)*)?\z"))return false;
@@ -126,7 +124,7 @@ internal static class Remote {
         }
     }
     internal static Task<string> Install(Profile p,CancellationToken ct) {
-        return Run(p,Python+"-c '"+Loader+"' "+ServerHash+End,Frame(),ct,600);
+        return Run(p,Python+"-c '"+Loader+"' "+Bundle.ServerHash+End,Frame(),ct,600);
     }
     static readonly SemaphoreSlim installer=new SemaphoreSlim(1,1);
     internal static async Task<Profile> Prepare(Workspace w,Profile p,CancellationToken ct,bool interactive,StartupReview review) {

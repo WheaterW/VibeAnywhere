@@ -1,6 +1,7 @@
-param([switch]$Test, [switch]$HiDpiPackage, [switch]$Stage)
+param([switch]$Test, [switch]$HiDpiPackage, [switch]$Stage, [string]$RemoteDir)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
+if (!$RemoteDir) { $RemoteDir = Join-Path $root 'dist\remote' }
 $destination = Join-Path $root 'dist\windows'
 if ($HiDpiPackage) { $destination = Join-Path $root 'dist\windows-hidpi' }
 $cache = Join-Path $root '.build'
@@ -37,6 +38,7 @@ try {
         'Bridge.cs','Browser.cs','ClientUpdates.cs','Dialogs.cs','Main.cs','Phone.cs',
         'Preferences.cs','Previews.cs','Recovery.cs','Remote.cs','Tunnel.cs','Workspace.cs'
     ) | ForEach-Object { Join-Path $PSScriptRoot $_ }
+    $sources += "$scratch\Bundle.cs"
     & $csc /nologo /codepage:65001 /platform:x64 "/win32manifest:$PSScriptRoot\app.manifest" "/win32icon:$icon" /target:winexe /optimize+ "/out:$exe" @refs @sources
     if ($LASTEXITCODE) { throw 'Compilation failed' }
     Copy-Item "$PSScriptRoot\app.config" "$exe.config" -Force

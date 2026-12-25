@@ -47,7 +47,7 @@ internal static class Dialogs {
         using(var f=Sheet(owner,owner.L("关于 Vibe Anywhere","About Vibe Anywhere"),274)) {
             f.Controls.Add(new Label {Text="Vibe Anywhere  ·  Windows x64",Left=20,Top=16,Width=440,Height=32,
                 TextAlign=ContentAlignment.MiddleCenter,Font=new Font(owner.Font,FontStyle.Bold)});
-            f.Controls.Add(new Label {Text=Remote.Release,Left=20,Top=48,Width=440,Height=24,TextAlign=ContentAlignment.MiddleCenter});
+            f.Controls.Add(new Label {Text=ClientUpdates.Version+"  ·  Build "+ClientUpdates.Build,Left=20,Top=48,Width=440,Height=24,TextAlign=ContentAlignment.MiddleCenter});
             f.Controls.Add(ProjectLink(owner.L("作者 · WheaterW","Created by WheaterW"),AuthorUrl,78));
             f.Controls.Add(ProjectLink("GitHub",ProjectUrl,110));
             f.Controls.Add(ProjectLink("Apache-2.0",ProjectUrl+"/blob/master/LICENSE",142));

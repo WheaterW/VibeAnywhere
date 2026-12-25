@@ -29,8 +29,14 @@ internal sealed partial class Workspace {
         web.NewWindowRequested+=(s,e)=>Popup(view,e,popup);
         web.DownloadStarting+=(s,e)=>Download(web,e);
         web.WindowCloseRequested+=delegate{if(popup&&!view.IsDisposed)view.FindForm().Close();};
+        if(!popup) {
+            // Let the host apply one zoom step to both WinForms and all workspaces.
+            web.Settings.IsZoomControlEnabled=false;
+            view.ZoomFactor=Owner.Pref.ZoomPercent/100.0;
+        }
         if(!popup)view.KeyDown+=(s,e)=>{
-            if((e.Modifiers==Keys.Control && new[]{Keys.T,Keys.W,Keys.R,Keys.Oemcomma}.Contains(e.KeyCode))||
+            if(MainWindow.ZoomStep(e.KeyData).HasValue || e.KeyData==Keys.F11 ||
+               (e.Modifiers==Keys.Control && new[]{Keys.T,Keys.W,Keys.R,Keys.Oemcomma}.Contains(e.KeyCode))||
                (e.Modifiers==(Keys.Control|Keys.Shift) && new[]{Keys.OemOpenBrackets,Keys.OemCloseBrackets,Keys.B}.Contains(e.KeyCode))||e.KeyCode==Keys.F5) {
                 var key=e.KeyData;e.Handled=true;e.SuppressKeyPress=true;
                 BeginInvoke(new Action(()=>{if(!closed)Owner.Shortcut(key);}));
@@ -130,10 +136,16 @@ internal sealed partial class Workspace {
         var fn=action=="activate"?"workspaceActivateTab":action=="close"?"workspaceCloseTab":action=="pin"?"workspaceTogglePin":null;
         if(fn!=null)target.Script("window."+fn+"?.("+Json(key)+")");
     }
+    internal static bool LocalAsset(string service,string path) {
+        // Serve matching UI assets only for versions with a known API.
+        if(service!="0.2.0-beta.23" && service!="0.2.0-beta.24")return false;
+        return path=="/" || path=="/static/app.js" || path=="/static/preview.js" ||
+            path=="/static/style.css" || path=="/static/i18n.js" || path=="/static/va.png";
+    }
     void Resource(CoreWebView2 web,CoreWebView2WebResourceRequestedEventArgs e) {
         if(!Online || !Allowed(e.Request.Uri,Origin)||e.Response!=null)return;
         var path=new Uri(e.Request.Uri).AbsolutePath;
-        if(!Demo && ((version!="0.2.0-beta.24" && version!="0.2.0-beta.23") || (path!="/" && path!="/static/app.js" && path!="/static/preview.js" && path!="/static/style.css" && path!="/static/i18n.js" && path!="/static/va.png")))return;
+        if(!Demo && (e.Request.Method!="GET" || !LocalAsset(version,path)))return;
         try {
             string file=path=="/"?"index.html":path.StartsWith("/static/")?path.Substring(8):null;
             if(file!=null && System.Text.RegularExpressions.Regex.IsMatch(file,@"\A(?:fonts/)?[a-zA-Z0-9_.-]+\.(js|css|html|woff2?|ttf|png)\z")) {

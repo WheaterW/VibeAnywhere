@@ -86,7 +86,7 @@ internal static class PhoneDialog {
     const string Kind="ecdsa-sha2-nistp256";
     static ECPublicKeyParameters Key(byte[] blob) {
         var header=Encoding.ASCII.GetBytes("\0\0\0\u0013"+Kind+"\0\0\0\bnistp256\0\0\0A");
-        if(blob.Length!=104||!blob.Take(39).SequenceEqual(header)||blob[39]!=4)throw new InvalidDataException("Invalid Android public key");
+        if(blob.Length!=104||!blob.Take(39).SequenceEqual(header)||blob[39]!=4)throw new InvalidDataException("Invalid device public key");
         var curve=SecNamedCurves.GetByName("secp256r1");
         return new ECPublicKeyParameters(curve.Curve.DecodePoint(blob.Skip(39).ToArray()),new ECDomainParameters(curve));
     }
@@ -114,11 +114,12 @@ internal static class PhoneDialog {
         if(Preferences.Json.Deserialize<Dictionary<string,object>>(receipt)["fingerprint"] as string!=fingerprint)throw new IOException("Fingerprint mismatch");
         return true;
     }
-    static async Task Listen(Form f,MainWindow owner,Profile profile,string config,string ticket,TcpListener server,byte[] secret,CancellationTokenSource stop) {
+    static async Task Listen(Form f,MainWindow owner,Profile profile,string config,string ticket,TcpListener server,byte[] secret,CancellationTokenSource stop,Action claimed) {
         while(!stop.IsCancellationRequested) {
             TcpClient client;
             try {client=await server.AcceptTcpClientAsync();}catch(Exception){return;}
             using(client) {
+                if(stop.IsCancellationRequested)return;
                 byte[] packet,blob;
                 using(var limit=CancellationTokenSource.CreateLinkedTokenSource(stop.Token))using(limit.Token.Register(client.Close)) {
                     limit.CancelAfter(5000);
@@ -128,7 +129,8 @@ internal static class PhoneDialog {
                         packet=await Read(stream,len);blob=VerifyClaim(packet,secret,ticket);
                     }catch(Exception){continue;}
                 }
-                server.Stop();stop.CancelAfter(110000);
+                if(stop.IsCancellationRequested)return;
+                claimed();server.Stop();stop.CancelAfter(110000);
                 byte[] digest=Hash(packet);byte result=2;
                 try {
                     result=(byte)(await Approve(f,owner,profile,config,blob,BitConverter.ToString(digest,0,4).Replace("-",""),stop.Token)?1:0);
@@ -139,9 +141,18 @@ internal static class PhoneDialog {
         }
     }
     internal static async Task ShowCode(MainWindow owner,Profile profile) {
-        string config=await Task.Run(()=>Config(profile));
-        if(owner.IsDisposed)return;
-        using(var f=new Form {Text="Android  ·  "+profile.Destination,StartPosition=FormStartPosition.CenterParent,AutoScaleDimensions=new SizeF(96,96),AutoScaleMode=AutoScaleMode.Dpi,ClientSize=new Size(500,550),MinimizeBox=false,MaximizeBox=false})
+        bool manual=false;
+        while(!owner.IsDisposed) {
+            string config=await Task.Run(()=>Config(profile));
+            if(owner.IsDisposed)return;
+            var choice=ShowInvitation(owner,profile,config,manual);
+            if(choice!=DialogResult.Retry && choice!=DialogResult.Ignore)return;
+            manual=choice==DialogResult.Ignore;
+        }
+    }
+    static DialogResult ShowInvitation(MainWindow owner,Profile profile,string config,bool manual) {
+        using(var f=new Form {Text=owner.L("设备配对","Pair device")+"  ·  "+profile.Destination,StartPosition=FormStartPosition.CenterParent,AutoScaleDimensions=new SizeF(96,96),AutoScaleMode=AutoScaleMode.Dpi,ClientSize=new Size(500,550),MinimizeBox=false,MaximizeBox=false})
+        using(var expiry=new System.Windows.Forms.Timer {Interval=120000})
         using(var stop=new CancellationTokenSource()) {
             f.SuspendLayout();
             f.Load+=delegate {
@@ -151,37 +162,47 @@ internal static class PhoneDialog {
             var info=new Label{Dock=DockStyle.Top,Height=54,TextAlign=ContentAlignment.MiddleCenter};
             var image=new PictureBox{Dock=DockStyle.Fill,SizeMode=PictureBoxSizeMode.Zoom};
             var key=new TextBox{Dock=DockStyle.Bottom};
-            var submit=new Button{Text=owner.L("手动核验手机公钥","Verify pasted Android key"),Dock=DockStyle.Bottom,Height=36};
+            var submit=new Button{Text=owner.L("核验设备公钥","Verify device public key"),Dock=DockStyle.Bottom,Height=36};
+            var paste=new LinkLabel {Text=owner.L("改用手动粘贴公钥","Enter a public key manually"),TextAlign=ContentAlignment.MiddleCenter,Dock=DockStyle.Bottom,Height=30};
+            var retry=new Button {Text=owner.L("重新尝试局域网配对","Retry LAN pairing"),Dock=DockStyle.Bottom,Height=34,DialogResult=DialogResult.Retry};
+            paste.LinkClicked+=delegate{f.DialogResult=DialogResult.Ignore;};
             var copy=new Button{Text=owner.L("复制连接配置（不含私钥）","Copy connection profile"),Dock=DockStyle.Bottom,Height=34};
-            f.Controls.Add(image);f.Controls.Add(info);f.Controls.Add(key);f.Controls.Add(submit);f.Controls.Add(copy);
+            f.Controls.AddRange(new Control[]{image,info,key,submit,paste,retry,copy});
             f.AutoScaleDimensions=new SizeF(96,96);
             f.ResumeLayout(true);
             copy.Click+=delegate{try{Clipboard.SetText(config);}catch(Exception ex){MessageBox.Show(f,ex.Message);}};
             submit.Click+=async delegate{
                 try {
                     var a=Regex.Split(key.Text.Trim(),@"\s+");if(a.Length!=2||a[0]!=Kind||a[1].Length>160)throw new IOException("Invalid SSH public key");
-                    submit.Enabled=false;
+                    retry.Enabled=submit.Enabled=false;
                     if(await Approve(f,owner,profile,config,Convert.FromBase64String(a[1]),"",stop.Token))f.Close();
-                }catch(Exception ex){if(!f.IsDisposed)MessageBox.Show(f,ex.Message);}finally{if(!f.IsDisposed)submit.Enabled=true;}
+                }catch(Exception ex){if(!f.IsDisposed)MessageBox.Show(f,ex.Message);}finally{if(!f.IsDisposed)retry.Enabled=submit.Enabled=true;}
             };
             string ticket=config;TcpListener listener=null;byte[] secret=Random(32);
             var ip=NetworkInterface.GetAllNetworkInterfaces().Where(n=>n.OperationalStatus==OperationalStatus.Up && (n.NetworkInterfaceType==NetworkInterfaceType.Ethernet || n.NetworkInterfaceType==NetworkInterfaceType.Wireless80211))
               .SelectMany(n=>n.GetIPProperties().UnicastAddresses).Select(n=>n.Address).FirstOrDefault(a=>Regex.IsMatch(a.ToString(),@"^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)"));
-            if(ip!=null)try {
+            if(!manual && ip!=null)try {
                 listener=new TcpListener(ip,0);listener.Start(4);
                 ticket="VIBE-SSH-2:"+ip+":"+((IPEndPoint)listener.LocalEndpoint).Port+":"+Convert.ToBase64String(secret)+":"+config;
-            }catch(SocketException){listener=null;}
-            info.Text=listener==null?owner.L("扫码后在下方粘贴手机公钥","Scan, then paste the public key below"):owner.L("请在同一局域网内扫码 · 两分钟内有效","Scan on the same LAN within two minutes")+"\n"+ip;
+            }catch(SocketException){if(listener!=null)listener.Stop();listener=null;}
+            submit.Visible=key.Visible=listener==null;
+            paste.Visible=listener!=null;
+            info.Text=listener==null?owner.L("扫码后在下方粘贴设备公钥","Scan, then paste the device public key below"):owner.L("Android / iPhone / iPad · 同一局域网内扫码，两分钟内有效","Android / iPhone / iPad · Scan on the same LAN within two minutes")+"\n"+ip;
             try {
                 using(var generator=new QRCodeGenerator())using(var data=generator.CreateQrCode(ticket,QRCodeGenerator.ECCLevel.M))using(var qr=new QRCode(data))using(var bitmap=qr.GetGraphic(6)) {
                     image.Image=bitmap;
                     f.Shown+=async delegate {
                         if(listener==null)return;
-                        stop.CancelAfter(120000);
-                        stop.Token.Register(()=>{listener.Stop();if(f.IsHandleCreated&&!f.IsDisposed)f.BeginInvoke(new Action(f.Close));});
-                        await Listen(f,owner,profile,config,ticket,listener,secret,stop);
+                        expiry.Tick+=delegate {
+                            expiry.Stop();stop.Cancel();listener.Stop();image.Image=null;
+                            info.Text=owner.L("二维码已过期，请重试或手动配对。","QR code expired. Retry or pair manually.");
+                        };
+                        expiry.Start();
+                        await Listen(f,owner,profile,config,ticket,listener,secret,stop,delegate {
+                            expiry.Stop();retry.Enabled=paste.Enabled=false;
+                        });
                     };
-                    f.ShowDialog(owner);
+                    return f.ShowDialog(owner);
                 }
             }finally{stop.Cancel();if(listener!=null)listener.Stop();Array.Clear(secret,0,secret.Length);}
         }

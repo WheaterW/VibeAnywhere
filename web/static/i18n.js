@@ -14,6 +14,8 @@ const englishUI = {
   "专注对话": "Focus on chat",
   "退出当前会话（/exit）": "Exit this session (/exit)",
   "退出会话": "Exit session",
+  "确定退出当前会话？": "Exit the current session?",
+  "将向此会话发送 /exit，可能中断正在运行的任务。若想让任务继续运行，请取消并关闭会话标签。": "Sending /exit may interrupt running tasks. To keep them running, cancel and close the session tab instead.",
   "会话列表": "Session list",
   "收藏项目": "Favorite projects",
   "工作目录": "Working directory",
