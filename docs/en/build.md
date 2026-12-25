@@ -68,18 +68,18 @@ Skip this section to [install the prebuilt IPA](../../ios/README.en.md#ipa). To 
 swift test --package-path ios --only-use-versions-from-resolved-file -j 3
 node --test ios/Tests/bridge.test.cjs
 python3.12 scripts/package-ios.py
-cd dist/ios-v0.1.0-beta.1
+cd dist/ios-v0.2.0
 shasum -a 256 -c SHA256SUMS
 ```
 
-The example uses `MARKETING_VERSION=0.1.0` and `CURRENT_PROJECT_VERSION=1`. Increment the build number in both Debug and Release for each release. The directory and tag use `ios-v<version>-beta.<build>`. Packaging refuses to overwrite an existing directory. Return to the repository root afterward.
+This build uses `MARKETING_VERSION=0.2.0` and `CURRENT_PROJECT_VERSION=4`. Match the other clients and increment both Debug and Release build numbers for each distribution. Packaging refuses to overwrite an existing directory. Return to the repository root afterward.
 
 1. Run the [iOS workflow](../../.github/workflows/ios.yml) manually on a reviewed commit or push a matching `ios-v` tag. It only builds artifacts. Extract the artifact, verify the IPA, sign locally and run the [hardware checklist](../../ios/README.en.md#tests) on both iPhone and iPad.
-2. Create a GitHub prerelease at that same commit. Attach the tested original `-unsigned.ipa` and its matching `SHA256SUMS`. Link both installation guides in the release notes. Keep personal signatures, certificates and profiles local. iOS releases are independent and omit `update.json`.
+2. Place the tested original `-unsigned.ipa` alongside the other clients for the same release and generate one `SHA256SUMS`. Keep personal signatures, certificates and profiles local. Sign and update manually on iOS and iPadOS.
 
-## Package a macOS and Android beta for testing
+## Package macOS and Android
 
-Prepare both build environments on a Mac. Keep the Android signing directory private and start with fresh output paths. The Mac beta uses an ad hoc signature. For optional Developer ID signing and notarization, see the [Mac release guide](../../mac/RELEASE.en.md).
+Prepare both build environments on a Mac. Keep the Android signing directory private and start with fresh output paths. The Mac app uses an ad hoc signature. For optional Developer ID signing and notarization, see the [Mac release guide](../../mac/RELEASE.en.md).
 
 ```bash
 version=$(node -p "require('./packaging/package.json').version")
@@ -94,11 +94,11 @@ bash scripts/package-client-beta.sh "$VIBE_ANYWHERE_MAC_OUTPUT/Vibe Anywhere.app
 
 Test Wi-Fi and cellular transitions, screen locks of 10 seconds, 5 minutes, and 30 minutes, and multiple sessions overnight. On Mac, check sleep and wake, VPN switches, and multiple preview windows. Record recovery time, tunnel rebuilds, page reloads, and whether drafts and terminals return to their original tabs.
 
-## Signing and publishing for macOS and Android
+## Signing and publishing
 
-Maintainers should package a clean, reviewed commit as above. The commands below require OpenSSL 3, Python 3.12, and the Android SDK. Both clients embed `packaging/update.json` with the repository name and verification key. The generated release asset `update.json` carries a signature over the repository, version, and both client packages’ build numbers, sizes, and SHA-256 digests. Keep the two files separate.
+Build all four clients from the same clean, reviewed commit. Use OpenSSL 3, Python 3.12 and the Android SDK. Copy the [Windows ZIP](../../windows/README.en.md) into `dist/clients-<version>/`. Both desktop packages must embed identical Linux files. The signed `update.json` covers the repository, version, build numbers, sizes and SHA-256 digests for Mac, Windows and Android.
 
-Independent distributors should replace the repository and public key before building. Generate your own key once with `(umask 077 && mkdir -p .signing && test ! -e .signing/ota-ed25519.pem && openssl genpkey -algorithm ED25519 -out .signing/ota-ed25519.pem)`. Store the private key in `.signing/ota-ed25519.pem` with mode `0600`. Set `publicKey` to the Base64 encoding of the raw 32-byte Ed25519 public key. Back up this key pair and the Android signing directory offline. Reuse the signing keys and increment both build numbers for each update.
+Independent distributors should replace the repository and public key before building. Generate your own key once with `(umask 077 && mkdir -p .signing && test ! -e .signing/ota-ed25519.pem && openssl genpkey -algorithm ED25519 -out .signing/ota-ed25519.pem)`. Store the private key in `.signing/ota-ed25519.pem` with mode `0600`. Set `publicKey` to the Base64 encoding of the raw 32-byte Ed25519 public key. Back up this key pair and the Android signing directory offline. Reuse the signing keys and increment each build number for every update.
 
 ```bash
 set -e
@@ -107,12 +107,13 @@ folder="$PWD/dist/clients-$version"
 test -z "$(git status --porcelain)"
 git archive --format=zip --prefix=VibeAnywhere/ -o "$folder/vibe-anywhere-$version-source.zip" HEAD
 (cd dist && zip -X "$folder/vibe-anywhere-$version-remote.zip" "remote-$version"/{bootstrap.py,server.tar.gz,SHA256SUMS})
+cp "dist/ios-v$version/"*-unsigned.ipa "$folder/"
 python3.12 scripts/sign-update.py "$folder"
 python3.12 scripts/sign-update.py "$folder" --verify
 export VIBE_TEST_RELEASE_DIR="$folder"
 bash mac/build.sh --test-ssh-config
 bash android/tests/run-import.sh
-(cd "$folder" && shasum -a 256 *.apk *.zip update.json > SHA256SUMS && shasum -a 256 -c SHA256SUMS)
+(cd "$folder" && shasum -a 256 *.apk *.zip *.ipa update.json > SHA256SUMS && shasum -a 256 -c SHA256SUMS)
 ```
 
-These commands only create local files. After testing, draft a GitHub Release with a tag such as `v0.2.0-beta.24` and mark it as a pre-release. Attach the Mac ZIP, Android APK, Linux service ZIP, source ZIP, `update.json`, and `SHA256SUMS` from that directory. Verify the assets before publishing. Give each fix a new version and tag.
+After testing, draft a GitHub Release at the reviewed commit with a tag such as `v0.2.0`. Attach the four tested clients, Linux ZIP, source ZIP, `update.json` and `SHA256SUMS` from the same folder. Verify the assets before publishing.

@@ -18,14 +18,14 @@
 
 ## 从哪里开始
 
-在 [GitHub Releases](https://github.com/WheaterW/VibeAnywhere/releases) 选择对应平台的安装包。iPhone 和 iPad 目前提供预览版源码，共用一份需要自行签名的 IPA。测试当前源码时，请一并使用本分支的 Linux 工作台。
+在 [GitHub Releases](https://github.com/WheaterW/VibeAnywhere/releases) 选择对应平台的安装包。iPhone 和 iPad 共用一份需要自行签名的 IPA。建议同时更新 Linux 工作台。
 
 | 平台 | 状态 | 入口 |
 | --- | --- | --- |
-| macOS 14+ · Apple Silicon / Intel | Beta | [安装通用版 ZIP 并连接](docs/zh-CN/quickstart.md#macos) |
-| Android 9+ | Beta | [扫码配对或手动连接](docs/zh-CN/quickstart.md#android) |
-| iOS / iPadOS 17+ | 预览版 | [构建、签名和安装](ios/README.md#ipa) |
-| Windows 10/11 x64 | Beta | [下载 ZIP](https://github.com/WheaterW/VibeAnywhere/releases/download/v0.2.0-beta.24/vibe-anywhere-0.2.0-beta.24-windows-x64.zip) · [安装与连接](windows/README.md) |
+| macOS 14+ · Apple Silicon / Intel | 0.2.0 | [安装通用版 ZIP 并连接](docs/zh-CN/quickstart.md#macos) |
+| Android 9+ | 0.2.0 | [扫码配对或手动连接](docs/zh-CN/quickstart.md#android) |
+| iOS / iPadOS 17+ | 0.2.0 | [下载、签名和安装](ios/README.md#ipa) |
+| Windows 10/11 x64 | 0.2.0 | [下载 ZIP](https://github.com/WheaterW/VibeAnywhere/releases/download/v0.2.0/vibe-anywhere-0.2.0-windows-x64.zip) · [安装与连接](windows/README.md) |
 
 首次连接时，Mac 和 Windows 客户端可引导安装服务器端的工作台服务，也可以[手动安装](docs/zh-CN/quickstart.md#manual)。服务只监听服务器上的 `127.0.0.1`，无需对公网开放工作台端口。授权设备可读写该账号的文件并执行命令，详见[权限范围（英文）](SECURITY.md)。只用普通终端时，无需安装 Agent。
 

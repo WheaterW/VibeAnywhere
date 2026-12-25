@@ -55,12 +55,12 @@ The Mac client requires noninteractive key login. Test with `ssh -o BatchMode=ye
 
 ## macOS
 
-**Install the universal ZIP on macOS 14 or later.** One download supports Apple silicon and Intel. The beta uses an ad hoc signature and has not been notarized by Apple. It includes the Linux service bundle.
+**Install the universal ZIP on macOS 14 or later.** One download supports Apple silicon and Intel. The Mac app uses an ad hoc signature and has not been notarized by Apple. It includes the Linux service bundle.
 
-Get `vibe-anywhere-0.2.0-beta.24-macos-universal.zip` from the maintainer or the project’s release assets. With the ZIP in Downloads, run this command in Terminal.
+Get `vibe-anywhere-0.2.0-macos-universal.zip` from the maintainer or the project’s release assets. With the ZIP in Downloads, run this command in Terminal.
 
 ```bash
-shasum -a 256 "$HOME/Downloads/vibe-anywhere-0.2.0-beta.24-macos-universal.zip"
+shasum -a 256 "$HOME/Downloads/vibe-anywhere-0.2.0-macos-universal.zip"
 ```
 
 Compare the result with the entry for that ZIP in the trusted release’s `SHA256SUMS`. Stop if they differ. Quit any older copy, unzip the archive, drag `Vibe Anywhere.app` into Applications, and open it.
@@ -100,7 +100,7 @@ Once connected, [configure agents](features.md#agent-settings) under **⋯ → D
 3. On the same LAN, scan the Mac’s **Pair phone** QR code. Verify the host fingerprints and matching codes before approving. Alternatively, [enter the SSH details and enroll the device key manually](../../ios/README.en.md#connect).
 4. After pairing, connect directly to the server. The computer can be offline. Run `pwd` in a terminal, disconnect, and reconnect to the same session.
 
-**Updates and renewals**　Download each new IPA from an `ios-v` prerelease on GitHub Releases and reinstall with the original signing identity. Renew free Personal Team profiles every 7 days.
+**Updates and renewals**　Download each new IPA from GitHub Releases and reinstall with the original signing identity. Renew free Personal Team profiles every 7 days.
 
 <a id="updates"></a>
 ## macOS and Android client updates
@@ -115,7 +115,7 @@ For GitHub downloads, both clients verify the signed manifest, file size, and SH
 <a id="manual"></a>
 ## Manual Linux installation
 
-Skip this if the Mac client already installed the service. On a computer with SSH access, download `vibe-anywhere-0.2.0-beta.24-remote.zip` and verify its digest against `SHA256SUMS` from the trusted release. Extract it, open a terminal in `remote-0.2.0-beta.24`, and check that the three files below are present before uploading. Developers can run the same commands from a [locally built](build.md#linux) `dist/remote` directory.
+Skip this if the Mac client already installed the service. On a computer with SSH access, download `vibe-anywhere-0.2.0-remote.zip` and verify its digest against `SHA256SUMS` from the trusted release. Extract it, open a terminal in `remote-0.2.0`, and check that the three files below are present before uploading. Developers can run the same commands from a [locally built](build.md#linux) `dist/remote` directory.
 
 ```bash
 ssh dev-linux 'mkdir -p ~/vibe-remote'

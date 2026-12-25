@@ -55,12 +55,12 @@ Mac 客户端需要能用密钥自动登录。运行 `ssh -o BatchMode=yes dev-l
 
 ## macOS
 
-**下载通用版 ZIP 即可安装，无需编译。** 支持 macOS 14 及以上版本，Apple Silicon 和 Intel 使用同一个包。这个测试版已在本地签名，未经 Apple 公证，包内附带 Linux 服务安装文件。
+**下载通用版 ZIP 即可安装，无需编译。** 支持 macOS 14 及以上版本，Apple Silicon 和 Intel 使用同一个包。Mac 版已在本地签名，未经 Apple 公证，包内附带 Linux 服务安装文件。
 
-从项目发布页或维护者处获取 `vibe-anywhere-0.2.0-beta.24-macos-universal.zip`，保存到「下载」目录。在「终端」中核对文件摘要。
+从项目发布页或维护者处获取 `vibe-anywhere-0.2.0-macos-universal.zip`，保存到「下载」目录。在「终端」中核对文件摘要。
 
 ```bash
-shasum -a 256 "$HOME/Downloads/vibe-anywhere-0.2.0-beta.24-macos-universal.zip"
+shasum -a 256 "$HOME/Downloads/vibe-anywhere-0.2.0-macos-universal.zip"
 ```
 
 将结果与可信发布渠道提供的 `SHA256SUMS` 中该 ZIP 的摘要逐字比对。如果不同，请停止安装。校验一致后，退出旧版，解压 ZIP，把 `Vibe Anywhere.app` 拖入「应用程序」，双击打开。
@@ -100,7 +100,7 @@ codesign --verify --strict --all-architectures "$app" &&
 3. 在同一局域网，用 iPhone 或 iPad 扫描 Mac「手机扫码」中的二维码，核对主机指纹和验证码并批准。也可[手动录入 SSH 主机和授权设备公钥](../../ios/README.md#connect)。
 4. 配对后可直接连接服务器，无需保持电脑在线。打开终端执行 `pwd`，再断开并接回同一会话。
 
-**更新和续签**　新版在 GitHub Releases 的 `ios-v` 预发布中单独提供。手动下载并用原签名身份覆盖安装。免费个人签名需每 7 天续签。
+**更新和续签**　新版 IPA 与其他客户端一起发布在 GitHub Releases。手动下载并用原签名身份覆盖安装。免费个人签名需每 7 天续签。
 
 <a id="updates"></a>
 ## macOS 和 Android 客户端更新
@@ -115,7 +115,7 @@ codesign --verify --strict --all-architectures "$app" &&
 <a id="manual"></a>
 ## 手动安装 Linux 服务
 
-Mac 已完成安装时跳过此节。手动安装时，在能通过 SSH 登录服务器的电脑上下载 `vibe-anywhere-0.2.0-beta.24-remote.zip`，对照可信发布渠道提供的 `SHA256SUMS` 校验后解压。在解压出的 `remote-0.2.0-beta.24` 目录里打开终端，确认能看到下面这三个文件，再上传。开发者也可以在[自行构建](build.md#linux)的 `dist/remote` 目录下执行同样的步骤。
+Mac 已完成安装时跳过此节。手动安装时，在能通过 SSH 登录服务器的电脑上下载 `vibe-anywhere-0.2.0-remote.zip`，对照可信发布渠道提供的 `SHA256SUMS` 校验后解压。在解压出的 `remote-0.2.0` 目录里打开终端，确认能看到下面这三个文件，再上传。开发者也可以在[自行构建](build.md#linux)的 `dist/remote` 目录下执行同样的步骤。
 
 ```bash
 ssh dev-linux 'mkdir -p ~/vibe-remote'

@@ -48,6 +48,24 @@ def read_metadata(folder):
     config = json.loads(config)
     payload = {"schema": 1, "repository": config["repository"], "version": version,
                "macos": package(mac, plist["CFBundleVersion"]), "android": package(apk, code)}
+    windows = folder / f"{prefix}-windows-x64.zip"
+    if windows.exists() or "-beta." not in version:
+        source = (ROOT / "windows/ClientUpdates.cs").read_text(encoding="utf-8")
+        build = re.search(r"const int Build\s*=\s*([1-9][0-9]*);", source)
+        if not build or f'Key="{config["publicKey"]}"' not in source or f'Repo="{config["repository"]}"' not in source:
+            raise SystemExit("Check Windows build number and update settings")
+        with zipfile.ZipFile(windows) as win, zipfile.ZipFile(mac) as app:
+            # Windows PowerShell Compress-Archive can use backslashes.
+            entries = {name.replace("\\", "/"): name for name in win.namelist()}
+            if len(entries) != len(win.namelist()):
+                raise SystemExit("Ambiguous Windows archive paths")
+            exe = win.read(entries["windows/VibeAnywhere.exe"])
+            if not exe.startswith(b"MZ") or (version + "\0").encode("utf-16-le") not in exe:
+                raise SystemExit("Windows identity mismatch")
+            for name in ("bootstrap.py", "server.tar.gz"):
+                if win.read(entries[f"windows/remote/{name}"]) != app.read(f"Vibe Anywhere.app/Contents/Resources/remote/{name}"):
+                    raise SystemExit(f"Windows and macOS bundle different {name}")
+        payload["windows"] = package(windows, build[1])
     return config, json.dumps(payload, separators=(",", ":"), sort_keys=True).encode()
 
 

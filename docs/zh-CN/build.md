@@ -68,18 +68,18 @@ bash android/build.sh
 swift test --package-path ios --only-use-versions-from-resolved-file -j 3
 node --test ios/Tests/bridge.test.cjs
 python3.12 scripts/package-ios.py
-cd dist/ios-v0.1.0-beta.1
+cd dist/ios-v0.2.0
 shasum -a 256 -c SHA256SUMS
 ```
 
-上例对应 `MARKETING_VERSION=0.1.0` 和 `CURRENT_PROJECT_VERSION=1`。每次发布递增 Debug 和 Release 中的构建号，目录与标签名均为 `ios-v<版本>-beta.<构建号>`。脚本拒绝覆盖已有目录。完成后回到仓库根目录。
+本版使用 `MARKETING_VERSION=0.2.0` 和 `CURRENT_PROJECT_VERSION=4`。版本号与其他客户端一致，每次分发都要同步递增 Debug 和 Release 的构建号。脚本拒绝覆盖已有目录。完成后回到仓库根目录。
 
 1. 在已审核的提交上手动运行 [iOS 工作流](../../.github/workflows/ios.yml)，或推送匹配的 `ios-v` 标签触发。工作流只生成构件。解压下载的构件，校验 IPA，在 iPhone 和 iPad 上按[真机清单](../../ios/README.md#测试)自签测试。
-2. 在同一提交上创建 GitHub 预发布，附上通过测试的原始 `-unsigned.ipa` 和同批 `SHA256SUMS`。在说明中链接两种语言的安装指南。个人签名包、证书和描述文件留在本机。iOS 独立发布，无需生成 `update.json`。
+2. 将测试过的原始 `-unsigned.ipa` 与其他客户端放入同一版发布目录，统一生成 `SHA256SUMS`。个人签名包、证书和描述文件留在本机。iOS 和 iPadOS 使用手动签名与更新。
 
-## 打包 macOS 和 Android 测试版
+## 打包 macOS 和 Android
 
-在 Mac 上准备好两端构建环境。妥善保管 Android 签名目录，使用全新的输出路径。Mac 测试版默认使用本地签名。如需 Developer ID 签名和公证，参阅 [Mac 分发指南](../../mac/RELEASE.md)。
+在 Mac 上准备好两端构建环境。妥善保管 Android 签名目录，使用全新的输出路径。Mac 版默认使用本地签名。如需 Developer ID 签名和公证，参阅 [Mac 分发指南](../../mac/RELEASE.md)。
 
 ```bash
 version=$(node -p "require('./packaging/package.json').version")
@@ -94,11 +94,11 @@ bash scripts/package-client-beta.sh "$VIBE_ANYWHERE_MAC_OUTPUT/Vibe Anywhere.app
 
 真机测试包括 Wi-Fi 与移动网络切换、锁屏 10 秒、5 分钟和 30 分钟，以及多会话过夜。Mac 上还要测试睡眠唤醒、切换 VPN 和多个预览窗口。记录恢复时间、隧道重建和页面重载次数，并核对草稿和终端是否回到原来的标签。
 
-## macOS 和 Android 签名与发布
+## 签名与发布
 
-维护者在已审核、已提交的干净版本中完成上面的打包，再执行以下步骤。需要 OpenSSL 3、Python 3.12 和 Android SDK。`packaging/update.json` 只保存仓库名与验证公钥，随两个客户端一起构建。发布附件 `update.json` 由脚本生成，签名覆盖仓库、版本及两个客户端的构建号、大小和 SHA-256。请区分这两个文件。
+在干净、已审核的同一提交上构建四端。使用 OpenSSL 3、Python 3.12 和 Android SDK。将 [Windows ZIP](../../windows/README.md) 放入 `dist/clients-<版本>/`。两个桌面客户端必须内置相同的 Linux 服务文件。发布附件 `update.json` 的签名覆盖仓库、版本及 Mac、Windows、Android 安装包的构建号、大小和 SHA-256。
 
-独立分发的分支应在构建前更换仓库名和公钥。首次用 `(umask 077 && mkdir -p .signing && test ! -e .signing/ota-ed25519.pem && openssl genpkey -algorithm ED25519 -out .signing/ota-ed25519.pem)` 生成自己的密钥，将私钥保存在 `.signing/ota-ed25519.pem`，权限设为 `0600`。`publicKey` 使用 Ed25519 原始 32 字节公钥的 Base64。私钥和 Android 签名目录需离线备份。后续版本沿用原密钥并递增两端构建号。
+独立分发的分支应在构建前更换仓库名和公钥。首次用 `(umask 077 && mkdir -p .signing && test ! -e .signing/ota-ed25519.pem && openssl genpkey -algorithm ED25519 -out .signing/ota-ed25519.pem)` 生成自己的密钥，将私钥保存在 `.signing/ota-ed25519.pem`，权限设为 `0600`。`publicKey` 使用 Ed25519 原始 32 字节公钥的 Base64。私钥和 Android 签名目录需离线备份。后续版本沿用原密钥并递增各端构建号。
 
 ```bash
 set -e
@@ -107,12 +107,13 @@ folder="$PWD/dist/clients-$version"
 test -z "$(git status --porcelain)"
 git archive --format=zip --prefix=VibeAnywhere/ -o "$folder/vibe-anywhere-$version-source.zip" HEAD
 (cd dist && zip -X "$folder/vibe-anywhere-$version-remote.zip" "remote-$version"/{bootstrap.py,server.tar.gz,SHA256SUMS})
+cp "dist/ios-v$version/"*-unsigned.ipa "$folder/"
 python3.12 scripts/sign-update.py "$folder"
 python3.12 scripts/sign-update.py "$folder" --verify
 export VIBE_TEST_RELEASE_DIR="$folder"
 bash mac/build.sh --test-ssh-config
 bash android/tests/run-import.sh
-(cd "$folder" && shasum -a 256 *.apk *.zip update.json > SHA256SUMS && shasum -a 256 -c SHA256SUMS)
+(cd "$folder" && shasum -a 256 *.apk *.zip *.ipa update.json > SHA256SUMS && shasum -a 256 -c SHA256SUMS)
 ```
 
-这些命令只生成本地文件。验收后，用 `v0.2.0-beta.24` 这样的标签创建 GitHub Release 草稿，勾选预发布。上传该目录下的 Mac ZIP、Android APK、Linux 服务 ZIP、源码 ZIP、`update.json` 和 `SHA256SUMS`，核对无误再发布。每次修复使用新版本和新标签。
+验收完成后，在对应提交上创建 GitHub Release 草稿，标签如 `v0.2.0`。上传同目录的四端安装包、Linux 服务 ZIP、源码 ZIP、`update.json` 和 `SHA256SUMS`，核验后发布。
