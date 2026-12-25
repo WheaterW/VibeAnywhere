@@ -743,7 +743,7 @@ const FilePreview = {
       return;
     }
     const url = new URL("/", location.href);
-    for (const key of ["mac", "nativeBrand", "fileDownload", "label"]) {
+    for (const key of ["mac", "windows", "nativeBrand", "fileDownload", "label"]) {
       if (clientParams.has(key)) url.searchParams.set(key, clientParams.get(key));
     }
     if (clientParams.has("uiLang")) {

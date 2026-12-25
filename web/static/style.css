@@ -353,6 +353,10 @@ dialog::backdrop { background: #14243e50; }
 .mac-layout #keys { display: flex; max-width: none; overflow: visible; padding-block: .1rem; }
 .mac-layout #keys button { min-height: 2rem; }
 .mac-layout .composer { margin-top: .2rem; }
+.workspace.windows-shell .footer-actions { flex-wrap: wrap; row-gap: .15rem; }
+.workspace.windows-shell .footer-actions > * { max-width: 100%; flex-wrap: wrap; }
+.workspace.windows-shell .conversation-controls .history-navigation { flex-wrap: wrap; gap: .12rem .5rem; }
+.workspace.windows-shell #keys { max-width: 100%; flex-wrap: wrap; }
 .approval { flex: none; max-height: 46dvh; overflow: auto; overscroll-behavior: contain; margin: .35rem .65rem; padding: .6rem .65rem; border: 1px solid #ead5a9; border-radius: 9px; background: #fff8e9; }
 .approval-heading { display: flex; justify-content: space-between; align-items: center; gap: .4rem; color: #694704; }
 .approval-heading h2 { font-size: .95rem; }

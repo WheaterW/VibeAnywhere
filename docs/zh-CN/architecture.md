@@ -5,7 +5,7 @@
 客户端负责确认主机身份、建立连接、隔离各账号的登录状态和承载页面。Linux 服务提供页面、会话和文件接口。新客户端可以直接加载这套工作台。
 
 ```text
-macOS / Android
+macOS / Windows / Android
      │  本机 WebView → 仅回环可用的本地入口
      │  SSH 转发或设备中继
      ▼
@@ -26,7 +26,7 @@ Linux 账号 · 127.0.0.1
 ## 可复用的边界
 
 - [conversation.js](../../web/static/conversation.js) 处理实时回复与历史合并。[worker.py](../../web/worker.py) 和 [conversation.py](../../web/conversation.py) 负责 CLI 适配。平台代码无需再解析一遍终端。
-- 目前显示设置与固定标签的客户端标识只接受 `mac` 和 `android`。新客户端先验证基础页面。引入 `windows` 时，同时修改 [前端识别](../../web/static/app.js)、[服务端校验](../../web/server.py) 和隔离测试。不要借用其他端的标识。
+- 显示设置与固定标签按平台区分。Windows 在 [前端](../../web/static/app.js) 和 [服务端](../../web/server.py) 使用独立的 windows 标识。官方 beta.24 服务不支持该标识时，客户端在本机保存固定标签。
 - 对每个主机隔离 Cookie、缓存、标签和回调。端口号不能单独隔离 Cookie。只允许工作台来源调用原生接口，文件预览和外部链接不能获得此权限。
 
 ## 离线测试

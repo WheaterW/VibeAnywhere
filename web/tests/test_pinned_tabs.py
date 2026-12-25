@@ -51,7 +51,10 @@ class PinnedTabsTests(unittest.IsolatedAsyncioTestCase):
                                     "cwd": "", "attached": False, "pinnedAt": 0})
         self.assertEqual(await self.get("mac"), saved)
         self.assertEqual(await self.get("android"), [])
+        self.assertEqual(await self.get("windows"), [])
+        await self.post("windows", [record])
         await self.post("mac", [])
+        self.assertEqual(await self.get("windows"), [record])
         self.assertEqual(await self.get("mac"), [])
 
     async def test_invalid_payloads_are_rejected(self):

@@ -55,6 +55,18 @@ License texts are included inside the wheels in `server.tar.gz`'s `wheelhouse/` 
 
 The APK includes these and their other bundled license assets under `assets/third-party/`.
 
+## Windows desktop (x64)
+
+| Component | Version | Files included in the Windows ZIP |
+| --- | --- | --- |
+| Microsoft.Web.WebView2 | 1.0.2903.40 | WebView2-LICENSE.txt and WebView2-NOTICE.txt |
+| QRCoder | 1.6.0 | QRCoder-LICENSE.txt (MIT) |
+| BouncyCastle.Cryptography | 2.5.1 | LICENSE.md (Bouncy Castle license) |
+
+The Windows package includes the shared web assets and the upstream Linux server
+archive. Their dependency notices are in `remote/server.tar.gz` as described above.
+The WebView2 Runtime and Windows OpenSSH client are separate system prerequisites.
+
 ## Rebuilding the notices
 
 The build scripts pull notices from the pinned dependency artifacts. When changing dependencies,

@@ -34,7 +34,7 @@ const uiDate = () => new Intl.DateTimeFormat(uiLanguage.locale, {month: "numeric
 let date = uiDate();
 const encoder = new TextEncoder();
 const clientParams = new URLSearchParams(location.search);
-const displayClient = clientParams.get("android") === "1" ? "android" : clientParams.get("mac") === "1" ? "mac" : null;
+const displayClient = clientParams.get("android") === "1" ? "android" : clientParams.get("mac") === "1" ? "mac" : clientParams.get("windows") === "1" ? "windows" : null;
 const nativeClient = Boolean(displayClient);
 const connectionLabel = (clientParams.get("label") || "").slice(0, 160);
 const hostLabel = (host) => host === "local" ? connectionLabel || uiText("当前 SSH 主机") : host;
@@ -91,7 +91,7 @@ if (Number.isInteger(initialNativeDisplaySettings?.draftLines) &&
     Array.from($("input-lines").options).some((option) => Number(option.value) === initialNativeDisplaySettings.draftLines)) {
   draftLines = initialNativeDisplaySettings.draftLines;
 }
-if (typeof displayClient === "string" && displayClient === "mac" && initialNativeDisplaySettings?.layout &&
+if (typeof displayClient === "string" && (displayClient === "mac" || displayClient === "windows") && initialNativeDisplaySettings?.layout &&
     typeof initialNativeDisplaySettings.layout === "object") sharedLayoutAvailable = true;
 const hostChoices = [];
 {
@@ -184,7 +184,7 @@ function sendNativeDisplaySettings({seedLayout = false} = {}) {
   const send = nativeDisplayBridge();
   if (!send) return;
   const message = {action: "set", sizes: displaySizes, draftLines, fileHost: fileDefaultHost, hiddenAgents};
-  if (typeof displayClient !== "undefined" && displayClient === "mac") {
+  if (typeof displayClient !== "undefined" && (displayClient === "mac" || displayClient === "windows")) {
     message.layout = workspaceLayout;
     message.focusLayout = focusLayout;
     message.filesOpen = typeof FileBrowser !== "undefined" && FileBrowser.opened();
@@ -194,7 +194,7 @@ function sendNativeDisplaySettings({seedLayout = false} = {}) {
 }
 
 function syncMacLayout() {
-  if (typeof displayClient !== "undefined" && displayClient === "mac" && !applyingSharedLayout) {
+  if (typeof displayClient !== "undefined" && (displayClient === "mac" || displayClient === "windows") && !applyingSharedLayout) {
     sendNativeDisplaySettings();
   }
 }
@@ -268,7 +268,7 @@ async function workspace(inventory = null) {
         && state.catalog?.live.some((s) => s.token === savedTerminal.token)) {
       openTerminal(state.catalog.live.find((s) => s.token === savedTerminal.token), savedTerminal.host);
     }
-    if (typeof displayClient === "string" && displayClient === "mac") {
+    if (typeof displayClient === "string" && (displayClient === "mac" || displayClient === "windows")) {
       applyWorkspaceLayout();
       if (filesOpenShared && !FileBrowser.opened()) FileBrowser.open();
     }
@@ -292,7 +292,7 @@ async function selectHost(host, project = null) {
 function setPath(path) {
   state.path = path;
   remember("bridge-path-" + state.host, path);
-  if (displayClient === "mac") {
+  if ((displayClient === "mac" || displayClient === "windows")) {
     window.webkit?.messageHandlers?.workspaceLocation?.postMessage(window.workspaceLocation());
   }
   $("folder-label").textContent = path || uiText("全部目录");
@@ -1026,7 +1026,7 @@ function placeMacActions(merged) {
 
 function updateConnectionControls() {
   const current = state.current;
-  if (typeof displayClient === "string" && displayClient === "mac") {
+  if (typeof displayClient === "string" && (displayClient === "mac" || displayClient === "windows")) {
     placeMacActions(Boolean(current) && !mobileWorkspace.matches);
   }
   const shell = current?.kind === "shell";
@@ -1073,7 +1073,7 @@ function updateConnectionControls() {
   $("message").placeholder = shell ? uiText("输入 Shell 命令") :
     current?.kind === "agy" && !current.id ? uiText("发送首条消息，开始 AGY 会话") : uiText("输入消息，或输入 / 命令");
   $("message").setAttribute("aria-label", shell ? uiText("Shell 命令") : uiText("消息"));
-  $("send-message").title = displayClient === "mac" && current?.kind === "agy" ? uiText("发送（↵）") : "";
+  $("send-message").title = (displayClient === "mac" || displayClient === "windows") && current?.kind === "agy" ? uiText("发送（↵）") : "";
   $("session-lock").hidden = !attached || !activeView.nativeLocked;
 }
 
@@ -1439,10 +1439,12 @@ function savePinnedTabs() {
   }
   const client = displayClient;
   const tabs = pinnedTabs.map((pin) => ({...pin}));
+  if (client === "windows") window.webkit?.messageHandlers?.workspacePins?.postMessage(tabs);
   pinSave = pinSave.then(async () => {
     try {
       await api("/api/pinned-tabs", {params: {client}, data: {tabs}});
     } catch (error) {
+      if (client === "windows" && error.status === 400 && window.webkit?.messageHandlers?.workspacePins) return;
       notice(uiText("固定标签保存失败：") + error.message, true);
     }
   });
@@ -1458,7 +1460,10 @@ async function loadPinnedTabs() {
     const {tabs} = await api("/api/pinned-tabs", {params: {client: displayClient}});
     pinnedTabs = Array.isArray(tabs) ? tabs.filter(validPin) : [];
   } catch {
-    // Hosts without the pinned-tabs endpoint keep no pins.
+    // Servers released before Windows support reject this client ID.
+    if (displayClient === "windows" && Array.isArray(window.windowsSavedPins)) {
+      pinnedTabs = window.windowsSavedPins.filter(validPin);
+    }
   }
 }
 
@@ -1847,7 +1852,7 @@ function displayMode(mode, focus = true) {
 }
 
 function placeUsageShortcut() {
-  const useFooter = displayClient === "mac" || displayClient === "android" || mobileWorkspace.matches;
+  const useFooter = (displayClient === "mac" || displayClient === "windows") || displayClient === "android" || mobileWorkspace.matches;
   const next = $(useFooter ? "shortcut-agy-fork" : "terminal-copy");
   const shortcut = $("shortcut-usage");
   if (shortcut.nextElementSibling !== next) next.before(shortcut);
@@ -1897,7 +1902,7 @@ function normalizeSharedLayout(layout) {
 }
 
 function applySharedWorkspaceLayout(payload) {
-  if (typeof displayClient !== "string" || displayClient !== "mac" || !payload || typeof payload !== "object") return false;
+  if (typeof displayClient !== "string" || (displayClient !== "mac" && displayClient !== "windows") || !payload || typeof payload !== "object") return false;
   const next = normalizeSharedLayout(payload.layout);
   if (!next) return false;
   sharedLayoutAvailable = true;
@@ -1941,7 +1946,7 @@ function setFocusLayout(enabled) {
 
 window.workspaceLocation = () => ({host: state.host, path: state.path});
 window.workspaceSeedSharedLayout = async () => {
-  if (typeof displayClient !== "string" || displayClient !== "mac" || sharedLayoutAvailable) return;
+  if (typeof displayClient !== "string" || (displayClient !== "mac" && displayClient !== "windows") || sharedLayoutAvailable) return;
   await window.workspaceReady;
   if (!state.host || sharedLayoutAvailable) return;
   sendNativeDisplaySettings({seedLayout: true});
@@ -2039,7 +2044,7 @@ window.workspaceRestore = async (snapshot) => {
     displayMode(snapshot.mode || "chat", false);
     if (restored) trackTerminalRecovery(restored, restoreStarted);
   }
-  if (typeof displayClient !== "string" || displayClient !== "mac") {
+  if (typeof displayClient !== "string" || (displayClient !== "mac" && displayClient !== "windows")) {
     if (snapshot.layout) {
       workspaceLayout = snapshot.layout;
       remember("bridge-layout", workspaceLayout);
@@ -3193,7 +3198,7 @@ $("message").addEventListener("keydown", (event) => {
   if (event.key !== "Enter" || event.shiftKey || event.repeat || event.isComposing
       || event.keyCode === 229 || composingMessage) return;
   const explicit = event.ctrlKey || event.metaKey;
-  const macAgy = displayClient === "mac" && state.current?.kind === "agy";
+  const macAgy = (displayClient === "mac" || displayClient === "windows") && state.current?.kind === "agy";
   if (!explicit && !macAgy && matchMedia("(max-width: 740px)").matches) return;
   event.preventDefault();
   $("composer").requestSubmit();
@@ -3374,7 +3379,7 @@ window.workspaceApplyDisplaySettings = (message) => {
     fileDefaultHost = payload.fileHost;
     renderFileHostChoices();
   }
-  if (typeof displayClient === "string" && displayClient === "mac" && payload.layout && typeof payload.layout === "object") {
+  if (typeof displayClient === "string" && (displayClient === "mac" || displayClient === "windows") && payload.layout && typeof payload.layout === "object") {
     applySharedWorkspaceLayout(payload);
   }
   return true;
@@ -3570,9 +3575,10 @@ SessionTrash.init();
 applyAgentVisibility(initialNativeDisplaySettings?.hiddenAgents ?? stored("bridge-hidden-agents", []));
 $("workspace").classList.toggle("native-shell", nativeClient && clientParams.get("nativeBrand") === "1");
 $("workspace").classList.toggle("android-shell", displayClient === "android" && clientParams.get("nativeBrand") === "1");
-$("workspace").classList.toggle("mac-layout", displayClient === "mac");
+$("workspace").classList.toggle("windows-shell", displayClient === "windows");
+$("workspace").classList.toggle("mac-layout", (displayClient === "mac" || displayClient === "windows"));
 placeUsageShortcut();
-if (typeof displayClient === "string" && displayClient === "mac" && initialNativeDisplaySettings) applySharedWorkspaceLayout(initialNativeDisplaySettings);
+if (typeof displayClient === "string" && (displayClient === "mac" || displayClient === "windows") && initialNativeDisplaySettings) applySharedWorkspaceLayout(initialNativeDisplaySettings);
 applyWorkspaceLayout();
 requestNativeDisplaySettings();
 setInterval(() => {
@@ -3586,7 +3592,7 @@ window.workspaceReady = api("/api/status").then((response) => {
   if (FilePreview.detached) return FilePreview.startDetached(response.authenticated);
   return response.authenticated ? workspace(response) : loginView();
 }).then(() => {
-  if (typeof displayClient === "string" && displayClient === "mac") window.workspaceSeedSharedLayout?.();
+  if (typeof displayClient === "string" && (displayClient === "mac" || displayClient === "windows")) window.workspaceSeedSharedLayout?.();
 }).catch((error) => {
   if (FilePreview.detached) return FilePreview.startDetached(false);
   loginView();

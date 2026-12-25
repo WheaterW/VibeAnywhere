@@ -48,6 +48,9 @@ class DisplaySettingsTests(unittest.IsolatedAsyncioTestCase):
         saved = json.loads((self.state / "display-settings.json").read_text(encoding="utf-8"))
         self.assertEqual(saved, {"android": {"base": 20}})
         self.assertEqual(await self.get("mac"), {})
+        self.assertEqual(await self.get("windows"), {})
+        self.assertEqual(await self.post({"module": "base", "size": 18}, "windows"), {"base": 18})
+        self.assertEqual(await self.get("mac"), {})
         self.assertEqual(await self.get(), {"base": 20})
         self.assertEqual(await self.post({"module": "base", "size": None}), {})
 

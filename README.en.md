@@ -24,7 +24,7 @@ Download the universal Mac ZIP or Android APK from [GitHub Releases](https://git
 | --- | --- | --- |
 | macOS 14+ · Apple Silicon / Intel | Beta | [Install the universal ZIP and connect](docs/en/quickstart.md#macos) |
 | Android 9+ | Beta | [Pair by QR code or connect manually](docs/en/quickstart.md#android) |
-| Windows | Seeking contributors | [Build the desktop client and verify SSH](windows/README.en.md) |
+| Windows x64 | Local preview | [Build, install and connect to a workspace](windows/README.en.md) |
 
 The Mac client can install the workspace service on the server, or you can [install it manually](docs/en/quickstart.md#manual). It listens only on `127.0.0.1`. Keep the workspace port private. An authorized device can edit files and run commands as that user. See the [access model](SECURITY.md). For shell access alone, you can skip agent setup.
 
@@ -39,7 +39,7 @@ The Mac client can install the workspace service on the server, or you can [inst
 
 ## Help build the Windows client
 
-Join [Windows client development](windows/README.en.md). Start with WIN-01 to test window switching using two fictional hosts. No SSH account is needed. Improvements to existing clients, documentation and tests are welcome too.
+Join [Windows client development](windows/README.en.md). The two-host demo and local integration tests work without an SSH account. Improvements to existing clients, documentation and tests are welcome too.
 
 [Build and test](docs/en/build.md) · [Contributing](CONTRIBUTING.md) · [Security reports](SECURITY.md) · [Changelog](CHANGELOG.md)
 

@@ -132,6 +132,21 @@ class InstallationTests(unittest.TestCase):
         self.assertFalse((stale / "stale").exists())
         self.assertTrue((stale / ".ready").is_file())
 
+    def test_cached_release_linked_to_current_is_rebuilt_before_switch(self):
+        bootstrap.install(*self.archive("0.1.0"), b"original")
+        archive = self.archive("0.1.1")
+        release = self.root / "releases" / bootstrap.release_name({"version": "0.1.1", "digest": archive[1]})
+        exe = release / ".venv/bin/python"
+        exe.parent.mkdir(parents=True)
+        exe.symlink_to("python3")
+        (exe.parent / "python3").symlink_to(self.root / "current/.venv/bin/python")
+        (release / ".ready").write_text(archive[1])
+        self.assertTrue(exe.is_file())
+        self.assertFalse(bootstrap.stable_interpreter(release))
+        self.assertTrue(bootstrap.install(*archive, b"updated")["healthy"])
+        self.assertTrue(bootstrap.stable_interpreter(release))
+        self.assertTrue(exe.is_file())
+
     def test_invalid_archives_leave_no_service(self):
         source, _ = self.archive("0.1.0")
         with self.assertRaisesRegex(bootstrap.InstallError, "SHA-256"):

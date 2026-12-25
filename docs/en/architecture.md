@@ -5,7 +5,7 @@
 Native clients verify hosts, manage connections, isolate login state, and display a web view. The Linux service supplies the workspace, session APIs, and file APIs. New clients can load the existing UI.
 
 ```text
-macOS / Android
+macOS / Windows / Android
      │  WebView → local loopback endpoint
      │  SSH forwarding or device relay
      ▼
@@ -26,7 +26,7 @@ Linux account · 127.0.0.1
 ## What to reuse
 
 - [conversation.js](../../web/static/conversation.js) reconciles live replies with history. [worker.py](../../web/worker.py) and [conversation.py](../../web/conversation.py) adapt CLI behavior. Keep terminal parsing in these shared components.
-- Display settings and pinned tabs currently recognize only `mac` and `android` client IDs. Start with the basic page. Add `windows` to [client detection](../../web/static/app.js), [server validation](../../web/server.py), and isolation tests together. Do not reuse another platform's ID.
+- Display settings and pinned tabs use separate platform IDs. Windows uses its own ID in the [client](../../web/static/app.js) and [server](../../web/server.py). The Windows client keeps local pins when using the upstream beta.24 service.
 - Isolate cookies, caches, tabs, and callbacks by connection. Port numbers alone do not isolate cookies. Restrict native bridges to the trusted workspace origin. Keep file previews and external links outside that trust boundary.
 
 ## Offline exercise

@@ -484,6 +484,20 @@ def run_build(command, failure, cwd):
         raise InstallError(f"{failure}\n{result.stdout.strip()[-600:]}")
 
 
+def stable_interpreter(release):
+    """A cached venv must still be executable after 'current' changes."""
+    exe = release / ".venv/bin/python"
+    seen = set()
+    while exe.is_symlink():
+        if exe in seen or len(seen) >= 40:
+            return False
+        seen.add(exe)
+        exe = Path(os.path.abspath(exe.parent / exe.readlink()))
+        if exe.is_relative_to(ROOT / "current"):
+            return False
+    return exe.is_file()
+
+
 def install_dependencies(release):
     python = suitable_python()
     if not python:
@@ -496,7 +510,11 @@ def install_dependencies(release):
     digest = hashlib.sha256(wheels[0].read_bytes()).hexdigest()
     if "--hash=sha256:" + digest not in (release / "installer.lock").read_text().split():
         raise InstallError("离线安装程序 SHA-256 校验失败。")
-    run_build([python, "-I", "-m", "venv", "--without-pip", ".venv"], "创建远端 Python 虚拟环境失败。", release)
+    # Python 3.10 can use the invocation path as the new venv's symlink target.
+    # Resolve it while the previous release is still active.
+    run_build([os.path.realpath(python), "-I", "-m", "venv", "--without-pip", ".venv"], "创建远端 Python 虚拟环境失败。", release)
+    if not stable_interpreter(release):
+        raise InstallError("新版 Python 解释器链接无效，已停止切换。")
     # Choose the lock using the destination interpreter, not the bootstrap host.
     installer = (
         "import runpy, sys; sys.path.insert(0, sys.argv.pop(1)); "
@@ -705,6 +723,7 @@ def install(source, expected, bootstrap_source=None):
                 release.is_dir() and not release.is_symlink()
                 and ready_marker.is_file() and not ready_marker.is_symlink()
                 and ready_marker.read_text().strip() == expected
+                and stable_interpreter(release)
             )
             if not prepared:
                 entries = [item for item in (old or {}).values() if item]

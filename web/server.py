@@ -474,7 +474,7 @@ async def configure_agents(req):
 
 async def display_settings(req):
     client = req.query.get("client")
-    if client not in ("android", "mac"):
+    if client not in ("android", "mac", "windows"):
         raise web.HTTPBadRequest(text="客户端类型无效")
     args = await parse_body(req) if req.method == "POST" else None
     state_file = "display-settings.json"
@@ -503,7 +503,7 @@ PINNED_KINDS = ("codex", "claude", "agy", "shell")
 
 async def pinned_tabs(req):
     client = req.query.get("client")
-    if client not in ("android", "mac"):
+    if client not in ("android", "mac", "windows"):
         raise web.HTTPBadRequest(text="客户端类型无效")
     args = await parse_body(req) if req.method == "POST" else None
     state_file = "pinned-tabs.json"

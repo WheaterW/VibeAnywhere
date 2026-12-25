@@ -51,7 +51,7 @@ test("the display settings expose an adjustable default font size", () => {
   assert.match(dialog, /<label for="size-base"[^>]*>默认字号<\/label><select[^>]*id="size-base"[^>]*data-size="base"/);
   assert.match(dialog, /id="base-size-hint"/);
   assert.ok(dialog.indexOf('id="size-base"') < dialog.indexOf('id="size-chat"'));
-  assert.match(app, /const displayChoices = \{\n  base: listSizes,/);
+  assert.match(app, /const displayChoices = \{\r?\n  base: listSizes,/);
   assert.match(app, /css\.setProperty\("font-size", size \+ "px"\)/);
   assert.match(app, /function refreshDefaultLabels\(\)/);
   assert.match(app, /currentDefaultFontSize\(\)/);

@@ -24,7 +24,7 @@
 | --- | --- | --- |
 | macOS 14+ · Apple Silicon / Intel | Beta | [安装通用版 ZIP 并连接](docs/zh-CN/quickstart.md#macos) |
 | Android 9+ | Beta | [扫码配对或手动连接](docs/zh-CN/quickstart.md#android) |
-| Windows | 招募开发者 | [搭建桌面客户端，验证 SSH 连接](windows/README.md) |
+| Windows x64 | 本地预览版 | [构建客户端、安装或连接工作台](windows/README.md) |
 
 首次连接时，Mac 可引导安装服务器端的工作台服务，也可以[手动安装](docs/zh-CN/quickstart.md#manual)。服务只监听服务器上的 `127.0.0.1`，无需对公网开放工作台端口。授权设备可读写该账号的文件并执行命令，详见[权限范围（英文）](SECURITY.md)。只用普通终端时，无需安装 Agent。
 
@@ -39,7 +39,7 @@
 
 ## 一起开发
 
-欢迎参与 [Windows 客户端开发](windows/README.md)。建议从 WIN-01 开始，用双主机样例做窗口切换，无需 SSH 账号。也欢迎改进现有客户端、文档和测试。
+欢迎参与 [Windows 客户端开发](windows/README.md)。双主机演示与本地集成测试无需 SSH 账号。也欢迎改进现有客户端、文档和测试。
 
 [构建与测试](docs/zh-CN/build.md) · [贡献指南（英文）](CONTRIBUTING.md) · [安全报告（英文）](SECURITY.md) · [更新日志（英文）](CHANGELOG.md)
 
