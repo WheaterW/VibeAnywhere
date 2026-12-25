@@ -10,7 +10,7 @@ using Microsoft.Web.WebView2.WinForms;
 
 internal sealed partial class Workspace : TabPage {
     internal readonly Profile Target;
-    internal readonly WebView2 Browser=new WebView2 { Dock=DockStyle.Fill };
+    internal WebView2 Browser {get;private set;}
     internal MainWindow Owner {get{return (MainWindow)FindForm();}}
     internal bool FocusMode,Busy,Online;
     internal string State="";
@@ -36,7 +36,7 @@ internal sealed partial class Workspace : TabPage {
         Text=target.Destination+(target.SshPort==0?"":":"+target.SshPort);
         Name=Demo?"offline-"+demo:target.Key;
         BackColor=Color.White;
-        Controls.Add(Browser);Controls.Add(progress);Controls.Add(retry);retry.BringToFront();
+        ReplaceBrowser();Controls.Add(progress);Controls.Add(retry);retry.BringToFront();
         Controls.Add(notice);notice.BringToFront();
         notice.Click+=delegate{Info();};
         retry.Click+=delegate{failures=0;Connect();};
@@ -130,6 +130,7 @@ internal sealed partial class Workspace : TabPage {
         if(closed||Busy)return;
         Busy=true;Online=false;retryAt=DateTime.MaxValue;
         try {
+            if(!configured)CheckBrowserFolder(BrowserFolder);
             if(saved==null)saved=Demo||sshPath!=null?new Preferences.Entry():Owner.Pref.Remember(Target);
             Report(Owner.L("正在检查工作台…","Checking workspace…"),false);
             if(tunnel!=null){tunnel.Dispose();rebuilds++;}
@@ -142,17 +143,8 @@ internal sealed partial class Workspace : TabPage {
                 version=login.version;
             }else version=Remote.Release;
             if(closed)return;
-            if(!configured) {
-                await Init(Browser,Origin,()=>Online&&!closed&&(Demo||tunnel.Alive));
-                if(closed)return;
-                await Bind(Browser,false);
-                if(closed)return;
-                Browser.CoreWebView2.NavigationCompleted+=Loaded;
-                Browser.CoreWebView2.ProcessFailed+=(s,e)=>{
-                    if(!closed&&e.ProcessFailedKind==CoreWebView2ProcessFailedKind.RenderProcessExited)RecoverPage();
-                };
-                configured=true;
-            }
+            if(!configured)await ConfigureBrowser();
+            if(closed)return;
             if(!Demo) {
                 if(!tunnel.Alive)throw new IOException("SSH disconnected");
                 AcceptLogin(login);
@@ -164,6 +156,7 @@ internal sealed partial class Workspace : TabPage {
             Report(ConnectedText(),false);
         }catch(Exception ex) {
             if(closed)return;
+            if(review!=null)review.Failed(this);
             Online=false;
             if(tunnel!=null)tunnel.Dispose();
             resolved=null;

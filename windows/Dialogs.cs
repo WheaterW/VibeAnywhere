@@ -43,18 +43,41 @@ internal static class Dialogs {
         credit.LinkArea=new LinkArea(credit.Text.IndexOf("WheaterW",StringComparison.Ordinal),"WheaterW".Length);
         return credit;
     }
-    internal static bool About(MainWindow owner) {
-        using(var f=Sheet(owner,owner.L("关于 Vibe Anywhere","About Vibe Anywhere"),274)) {
-            f.Controls.Add(new Label {Text="Vibe Anywhere  ·  Windows x64",Left=20,Top=16,Width=440,Height=32,
-                TextAlign=ContentAlignment.MiddleCenter,Font=new Font(owner.Font,FontStyle.Bold)});
-            f.Controls.Add(new Label {Text=ClientUpdates.Version+"  ·  Build "+ClientUpdates.Build,Left=20,Top=48,Width=440,Height=24,TextAlign=ContentAlignment.MiddleCenter});
-            f.Controls.Add(ProjectLink(owner.L("作者 · WheaterW","Created by WheaterW"),AuthorUrl,78));
-            f.Controls.Add(ProjectLink("GitHub",ProjectUrl,110));
-            f.Controls.Add(ProjectLink("Apache-2.0",ProjectUrl+"/blob/master/LICENSE",142));
-            f.Controls.Add(Credit(180));
-            Button(f,owner.L("检查更新…","Check for updates…"),142,222,DialogResult.Yes).Width=192;
-            Button(f,owner.L("关闭","Close"),350,222,DialogResult.Cancel);
-            f.ResumeLayout(true);
+    static void PrepareSheet(Form f) {
+        // Restore the design DPI after adding controls, before the first layout.
+        f.AutoScaleDimensions=new SizeF(96,96);
+        f.ResumeLayout(true);
+    }
+    internal static bool About(MainWindow owner,Image brand) {
+        using(var titleFont=new Font(owner.Font.FontFamily,14,FontStyle.Bold))
+        using(var f=Sheet(owner,owner.L("关于 Vibe Anywhere","About Vibe Anywhere"),284)) {
+            f.Name="aboutDialog";
+            f.BackColor=Color.White;
+            var content=new TableLayoutPanel {Dock=DockStyle.Fill,ColumnCount=1,RowCount=6,Padding=new Padding(12)};
+            content.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+            foreach(int percent in new[]{28,12,11,15,10,24})content.RowStyles.Add(new RowStyle(SizeType.Percent,percent));
+            content.Controls.Add(new PictureBox {Image=brand,SizeMode=PictureBoxSizeMode.Zoom,Dock=DockStyle.Fill,Margin=new Padding(8)});
+            content.Controls.Add(new Label {Text="Vibe Anywhere",Font=titleFont,ForeColor=Color.FromArgb(32,34,39),AutoSize=true,Anchor=AnchorStyles.None});
+            content.Controls.Add(new Label {Name="version",Text=ClientUpdates.Version+"  ·  Build "+ClientUpdates.Build+"  ·  Windows x64",
+                ForeColor=Color.DimGray,AutoSize=true,Anchor=AnchorStyles.None});
+            var links=new FlowLayoutPanel {AutoSize=true,WrapContents=false,Anchor=AnchorStyles.None};
+            foreach(var link in new[]{ProjectLink(owner.L("作者 · WheaterW","Created by WheaterW"),AuthorUrl,0),
+                ProjectLink("GitHub",ProjectUrl,0),ProjectLink("Apache-2.0",ProjectUrl+"/blob/master/LICENSE",0)}) {
+                link.AutoSize=true;link.Margin=new Padding(9,0,9,0);link.LinkColor=Color.FromArgb(38,84,176);
+                links.Controls.Add(link);
+            }
+            content.Controls.Add(links);
+            var credit=Credit(0);
+            credit.Dock=DockStyle.Fill;credit.Margin=Padding.Empty;
+            content.Controls.Add(credit);
+            var actions=new FlowLayoutPanel {AutoSize=true,WrapContents=false,Anchor=AnchorStyles.None};
+            var update=new Button {Text=owner.L("检查更新…","Check for updates…"),DialogResult=DialogResult.Yes,Size=new Size(174,34)};
+            var close=new Button {Text=owner.L("关闭","Close"),DialogResult=DialogResult.Cancel,Size=new Size(96,34)};
+            actions.Controls.AddRange(new Control[]{update,close});
+            content.Controls.Add(actions);
+            f.Controls.Add(content);
+            f.CancelButton=close;f.AcceptButton=close;f.ActiveControl=close;
+            PrepareSheet(f);
             return f.ShowDialog(owner)==DialogResult.Yes;
         }
     }
@@ -79,8 +102,7 @@ internal static class Dialogs {
             keep.Width=178;
             Button(f,p.L("取消","Cancel"),379,row,DialogResult.Cancel).Width=86;
             f.AcceptButton=keep;f.ActiveControl=keep;
-            f.AutoScaleDimensions=new SizeF(96,96);
-            f.ResumeLayout(true);
+            PrepareSheet(f);
             return f.ShowDialog(owner);
         }
     }
@@ -124,8 +146,7 @@ internal static class Dialogs {
             Button(f,p.L("取消","Cancel"),245,331,DialogResult.Cancel);
             var ok=Button(f,phone?p.L("生成二维码","QR code"):p.L("连接","Connect"),355,331,DialogResult.OK);
             list.DoubleClick+=delegate{if(list.SelectedIndex>=0)ok.PerformClick();};
-            f.AutoScaleDimensions=new SizeF(96,96);
-            f.ResumeLayout(true);
+            PrepareSheet(f);
             while(f.ShowDialog(owner)==DialogResult.OK) {
                 try {return new Profile(host.Text.Trim(),ssh.Text.Trim()==""?0:Int32.Parse(ssh.Text),service.Text.Trim()==""?18765:Int32.Parse(service.Text));}
                 catch(Exception ex){MessageBox.Show(owner,ex.Message);}
@@ -146,8 +167,7 @@ internal static class Dialogs {
             f.Controls.Add(restore);f.Controls.Add(updates);
             Button(f,p.L("取消","Cancel"),245,187,DialogResult.Cancel);
             Button(f,p.L("完成","Done"),355,187,DialogResult.OK);
-            f.AutoScaleDimensions=new SizeF(96,96);
-            f.ResumeLayout(true);
+            PrepareSheet(f);
             if(f.ShowDialog(owner)!=DialogResult.OK)return;
             p.Restore=restore.Checked;p.Updates=updates.Checked;owner.Language(choices[lang.SelectedIndex]);p.Save();
         }

@@ -46,7 +46,7 @@ internal sealed partial class Workspace {
         var f=PanelFor(view,"HTML · Offline");
         try {
             const string url="https://preview.invalid";
-            await Init(view,url,()=>true);
+            await Init(view,url,()=>true,Browser.CreationProperties.UserDataFolder);
             var core=view.CoreWebView2;
             core.Settings.IsWebMessageEnabled=false;
             core.NewWindowRequested+=(s,e)=>e.Handled=true;

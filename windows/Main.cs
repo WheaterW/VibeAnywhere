@@ -154,7 +154,7 @@ internal sealed class MainWindow : Form {
         Add(L("设置…","Settings…"),Settings,"Ctrl+,");
         Add(L("检查更新…","Check for updates…"),delegate{CheckUpdate(true);},"");
         Add(L("双主机离线演示","Offline demo"),ShowDemo,"");
-        Add(L("关于 Vibe Anywhere","About Vibe Anywhere"),delegate{if(Dialogs.About(this))CheckUpdate(true);},"");
+        Add(L("关于 Vibe Anywhere","About Vibe Anywhere"),delegate{if(Dialogs.About(this,brand))CheckUpdate(true);},"");
         Add(L("退出","Quit"),delegate{foreach(var f in Windows.ToArray())f.Close();},"");
         while(home.Controls.Count>0)home.Controls[0].Dispose();
         var center=new FlowLayoutPanel { FlowDirection=FlowDirection.TopDown,WrapContents=false,AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink };

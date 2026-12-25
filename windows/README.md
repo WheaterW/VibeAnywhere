@@ -6,6 +6,8 @@
 
 完整解压 ZIP 安装包，运行 windows/VibeAnywhere.exe，保留同目录的配置、DLL、static 和 remote。此版本未签名。公开版本见 [GitHub Releases](https://github.com/WheaterW/VibeAnywhere/releases)。
 
+从低完整性目录启动时，WebView2 可能无法写入本机数据目录。遇到写入权限提示时，请用文件资源管理器将原始 ZIP 重新解压到个人下载目录，再运行新解压的程序。无需以管理员身份运行或删除现有配置。
+
 需要 Windows 10/11 x64、.NET Framework 4.8、Windows OpenSSH 客户端和 WebView2 Evergreen 运行时。
 
 - 先看界面可以选左上角菜单 → 双主机离线演示。两个标签使用实际工作台和虚构历史，只供浏览。演示没有真实终端、服务器文件或模型。

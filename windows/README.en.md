@@ -4,6 +4,8 @@
 
 Extract the entire ZIP and launch windows/VibeAnywhere.exe. Keep the config, DLLs, static and remote directories beside it. This preview is unsigned. Find published builds on [GitHub Releases](https://github.com/WheaterW/VibeAnywhere/releases).
 
+Launching from a low-integrity directory can prevent WebView2 from writing local data. If you see a write permission error, use File Explorer to extract the original ZIP again in Downloads and run the newly extracted app. You can keep your settings and run as a standard user.
+
 Requires Windows 10/11 x64, .NET Framework 4.8, Windows OpenSSH Client and the WebView2 Evergreen Runtime.
 
 ## Connect

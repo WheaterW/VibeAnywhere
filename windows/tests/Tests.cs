@@ -70,6 +70,51 @@ internal static class Tests {
         }
         throw new Exception("Timeout: "+name);
     }
+    static FileStream LockBrowserFolder(string folder) {
+        var profile=Directory.CreateDirectory(Path.Combine(folder,"EBWebView"));
+        return File.Open(Path.Combine(profile.FullName,"lockfile"),FileMode.CreateNew,FileAccess.ReadWrite,FileShare.None);
+    }
+    static async Task TestBrowserRecovery(MainWindow window) {
+        var folder=Path.Combine(Path.GetTempPath(),"va-test-"+Guid.NewGuid().ToString("N"));
+        var page=new Workspace(new Profile("busy",0,18765),Application.ExecutablePath) {BrowserFolder=folder};
+        window.Tabs.TabPages.Add(page);
+        window.Tabs.SelectedTab=page;
+        // A file in place of the data directory makes the preflight fail on
+        // every Windows runner without changing permissions or user profiles.
+        using(var other=new Workspace(new Profile("other",0,18765),null,1))
+        using(new FileStream(folder,FileMode.CreateNew,FileAccess.Write,FileShare.None,4096,FileOptions.DeleteOnClose)) {
+            var review=new Remote.StartupReview(new[]{page,other});
+            var pending=review.Checked(other,null);
+            page.Connect(true,review);
+            Assert(!page.Busy && !page.Online && page.State.Contains("WebView2") && page.Browser.CreationProperties==null,
+                "invalid browser folder reported before SSH and controller startup");
+            Assert(pending.IsCompleted,"browser preflight failure does not block startup review");
+        }
+        using(LockBrowserFolder(folder)) {
+            using(LockBrowserFolder(folder+"-recovery")) {
+                var first=page.Browser;
+                page.Connect();
+                await Until(()=>!page.Busy && page.State.Contains("0x800700AA"),"bounded WebView2 retries when both data folders are locked");
+                Assert(first.IsDisposed && page.Browser.CreationProperties==null && page.Controls.OfType<WebView2>().Count()==1,
+                    "failed controller replaced with one fresh WebView2");
+            }
+            var retry=page.Controls.OfType<Button>().Single(b=>b.Visible);
+            retry.PerformClick();
+            await Until(()=>page.Online && page.Browser.CoreWebView2.DocumentTitle=="busy","manual reconnect opens authenticated page despite primary folder lock");
+            Assert(page.Browser.CreationProperties.UserDataFolder==folder+"-recovery" &&
+                page.Browser.CoreWebView2.Profile.IsInPrivateModeEnabled && !retry.Visible,"fallback uses private profile and clears retry UI");
+            window.CloseTab();
+
+            var closing=new Workspace(new Profile("closing",0,18765),null,1) {BrowserFolder=folder};
+            window.Tabs.TabPages.Add(closing);
+            window.Tabs.SelectedTab=closing;
+            var original=closing.Browser;
+            closing.Connect();
+            await Until(()=>original.IsDisposed && closing.Busy,"WebView2 retry pending");
+            window.CloseTab();
+            await Until(()=>closing.IsDisposed && !closing.Busy && !closing.Online,"closing tab cancels pending browser retry");
+        }
+    }
     static void TestPhone() {
         const string invitation="VIBE-SSH-2:192.0.2.1:12345:fixture";
         var secret=new byte[32];
@@ -88,6 +133,31 @@ internal static class Tests {
         using(var data=qr.CreateQrCode(invitation,QRCoder.QRCodeGenerator.ECCLevel.M))
         using(var code=new QRCoder.QRCode(data))
         using(var bmp=code.GetGraphic(4))Assert(bmp.Width>100,"QR rendering");
+    }
+    static void TestAbout(MainWindow window,DialogResult answer) {
+        bool fits=false;
+        using(var brand=System.Drawing.Image.FromFile(Path.Combine(Application.StartupPath,"static","va.png")))
+        using(var tick=new Timer{Interval=100}) {
+            tick.Tick+=delegate {
+                var f=Application.OpenForms.Cast<Form>().FirstOrDefault(v=>v.Name=="aboutDialog");
+                if(f==null)return;
+                tick.Stop();
+                var version=f.Controls.Find("version",true).Single();
+                var rows=version.Parent.Controls.Cast<Control>().ToArray();
+                var buttons=rows.OfType<FlowLayoutPanel>().SelectMany(row=>row.Controls.OfType<Button>()).ToArray();
+                fits=version.Text.Contains(ClientUpdates.Version) && buttons.Length==2 &&
+                    rows.All(row=>row.Parent.ClientRectangle.Contains(row.Bounds) &&
+                        Math.Abs(row.Left+row.Right-row.Parent.ClientSize.Width)<=2) &&
+                    buttons.Cast<Control>().Concat(rows.OfType<Label>()).All(c=>{
+                        var text=TextRenderer.MeasureText(c.Text,c.Font);
+                        return c.Width>=text.Width && c.Height>=text.Height && c.Parent.ClientRectangle.Contains(c.Bounds);
+                    });
+                buttons.Single(b=>b.DialogResult==answer).PerformClick();
+            };
+            tick.Start();
+            bool update=Dialogs.About(window,brand);
+            Assert(fits && update==(answer==DialogResult.Yes),"centered About dialog, complete text and button result / "+window.Pref.Language);
+        }
     }
     static void TestReview(MainWindow window,Workspace first,Workspace second,DialogResult answer) {
         var batch=new Remote.StartupReview(new[]{first,second});
@@ -357,6 +427,7 @@ internal static class Tests {
         window.Language("en");
         await Task.Delay(250);
         Assert(await wa.Browser.CoreWebView2.ExecuteScriptAsync("uiLanguage.locale")=="\"en\"","switch workspace language");
+        TestAbout(window,DialogResult.Yes);
         var bar=window.Controls.OfType<ToolStrip>().Single();
         var normal=window.Size;
         window.Size=window.MinimumSize;
@@ -372,6 +443,7 @@ internal static class Tests {
         window.ShowBar(true);
         window.Language("zh-CN");
         Assert(wb.State.Contains("离线演示") && bar.Visible,"Chinese connection status");
+        TestAbout(window,DialogResult.Cancel);
         TestReview(window,wa,wb,DialogResult.Yes);
         TestReview(window,wa,wb,DialogResult.Cancel);
         var third=new Workspace(new Profile("third",0,18765));
@@ -389,6 +461,7 @@ internal static class Tests {
         Assert(wb.IsDisposed && window.Active==wa,"close active host selects adjacent host");
         CloseButton(window,wa).PerformClick();
         Assert(!window.Pages.Any() && window.Active==null,"close last remaining host returns home");
+        await TestBrowserRecovery(window);
         string path = Application.ExecutablePath;
         var denied=new Workspace(new Profile("bad",0,18765),path);
         window.Tabs.TabPages.Add(denied);window.Tabs.SelectedTab=denied;denied.Connect();
@@ -450,6 +523,7 @@ internal static class Tests {
     static int Main(string[] args) {
         if (args.Length>0) { Fixture(args); return 0; }
         Application.EnableVisualStyles();
+        Application.SetCompatibleTextRenderingDefault(false);
         int result=1;
         using (var window=new MainWindow(true) { ShowInTaskbar=false, Opacity=0 }) {
             window.Shown += async delegate {
