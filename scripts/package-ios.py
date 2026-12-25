@@ -66,6 +66,7 @@ def licenses(derived, app, packages):
 
 def check_app(app):
     info = plistlib.loads((app / "Info.plist").read_bytes())
+    require(info.get("CFBundleDisplayName") == "Anywhere", "Unexpected iOS display name")
     require(info["CFBundleIdentifier"] == "app.vibeanywhere.ios", "Unexpected bundle identifier")
     require(info["CFBundleSupportedPlatforms"] == ["iPhoneOS"] and sorted(info["UIDeviceFamily"]) == [1, 2],
             "Expected an iPhone and iPad device build")

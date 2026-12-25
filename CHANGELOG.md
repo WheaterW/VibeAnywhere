@@ -6,8 +6,9 @@
 
 ### 0.2.0-beta.26 · Testing
 
-macOS build 60 · Android build 36 · Linux service `0.2.0-beta.26`
+macOS build 60 · Android build 37 · Linux service `0.2.0-beta.26`
 
+- Unified the Android app name as **Anywhere** on the home screen, in system settings and inside the app. macOS and Windows keep **Vibe Anywhere**.
 - Added draggable sidebar and conversation widths, saved display preferences, keyboard zoom and a compact focus mode on Mac.
 - Updated the VA icons and desktop shortcut layout. Windows test builds still bundle the published beta.24 Linux installer and can connect to a running beta.26 service.
 
@@ -16,6 +17,10 @@ macOS build 60 · Android build 36 · Linux service `0.2.0-beta.26`
 - Moved Usage into the iPad shortcut bar and removed browser sign-out from native clients.
 - Kept touch zoom inside image, diagram and PDF previews. The workspace stays at the selected scale.
 - Added a LAN pairing retry on Mac and moved manual public key entry behind a link under the code.
+
+### iOS and iPadOS 0.1.0 · Build 3
+
+- Updated the welcome screen and About panel to match the Home Screen name **Anywhere**.
 
 ### iOS and iPadOS 0.1.0 · Build 2
 

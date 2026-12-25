@@ -117,7 +117,7 @@ struct Home: View {
             if phase != .inactive { desk.foreground(phase == .active) }
             else { desk.current?.checkpoint() }
         }
-        .alert("Vibe Anywhere", isPresented: Binding(get: { desk.notice != nil },
+        .alert("Anywhere", isPresented: Binding(get: { desk.notice != nil },
                                                    set: { if !$0 { desk.notice = nil } })) {
             Button(l("OK")) {}
         } message: { Text(desk.notice ?? "") }
@@ -182,7 +182,7 @@ struct Home: View {
             VStack(alignment: .leading, spacing: 26) {
                 VStack(alignment: .leading, spacing: 14) {
                     appMark
-                    Text("Vibe Anywhere").font(.largeTitle.bold())
+                    Text("Anywhere").font(.largeTitle.bold())
                     Text(l("Connect to your SSH server to use coding agents, terminals and project files."))
                         .font(.title3).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }

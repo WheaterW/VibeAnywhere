@@ -542,7 +542,7 @@ public final class TunnelService extends Service {
         }
         Notification.Builder builder = new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(R.drawable.ic_va)
-                .setContentTitle("Vibe Anywhere")
+                .setContentTitle(getString(R.string.app_name))
                 .setContentText(text)
                 .setContentIntent(PendingIntent.getActivity(this, 0, show, flags))
                 .addAction(new Notification.Action.Builder(null, sessions.size() > 1 ? Ui.text("断开全部 SSH") : Ui.text("断开 SSH"),

@@ -46,4 +46,8 @@ fi
 "$tool/apksigner" sign --ks "$key" --ks-pass "file:$password" --ks-key-alias workspace \
     --out "$apk" "$scratch/aligned.apk"
 "$tool/apksigner" verify --print-certs "$apk"
+# Both labels are used by Android launchers and package installers.
+badging=$("$tool/aapt2" dump badging "$apk")
+grep -Fqx "application-label:'Anywhere'" <<< "$badging" || { echo "Unexpected Android app label" >&2; exit 1; }
+grep -Eq "^launchable-activity: .*label='Anywhere'" <<< "$badging" || { echo "Unexpected launcher label" >&2; exit 1; }
 install -m 644 "$apk" dist/

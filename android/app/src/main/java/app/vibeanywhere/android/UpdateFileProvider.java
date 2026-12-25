@@ -36,7 +36,7 @@ public final class UpdateFileProvider extends ContentProvider {
         MatrixCursor result = new MatrixCursor(projection);
         Object[] row = new Object[projection.length];
         for (int i = 0; i < projection.length; i++) {
-            if (OpenableColumns.DISPLAY_NAME.equals(projection[i])) row[i] = "Vibe-Anywhere.apk";
+            if (OpenableColumns.DISPLAY_NAME.equals(projection[i])) row[i] = "Anywhere.apk";
             if (OpenableColumns.SIZE.equals(projection[i])) row[i] = file.length();
         }
         result.addRow(row);

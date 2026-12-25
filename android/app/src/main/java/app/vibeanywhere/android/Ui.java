@@ -92,7 +92,7 @@ final class Ui {
         case "无法准备更新目录": return "Cannot prepare update directory";
         case "下载包大小不符": return "Package size mismatch";
         case "下载包校验失败": return "Package verification failed";
-        case "APK 的签名或版本与Vibe Anywhere不匹配": return "APK signature or version does not match Vibe Anywhere";
+        case "APK 的签名或版本与 Anywhere 不匹配": return "APK signature or version does not match Anywhere";
         case "跳板机": return "Jump host";
         case "的 SSH 公钥与预设不符，已拒绝连接。请通过可信渠道核验主机身份。": return " SSH key differs from the saved key. Connection refused. Verify the host through a trusted channel.";
         case "无法协商 SSH 算法，请核对主机公钥类型及服务器支持的算法。": return " SSH negotiation failed. Check the host key type and supported algorithms.";
@@ -126,7 +126,7 @@ final class Ui {
         case "启动时连接上次使用的主机": return "Connect to last host on launch";
         case "SSH 连接通知": return "SSH notifications";
         case "版本与更新": return "Version & updates";
-        case "关于 Vibe Anywhere": return "About Vibe Anywhere";
+        case "关于 Anywhere": return "About Anywhere";
         case "作者 · WheaterW": return "Created by WheaterW";
         case "当前版本 ": return "Version ";
         case " · 构建 ": return " · Build ";
@@ -217,7 +217,7 @@ final class Ui {
         case "安装已下载的更新": return "Install downloaded update";
         case "安装包已清理，请重新下载": return "Package removed. Download again.";
         case "系统安装器不可用": return "System installer unavailable";
-        case "请允许Vibe Anywhere安装更新，再重试": return "Allow Vibe Anywhere to install updates, then try again";
+        case "请允许 Anywhere 安装更新，再重试": return "Allow Anywhere to install updates, then try again";
         case "手机密钥尚未就绪，请稍后重试": return "Phone key not ready. Try again later";
         case "跳板机 · ": return "Jump host · ";
         case "请在跳板机自己的授权入口登记手机公钥。Mac 只处理目标机授权。": return "Enroll the phone key separately on the jump host. Mac handles only the destination.";
@@ -306,7 +306,7 @@ final class Ui {
         case "电脑上的 SSH 主机别名无效": return "Invalid SSH alias for computer";
         case "SSH 已通过，但找不到工作台命令。请检查普通公钥授权是否覆盖了 Vibe 入口，或在「授权」中启用独立目标机密钥。": return "SSH connected but workspace command missing. Check for overriding SSH key rules or enable a separate destination key under Authorize.";
         case "SSH 已通过，未收到工作台登录凭据。请检查目标机服务和重复公钥授权。": return "SSH connected but no workspace credentials received. Check the service and duplicate SSH key rules.";
-        case "无法识别 Vibe Anywhere 登录凭据": return "Unrecognized Vibe Anywhere credentials";
+        case "无法识别 Anywhere 登录凭据": return "Unrecognized Anywhere credentials";
         case "工作台登录超时": return "Workspace sign-in timed out";
         case "连接已取消": return "Connection canceled";
         case "更新读取中断，请重新检查": return "Update interrupted. Check again.";

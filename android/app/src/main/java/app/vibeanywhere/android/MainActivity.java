@@ -329,7 +329,7 @@ public final class MainActivity extends Activity {
         body.addView(icon, new LinearLayout.LayoutParams(dp(50), dp(50)));
         LinearLayout title = new LinearLayout(this);
         title.setGravity(Gravity.CENTER_VERTICAL);
-        title.addView(heading("Vibe Anywhere", 27), new LinearLayout.LayoutParams(0, -2, 1));
+        title.addView(heading(getString(R.string.app_name), 27), new LinearLayout.LayoutParams(0, -2, 1));
         title.addView(toolbarAction("设置", R.drawable.ic_settings, this::showSettings),
                 new LinearLayout.LayoutParams(dp(44), dp(44)));
         add(body, title, 12);
@@ -528,7 +528,7 @@ public final class MainActivity extends Activity {
         add(enrollment, keyText, 10);
         add(enrollment, text(Ui.text("添加连接后，点该连接旁的「授权」生成适用的命令。"), 13, MUTED), 8);
 
-        add(body, action(Ui.text("关于 Vibe Anywhere"), false, this::showAbout), 14);
+        add(body, action(Ui.text("关于 Anywhere"), false, this::showAbout), 14);
         add(body, credit(), 4);
         updateKey();
     }
@@ -547,14 +547,14 @@ public final class MainActivity extends Activity {
     private void showAbout() {
         LinearLayout body = column();
         body.setPadding(dp(20), dp(8), dp(20), 0);
-        add(body, text("Vibe Anywhere · " + version, 16, INK), 0);
+        add(body, text(getString(R.string.app_name) + " · " + version, 16, INK), 0);
         add(body, action(Ui.text("作者 · WheaterW"), false, () -> openPage(AUTHOR)), 12);
         add(body, action("GitHub", false, () -> openPage(PROJECT)), 6);
         add(body, action("Apache-2.0", false, () -> openPage(PROJECT + "/blob/master/LICENSE")), 6);
         add(body, credit(), 4);
         ScrollView scroll = new ScrollView(this);
         scroll.addView(body);
-        new AlertDialog.Builder(this).setTitle(Ui.text("关于 Vibe Anywhere")).setView(scroll)
+        new AlertDialog.Builder(this).setTitle(Ui.text("关于 Anywhere")).setView(scroll)
                 .setNeutralButton(Ui.text("检查更新"), (dialog, which) -> checkForUpdates(true))
                 .setPositiveButton(Ui.text("关闭"), null).show();
     }
@@ -1027,7 +1027,7 @@ public final class MainActivity extends Activity {
         if (update == null || !resumed || isFinishing() || isDestroyed()) return;
         pendingOffer = null;
         new AlertDialog.Builder(this).setTitle(Ui.text("发现新版本"))
-                .setMessage("Vibe Anywhere\n" + version + " → " + update.name + " · "
+                .setMessage(getString(R.string.app_name) + "\n" + version + " → " + update.name + " · "
                         + Formatter.formatShortFileSize(this, update.size))
                 .setNegativeButton(Ui.text("稍后提醒"), null)
                 .setPositiveButton(Ui.text("下载更新"), (dialog, which) -> {
@@ -1057,7 +1057,7 @@ public final class MainActivity extends Activity {
         updateMessage = Ui.text("正在下载 ") + update.name + "…";
         renderUpdate();
         clearUpdateRow();
-        DownloadRow row = new DownloadRow("Vibe Anywhere " + update.name);
+        DownloadRow row = new DownloadRow(getString(R.string.app_name) + " " + update.name);
         updateRow = row.row;
         LinearLayout actions = new LinearLayout(this);
         Button hide = compactAction(Ui.text("收起"), false, () -> {});
@@ -1187,7 +1187,7 @@ public final class MainActivity extends Activity {
         }
         if (request != INSTALL_PERMISSION || !readyToInstall) return;
         if (getPackageManager().canRequestPackageInstalls()) offerInstall();
-        else finishUpdate(Ui.text("请允许Vibe Anywhere安装更新，再重试"));
+        else finishUpdate(Ui.text("请允许 Anywhere 安装更新，再重试"));
     }
 
     private void copyPhoneKey() {
