@@ -84,7 +84,7 @@ codesign --verify --strict --all-architectures "$app" &&
 
 使用 Android 9+，更新系统 WebView。安装同版 APK，或按[构建指南](build.md#android)生成。手机需要能通过网络到达目标机或跳板机。
 
-在 Android、iPhone 和 iPad 上，应用名为 **Anywhere**，图标为 **VA**。在 macOS 和 Windows 上，应用名为 **Vibe Anywhere**。
+在 Android、iPhone 和 iPad 的主屏幕上，点击标有 **Anywhere** 的 **VA** 图标。打开后，应用内显示完整名称 **Vibe Anywhere**，与 macOS 和 Windows 一致。
 
 **扫码**　两端在可互访的局域网内时，在 Mac 连接栏点「手机扫码」，手机点「扫码添加连接」。核对主机指纹后点「保存并请求授权」。两端的八位码和手机公钥指纹一致时，在 Mac 点「授权目标机」。二维码两分钟内有效，请勿分享。
 

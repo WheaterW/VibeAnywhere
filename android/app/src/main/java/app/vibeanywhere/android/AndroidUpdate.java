@@ -113,7 +113,7 @@ final class AndroidUpdate {
                 || candidate.getLongVersionCode() != code || code <= current.getLongVersionCode()
                 || !name.equals(candidate.versionName) || candidate.signingInfo == null || current.signingInfo == null
                 || !Arrays.equals(candidate.signingInfo.getApkContentsSigners(), current.signingInfo.getApkContentsSigners())) {
-            throw new IOException(Ui.text("APK 的签名或版本与 Anywhere 不匹配"));
+            throw new IOException(Ui.text("APK 的签名或版本与 Vibe Anywhere 不匹配"));
         }
     }
 

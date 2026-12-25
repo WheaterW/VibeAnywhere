@@ -84,7 +84,7 @@ codesign --verify --strict --all-architectures "$app" &&
 
 Use Android 9+ with an updated system WebView. Install a matching APK or [build one](build.md#android). Your phone needs a network path to the host or jump host.
 
-Look for **Anywhere** with the **VA** icon on Android, iPhone and iPad. On macOS and Windows, the app is called **Vibe Anywhere**.
+On Android, iPhone and iPad, tap the **VA** icon labeled **Anywhere** on your Home Screen. Inside the app, you’ll see the full name **Vibe Anywhere**, just as on macOS and Windows.
 
 **QR pairing.** On a shared LAN that permits device-to-device connections, select **Pair phone** on Mac and **Scan QR code** on Android. Verify host fingerprints, then tap **Save and request access**. Compare the eight-digit code and phone key fingerprint on both screens before selecting **Authorize host** on Mac. The QR code expires in two minutes. Keep it private.
 

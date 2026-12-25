@@ -33,7 +33,7 @@ struct SettingsPanel: View {
                     NavigationLink {
                         AboutPanel()
                     } label: {
-                        LabeledContent(l("About Anywhere"), value: AboutPanel.version)
+                        LabeledContent(l("About Vibe Anywhere"), value: AboutPanel.version)
                     }
                 } footer: {
                     AboutPanel.credit
@@ -61,7 +61,7 @@ private struct AboutPanel: View {
             Section {
                 VStack(spacing: 8) {
                     Image("VAMark").resizable().frame(width: 72, height: 72).accessibilityHidden(true)
-                    Text("Anywhere").font(.title2.bold())
+                    Text(AnywhereApp.productName).font(.title2.bold())
                     Text(Self.version).foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity).padding(.vertical)
@@ -75,7 +75,7 @@ private struct AboutPanel: View {
                 Self.credit
             }
         }
-        .navigationTitle(l("About Anywhere")).navigationBarTitleDisplayMode(.inline)
+        .navigationTitle(l("About Vibe Anywhere")).navigationBarTitleDisplayMode(.inline)
     }
 }
 

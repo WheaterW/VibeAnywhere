@@ -2,6 +2,7 @@ import SwiftUI
 import AnywhereCore
 
 @main struct AnywhereApp: App {
+    static let productName = "Vibe Anywhere"
     @State private var servers = ServerList()
     var body: some Scene {
         WindowGroup { Home(servers: servers) }
@@ -117,7 +118,7 @@ struct Home: View {
             if phase != .inactive { desk.foreground(phase == .active) }
             else { desk.current?.checkpoint() }
         }
-        .alert("Anywhere", isPresented: Binding(get: { desk.notice != nil },
+        .alert(AnywhereApp.productName, isPresented: Binding(get: { desk.notice != nil },
                                                    set: { if !$0 { desk.notice = nil } })) {
             Button(l("OK")) {}
         } message: { Text(desk.notice ?? "") }
@@ -182,7 +183,7 @@ struct Home: View {
             VStack(alignment: .leading, spacing: 26) {
                 VStack(alignment: .leading, spacing: 14) {
                     appMark
-                    Text("Anywhere").font(.largeTitle.bold())
+                    Text(AnywhereApp.productName).font(.largeTitle.bold())
                     Text(l("Connect to your SSH server to use coding agents, terminals and project files."))
                         .font(.title3).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }

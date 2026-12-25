@@ -1,3 +1,4 @@
 <resources>
-    <string name="app_name" translatable="false">Anywhere</string>
+    <string name="launcher_name" translatable="false">Anywhere</string>
+    <string name="app_name" translatable="false">Vibe Anywhere</string>
 </resources>

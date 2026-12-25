@@ -239,7 +239,7 @@ final class WorkspaceConnection implements AutoCloseable {
                 if (line.startsWith(WEB_RESPONSE)) {
                     String signed = line.substring(WEB_RESPONSE.length());
                     if (!signed.matches("d\\.[0-9a-f]{32}\\.[0-9]{1,12}\\.[0-9a-f]{64}"))
-                        throw new IOException(Ui.text("无法识别 Anywhere 登录凭据"));
+                        throw new IOException(Ui.text("无法识别 Vibe Anywhere 登录凭据"));
                     cookie = signed;
                     break;
                 }

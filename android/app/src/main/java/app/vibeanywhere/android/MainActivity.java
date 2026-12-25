@@ -528,7 +528,7 @@ public final class MainActivity extends Activity {
         add(enrollment, keyText, 10);
         add(enrollment, text(Ui.text("添加连接后，点该连接旁的「授权」生成适用的命令。"), 13, MUTED), 8);
 
-        add(body, action(Ui.text("关于 Anywhere"), false, this::showAbout), 14);
+        add(body, action(Ui.text("关于 Vibe Anywhere"), false, this::showAbout), 14);
         add(body, credit(), 4);
         updateKey();
     }
@@ -554,7 +554,7 @@ public final class MainActivity extends Activity {
         add(body, credit(), 4);
         ScrollView scroll = new ScrollView(this);
         scroll.addView(body);
-        new AlertDialog.Builder(this).setTitle(Ui.text("关于 Anywhere")).setView(scroll)
+        new AlertDialog.Builder(this).setTitle(Ui.text("关于 Vibe Anywhere")).setView(scroll)
                 .setNeutralButton(Ui.text("检查更新"), (dialog, which) -> checkForUpdates(true))
                 .setPositiveButton(Ui.text("关闭"), null).show();
     }
@@ -1187,7 +1187,7 @@ public final class MainActivity extends Activity {
         }
         if (request != INSTALL_PERMISSION || !readyToInstall) return;
         if (getPackageManager().canRequestPackageInstalls()) offerInstall();
-        else finishUpdate(Ui.text("请允许 Anywhere 安装更新，再重试"));
+        else finishUpdate(Ui.text("请允许 Vibe Anywhere 安装更新，再重试"));
     }
 
     private void copyPhoneKey() {

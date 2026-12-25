@@ -4,9 +4,9 @@
 
 ## 0.2.0 · First stable release
 
-macOS build 61 · Windows x64 build 6 · Android build 38 · iOS and iPadOS build 4 · Linux service `0.2.0`
+macOS build 61 · Windows x64 build 6 · Android build 39 · iOS and iPadOS build 5 · Linux service `0.2.0`
 
-- Unified the Android app name as **Anywhere** on the home screen, in system settings and inside the app. macOS and Windows keep **Vibe Anywhere**.
+- Android, iPhone and iPad show **Anywhere** under the Home Screen icon and **Vibe Anywhere** inside the app. If you installed Android build 38 or iOS build 4, reinstall manually to see this change.
 - Added draggable sidebar and conversation widths, saved display preferences, keyboard zoom and a compact focus mode on Mac.
 - Updated the VA icons and desktop shortcut layout. Windows and macOS now package the same independently built Linux service. Updating a Linux account once makes the new service available to every client of that account.
 - Windows retries WebView2 startup when the profile is busy, reports unwritable storage and keeps About dialog controls visible at high DPI.
