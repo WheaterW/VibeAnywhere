@@ -2,11 +2,9 @@
 
 [Quickstart](docs/en/quickstart.md) · [Key features](docs/en/features.md)
 
-## Unreleased
+## 0.2.0 · First stable release
 
-### 0.2.0-beta.26 · Testing
-
-macOS build 60 · Windows x64 build 4 · Android build 37 · Linux service `0.2.0-beta.26`
+macOS build 61 · Windows x64 build 5 · Android build 38 · iOS and iPadOS build 4 · Linux service `0.2.0`
 
 - Unified the Android app name as **Anywhere** on the home screen, in system settings and inside the app. macOS and Windows keep **Vibe Anywhere**.
 - Added draggable sidebar and conversation widths, saved display preferences, keyboard zoom and a compact focus mode on Mac.
@@ -19,20 +17,11 @@ macOS build 60 · Windows x64 build 4 · Android build 37 · Linux service `0.2.
 - Kept touch zoom inside image, diagram and PDF previews. The workspace stays at the selected scale.
 - Added a LAN pairing retry on Mac and moved manual public key entry behind a link under the code.
 
-### iOS and iPadOS 0.1.0 · Build 3
+### iPhone and iPad
 
-- Updated the welcome screen and About panel to match the Home Screen name **Anywhere**.
-
-### iOS and iPadOS 0.1.0 · Build 2
-
-- Show tabs from all connected SSH hosts in the same window. Switch, pin and close tabs on their owning host. Update the Linux workspace to beta.26 before testing.
-
-### iOS and iPadOS 0.1.0 · Build 1
-
-- One unsigned IPA for iPhone and iPad running version 17 or later. Sign it locally before installation. See the [installation guide](ios/README.en.md).
-- Pair by QR code from a Mac or add an SSH server manually. Switch hosts, approve actions, transfer files and use iPad split view. Reconnects check pending receipts before you decide whether to resend.
-- The updated Linux workspace stores iOS pins and display preferences separately from the other platforms. On the original beta.24 service the app uses local fallback storage.
-- iOS uses separate `ios-v` prerelease tags. Existing desktop, Android and Linux release versions are unchanged.
+- Install the same **Anywhere** IPA on iPhone and iPad running iOS or iPadOS 17 or later. [Sign it locally](ios/README.en.md#ipa) before installation.
+- Pair by QR code or add a server manually. Switch between tabs across SSH hosts, approve actions and transfer files. On iPad, use split view and the Usage shortcut.
+- Reconnects check pending receipts before you decide whether to resend. Install the matching Linux workspace for cross-host tabs and per-platform settings.
 
 ## 0.2.0-beta.24 · First public beta
 

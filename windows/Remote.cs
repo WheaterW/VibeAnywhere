@@ -11,6 +11,18 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 
 internal static class Remote {
+    static Remote() {
+        // .NET Framework opens a text writer before exposing the raw SSH pipe.
+        // A UTF-8 BOM there corrupts the eight-byte bootstrap length.
+        if (Console.InputEncoding.CodePage == 65001 && Console.InputEncoding.GetPreamble().Length != 0) {
+            try { Console.InputEncoding = new UTF8Encoding(false); }
+            catch (IOException) {
+                // A GUI process without a console cannot set the console code page.
+                // BOM-free UTF-16LE leaves it untouched. Only BaseStream is used.
+                Console.InputEncoding = new UnicodeEncoding(false, false);
+            }
+        }
+    }
     const string Python="for py in \"$HOME/.vibe-anywhere/current/.venv/bin/python\" python3.12 python3 python3.14 python3.13 python3.11 python3.10; do if \"$py\" -I -c 'import sys;sys.exit(not (3,10)<=sys.version_info[:2]<=(3,14))' </dev/null 2>/dev/null; then exec \"$py\" -I ";
     const string End="; fi; done; echo 'Python 3.10 - 3.14 required' >&2; exit 1";
     const string Loader="import sys;s=sys.stdin.buffer;n=int.from_bytes(s.read(8),\"big\");assert 0<n<=1048576;b=s.read(n);assert len(b)==n;sys.argv=[\"bootstrap.py\",\"install\",\"-\",sys.argv[1]];exec(compile(b,\"bootstrap.py\",\"exec\"),{\"__name__\":\"__main__\",\"__file__\":\"bootstrap.py\",\"BOOTSTRAP_SOURCE\":b})";

@@ -4,7 +4,7 @@
 
 ## 开始使用
 
-完整解压试用包，运行 windows/VibeAnywhere.exe，保留同目录的配置、DLL、static 和 remote。此版本未签名。公开版本见 [GitHub Releases](https://github.com/WheaterW/VibeAnywhere/releases)。
+完整解压 ZIP 安装包，运行 windows/VibeAnywhere.exe，保留同目录的配置、DLL、static 和 remote。此版本未签名。公开版本见 [GitHub Releases](https://github.com/WheaterW/VibeAnywhere/releases)。
 
 需要 Windows 10/11 x64、.NET Framework 4.8、Windows OpenSSH 客户端和 WebView2 Evergreen 运行时。
 

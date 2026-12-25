@@ -24,7 +24,7 @@ internal static class Tests {
         if(args.Last()=="fixture upload") {
             using(var memory=new MemoryStream()) {
                 Console.OpenStandardInput().CopyTo(memory);
-                if(!memory.ToArray().SequenceEqual(Remote.Frame()))throw new IOException("Invalid bootstrap framing");
+                if(!memory.ToArray().SequenceEqual(Remote.Frame()))throw new IOException("Invalid bootstrap framing, received "+memory.Length+" bytes, prefix "+BitConverter.ToString(memory.ToArray().Take(12).ToArray()));
             }
             Console.WriteLine("VIBE-ANYWHERE ok");return;
         }

@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · [Project](https://github.com/WheaterW/VibeAnywhere) · [Linux setup](https://github.com/WheaterW/VibeAnywhere/blob/master/docs/en/quickstart.md#manual)
 
-Extract the entire preview ZIP and launch windows/VibeAnywhere.exe. Keep the config, DLLs, static and remote directories beside it. This preview is unsigned. Find published builds on [GitHub Releases](https://github.com/WheaterW/VibeAnywhere/releases).
+Extract the entire ZIP and launch windows/VibeAnywhere.exe. Keep the config, DLLs, static and remote directories beside it. This preview is unsigned. Find published builds on [GitHub Releases](https://github.com/WheaterW/VibeAnywhere/releases).
 
 Requires Windows 10/11 x64, .NET Framework 4.8, Windows OpenSSH Client and the WebView2 Evergreen Runtime.
 
