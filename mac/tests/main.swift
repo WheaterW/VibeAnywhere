@@ -189,6 +189,18 @@ preferences.displayDefaults = WorkspaceDisplay()
 precondition(preferences.displayDefaults == WorkspaceDisplay())
 preferences.displayDefaults = nil
 precondition(preferences.displayDefaults == nil)
+preferences.saveSize("preview", value: 19)
+preferences.applyDisplay(WorkspaceDisplay(sizes: ["preview": 23, "chat": 21]))
+precondition(savedDefaults.displayDefaults?.sizes == ["preview": 19, "chat": 21])
+preferences.saveSize("preview", value: 99)
+preferences.applyDisplay(savedDefaults.displayDefaults!, only: "preview")
+precondition(preferences.currentDisplay(zoom: 100).sizes == ["preview": 19, "chat": 21])
+preferences.displayDefaults = preset
+preferences.saveSize("preview", value: 18)
+precondition(preferences.displayDefaults?.sizes["terminal"] == 13 && preferences.displayDefaults?.zoom == 120)
+preferences.saveSize("preview", value: nil)
+precondition(preferences.displayDefaults == preset)
+preferences.displayDefaults = nil
 typealias Zoom = WorkspaceDisplay.ZoomAction
 for key in ["+", "="] {
     precondition(Zoom.shortcut(key, shift: false)?.apply(to: 100, defaultZoom: 120) == 110)

@@ -36,7 +36,7 @@ The Mac and Windows clients can install the workspace service on the server, or 
 - **Check what was sent.** Follow queued and submitted messages in chat. Switch to the terminal for raw output, tool calls, and diffs.
 - **Inspect the results.** Edit Markdown, preview HTML and PDF files, upload files, or download a directory.
 
-[CLI features and Goal](docs/en/features.md#agents) · [Recovery and troubleshooting](docs/en/quickstart.md#troubleshooting) · [Architecture](docs/en/architecture.md)
+[CLI features and Goal](docs/en/features.md#agents) · [Recovery and troubleshooting](docs/en/quickstart.md#troubleshooting) · [Architecture](docs/en/architecture.md) · [Client roadmap](docs/en/roadmap.md)
 
 ## Contributing
 

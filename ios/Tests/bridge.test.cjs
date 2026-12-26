@@ -101,3 +101,13 @@ test("compact chat swipe ignores vertical scrolling and horizontal code blocks",
   }
   assert.equal(backs, 1);
 });
+
+test("receipt events checkpoint background tabs without polling DOM labels", async () => {
+  const {sandbox, handlers, timers, callbacks, sent, window} = fixture();
+  window.workspaceReceiptEvents = true;
+  await sandbox.installAnywhere({});
+  assert.equal(callbacks["session-queue-status"], undefined);
+  handlers["workspace-receipt"]();
+  timers.get(300)();
+  assert.equal(sent.at(-1).name, "workspaceCheckpoint");
+});

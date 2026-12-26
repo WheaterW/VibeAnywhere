@@ -142,7 +142,7 @@ import WebKit
             UserDefaults.standard.set(choice, forKey: "language")
             applyLanguage()
         case "set":
-            let settings = payload.filter { ["sizes", "draftLines", "hiddenAgents", "fileHost"].contains($0.key) }
+            let settings = payload.filter { ["sizes", "sizeDefaults", "draftLines", "hiddenAgents", "fileHost"].contains($0.key) }
             guard let data = try? JSONSerialization.data(withJSONObject: settings) else { return }
             UserDefaults.standard.set(String(decoding: data, as: UTF8.self), forKey: "display")
             for page in pages.values where page !== source {

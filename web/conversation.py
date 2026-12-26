@@ -158,6 +158,36 @@ def message(role, text, stamp, key, label=None):
     return entry
 
 
+def codex_message(role, text, stamp, key):
+    """Keep one native anchor per reply envelope, without exposing routing IDs."""
+    tag = "send_user_message_question_reply"
+    if role != "user" or not isinstance(text, str) or not text.strip().startswith(f"<{tag}>"):
+        return message(role, text, stamp, key)
+    raw = text.strip()
+    closing = f"</{tag}>"
+    if not raw.endswith(closing):
+        return message(role, text, stamp, key)
+    try:
+        rows = json.loads(raw[len(tag) + 2:-len(closing)])
+    except (ValueError, RecursionError):
+        return message(role, text, stamp, key)
+    if not isinstance(rows, list) or not rows:
+        return message(role, text, stamp, key)
+    pairs = []
+    for row in rows:
+        if not isinstance(row, dict) or not isinstance(row.get("question"), str):
+            return message(role, text, stamp, key)
+        answer = row.get("answer")
+        if isinstance(answer, list) and all(isinstance(x, str) for x in answer):
+            answer = "\n".join(answer)
+        if not isinstance(answer, str) or not answer.strip():
+            return message(role, text, stamp, key)
+        pairs.append({"question": row["question"].strip()[:60000], "answer": answer.strip()[:60000]})
+    entry = message(role, "\n\n".join(pair["answer"] for pair in pairs), stamp, key)
+    entry["answers"] = pairs
+    return entry
+
+
 def codex_internal_context(text):
     # Codex 0.179 injects goal/continuation prompts as user-role messages.
     # They are model context, not something the user typed.
@@ -469,7 +499,7 @@ def projected_message(item, stamp, key):
         text = text_of(item.get("content"), {"text"})
         if codex_internal_context(text):
             return None
-        return message("user", text, stamp, key)
+        return codex_message("user", text, stamp, key)
     if kind == "agentMessage":
         return message("assistant", item.get("text"), stamp, key)
     if kind == "plan":
@@ -503,8 +533,9 @@ def recent_codex_inputs(root, heads):
                         except ValueError:
                             continue
                         text = text_of(value.get("content"), {"text"}) if isinstance(value, dict) else ""
-                        if text:
-                            yield sid, first_line(text, 260)
+                        entry = codex_message("user", text, None, sid)
+                        if entry:
+                            yield sid, first_line(entry["text"], 260)
         except (OSError, sqlite3.Error):
             continue
 
@@ -640,18 +671,18 @@ def from_rollout(path, sid, limit, start=0, offset=0, *, tail_bytes=0):
             text = payload.get("message")
             if role == "user" and codex_internal_context(text):
                 continue
-            entry = message(role, text, stamp, key)
+            entry = codex_message(role, text, stamp, key)
             if entry:
                 if turn:
                     entry["turn"] = turn
-                mirrored[(role, turn, entry["text"])] += 1
-                records.append((entry, True))
+                mirrored[(role, turn, text if entry.get("answers") else entry["text"])] += 1
+                records.append((entry, True, text if entry.get("answers") else entry["text"]))
         elif item_type == "response_item" and record_type == "message" and payload.get("role") in ("user", "assistant"):
             text = text_of(payload.get("content"), {"input_text", "output_text", "text"})
             if text.startswith(("<environment_context>", "<user_instructions>", "# AGENTS.md instructions")) \
                     or codex_internal_context(text):
                 continue
-            entry = message(payload["role"], text, stamp, key)
+            entry = codex_message(payload["role"], text, stamp, key)
             if entry:
                 if turn:
                     entry["turn"] = turn
@@ -659,12 +690,12 @@ def from_rollout(path, sid, limit, start=0, offset=0, *, tail_bytes=0):
                 if entry["role"] == "assistant" and isinstance(ident, str) and ident:
                     entry["item_id"] = f"{sid}:{ident}"
                     identified[(entry["role"], turn, entry["text"])] += 1
-                records.append((entry, False))
+                records.append((entry, False, text if entry.get("answers") else entry["text"]))
     entries = []
     # Prefer copies with a native ID. Keep legacy user positions for anchors and forks.
     legacy_mirrors = mirrored - identified
-    for entry, event in records:
-        key = (entry["role"], entry.get("turn"), entry["text"])
+    for entry, event, identity in records:
+        key = (entry["role"], entry.get("turn"), identity)
         copies = identified if event else legacy_mirrors
         if "item_id" not in entry and copies[key]:
             copies[key] -= 1
@@ -1217,7 +1248,7 @@ def agy_with_pending_steps(entries, sid, db, version):
 
 def codex_preview(sid, revision, recent):
     receipts = [{"id": row["id"], "text": first_line(row["text"], 250), "time": row["time"]}
-                for row in recent if row["role"] == "user"]
+                for row in recent if row["role"] == "user" and not row.get("answers")]
     return {"id": sid, "revision": revision, "offset": 0, "end": len(recent), "total": len(recent),
             "messages": recent, "anchors": [], "receipts": receipts, "pending_full": True}
 
@@ -1391,7 +1422,8 @@ def history(codex, claude, kind, sid, args, *, agy=None, agy_load=None):
         else:
             entries = agy_full_text(entries, _agy_full(agy_load, sid, db_revision))
     anchors = [{"id": x["id"], "index": i, "text": first_line(x["text"], 250), "time": x["time"],
-                "turn": x.get("turn"), **({"queue_id": x["queue_id"]} if "queue_id" in x else {})}
+                "turn": x.get("turn"), **({"question_reply": True} if x.get("answers") else {}),
+                **({"queue_id": x["queue_id"]} if "queue_id" in x else {})}
                for i, x in enumerate(entries) if x["role"] == "user"]
     return {"id": sid, "revision": revision, "offset": start, "end": end, "total": total,
             "messages": entries[start:end], "anchors": anchors, "queued": queued, "goal": goal, "goals": goals,

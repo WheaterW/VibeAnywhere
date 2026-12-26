@@ -1,6 +1,6 @@
 {
   "name": "vibe-anywhere-web-assets",
-  "version": "0.2.0",
+  "version": "0.2.1-beta.1",
   "private": true,
   "dependencies": {
     "@xterm/addon-fit": "0.10.0",

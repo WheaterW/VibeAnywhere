@@ -1,0 +1,162 @@
+"use strict";
+
+// Only composer messages use the receipt protocol. Shell input, interactive
+// commands and individual terminal keys stay on the byte stream.
+const Delivery = {
+  samples: [], connections: [], streams: [],
+  sample(list) {
+    const timing = {};
+    list.push(timing);
+    if (list.length > 100) list.shift();
+    return {timing, origin: performance.now()};
+  },
+  mark(pending, stage) {
+    if (pending?.timing && !(stage in pending.timing)) {
+      pending.timing[stage] = Math.round(performance.now() - pending.origin);
+    }
+  },
+  start(view, pending, fromChat) {
+    const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, "0")).join("");
+    Object.assign(pending, this.sample(this.samples), {requestId: id, fromChat, stage: "sending"});
+    view.submission = pending;
+    this.changed();
+    view.lastDelivery = null;
+    updateConnectionControls();
+    // Use xterm's actual paste encoding, including its bracketed-paste mode.
+    let value = "";
+    view.capturePaste = data => { value += data; };
+    try { view.terminal.paste(pending.text); }
+    finally { view.capturePaste = null; }
+    const frame = JSON.stringify({type: "submit", phase: "paste", id, value});
+    if (!value || encoder.encode(frame).length > 500 * 1024) {
+      return failSubmission(uiText("输入过长或无法粘贴，未发送。"), view);
+    }
+    try { pending.socket.send(frame); }
+    catch { return failSubmission(uiText("终端已断开，命令未确认。"), view); }
+    view.receiptTimer = setTimeout(() => {
+      if (view.submission === pending && !pending.committed) this.uncertain(view);
+    }, 10000);
+  },
+  changed() {
+    window.dispatchEvent(new Event("workspace-receipt"));
+  },
+  uncertain(view) {
+    const pending = view.submission;
+    if (!pending) return;
+    clearTimeout(view.draftTimer);
+    clearTimeout(view.receiptTimer);
+    pending.waiting = true;
+    this.changed();
+    if (view === activeView) updateConnectionControls();
+  },
+  enter(view, pending) {
+    if (view.submission !== pending || pending.committed || pending.waiting) return;
+    const {session, socket: channel, requestId: id} = pending;
+    if (view.socket !== channel || channel.readyState !== WebSocket.OPEN || view.nativeLocked ||
+        session.token !== pending.token || (pending.id && session.id !== pending.id) ||
+        (pending.fromChat && requiresTerminalInput(view, session.kind))) return this.uncertain(view);
+    if (view.terminalWrites) {
+      view.draftTimer = setTimeout(() => this.enter(view, pending), 25);
+      return;
+    }
+    if (session.kind === "agy") {
+      pending.agyEcho = agySubmissionBaseline(view, pending.text) ?? pending.agyEcho;
+    }
+    try { channel.send(JSON.stringify({type: "submit", phase: "enter", id})); }
+    catch { return this.uncertain(view); }
+    this.mark(pending, "enter");
+    pending.committed = Date.now() + serverClockOffset;
+    this.changed();
+    Conversation.trackInput(pending.text, session);
+    if (view === activeView) updateConnectionControls();
+    clearTimeout(view.receiptTimer);
+    view.draftTimer = setTimeout(() => {
+      if (view.submission !== pending || view !== activeView || Conversation.session !== session) return;
+      if (session.kind === "codex") void Conversation.readCodexTail();
+      else void Conversation.readLatest();
+    }, 400);
+    view.receiptTimer = setTimeout(() => waitForSubmission(view, pending), 8000);
+  },
+  receive(view, data) {
+    let frame;
+    try { frame = JSON.parse(data); } catch { return; }
+    const pending = view.submission;
+    if (frame?.type !== "receipt" || !pending?.requestId || frame.id !== pending.requestId ||
+        pending.token !== pending.session.token) return;
+    const stage = frame.stage;
+    if (stage === "rejected" || stage === "busy") {
+      return failSubmission(uiText("未写入终端。请检查输入长度或其他设备的发送状态。"), view);
+    }
+    if (!["received", "pasted", "written"].includes(stage)) return this.uncertain(view);
+    if (pending.stage === "written" || (pending.stage === "pasted" && stage !== "written")) return;
+    this.mark(pending, stage);
+    pending.stage = stage;
+    this.changed();
+    if (stage === "pasted" && !pending.waiting && !pending.committed && view.socket === pending.socket) {
+      // Give the CLI its paste debounce interval, counting time already in transit.
+      clearTimeout(view.draftTimer);
+      view.draftTimer = setTimeout(() => this.enter(view, pending), Math.max(0, 350 - (performance.now() - pending.origin)));
+    }
+    if (view === activeView) updateConnectionControls();
+  },
+  connected(view) {
+    const pending = view.submission;
+    if (!pending?.waiting || pending.session.token !== pending.token) return;
+    if (pending.requestId) view.socket.send(JSON.stringify({type: "submit", phase: "check", id: pending.requestId}));
+    if (pending.committed) waitForSubmission(view, pending);
+  },
+  confirmed(view, pending, queued) {
+    this.mark(pending, queued ? "queued" : "confirmed");
+    view.lastDelivery = {pending: {committed: pending.committed, origin: pending.origin, timing: pending.timing},
+      queued, until: Date.now() + 2500};
+    clearTimeout(view.feedbackTimer);
+    view.feedbackTimer = setTimeout(() => {
+      view.lastDelivery = null;
+      if (view === activeView) updateConnectionControls();
+    }, 2500);
+  },
+  label(view) {
+    const pending = view.submission;
+    if (!pending) {
+      if (view.lastDelivery?.until > Date.now()) return view.lastDelivery.queued ? uiText("已排队") : uiText("已提交");
+      return "";
+    }
+    if (pending.waiting) return uiText("回执未确认，请核对终端");
+    if (pending.stage === "written") return uiText("已写入终端，等待回执");
+    if (pending.stage === "pasted") return uiText("已粘贴，待提交");
+    if (pending.stage === "received") return uiText("服务器已接收");
+    return uiText("发送中");
+  },
+  // A quiet connection can survive a network change as an open but unusable
+  // socket. Check liveness without sending bytes to the running CLI.
+  monitor(view, channel, onTimeout) {
+    view.lastFrame = performance.now();
+    clearInterval(view.pulse);
+    view.pulse = setInterval(() => {
+      if (view.socket !== channel || channel.readyState !== WebSocket.OPEN) return;
+      if (document.hidden) { view.probe = null; return; }
+      const now = performance.now();
+      if (view.probe && now - view.probe >= 12000 && now - view.probe < 30000) {
+        onTimeout();
+        channel.close();
+      } else if (now - view.lastFrame >= 12000 && (!view.probe || now - view.probe >= 30000)) {
+        channel.send(JSON.stringify({type: "ping"}));
+        view.probe = now;
+      }
+    }, 6000);
+  },
+};
+window.workspaceReceiptEvents = true;
+window.workspaceDeliveryStats = () => Delivery.samples.map(sample => ({...sample}));
+window.workspaceTimingStats = () => {
+  function summary(samples) {
+    const result = {};
+    for (const stage of new Set(samples.flatMap(s => Object.keys(s)))) {
+      const times = samples.map(s => s[stage]).filter(Number.isFinite).sort((a,b) => a-b);
+      const at = p => times[Math.ceil(times.length * p) - 1];
+      result[stage] = {count: times.length, median: at(.5), p95: at(.95)};
+    }
+    return result;
+  }
+  return {connection: summary(Delivery.connections), submission: summary(Delivery.samples), stream: summary(Delivery.streams)};
+};

@@ -100,10 +100,21 @@ const initialNativeDisplaySettings = (() => {
     return value && typeof value === "object" ? value : null;
   } catch { return null; }
 })();
+// Keep independently saved defaults separate from live changes broadcast to other tabs.
+let pinnedSizes = {};
+let receivedDisplay = false;
+function readSizeDefaults(payload) {
+  if (!payload?.sizeDefaults || typeof payload.sizeDefaults !== "object") return;
+  pinnedSizes = Object.fromEntries(Object.entries(displayChoices)
+    .filter(([key, choices]) => payload.sizeDefaults[key] === null ||
+      validDisplaySize(key, choices, payload.sizeDefaults[key]))
+    .map(([key]) => [key, payload.sizeDefaults[key]]));
+}
+readSizeDefaults(initialNativeDisplaySettings);
 if (initialNativeDisplaySettings?.sizes && typeof initialNativeDisplaySettings.sizes === "object") {
   displaySizes = {};
   for (const [module, choices] of Object.entries(displayChoices)) {
-    const size = initialNativeDisplaySettings.sizes[module];
+    const size = Object.hasOwn(pinnedSizes, module) ? pinnedSizes[module] : initialNativeDisplaySettings.sizes[module];
     if (validDisplaySize(module, choices, size)) displaySizes[module] = size;
   }
 }
@@ -204,6 +215,7 @@ function sendNativeDisplaySettings({seedLayout = false} = {}) {
   const send = nativeDisplayBridge();
   if (!send) return;
   const message = {action: "set", sizes: displaySizes, draftLines, fileHost: fileDefaultHost, hiddenAgents};
+  if (typeof pinnedSizes !== "undefined" && Object.keys(pinnedSizes).length) message.sizeDefaults = pinnedSizes;
   if (typeof displayClient !== "undefined" && (displayClient === "mac" || displayClient === "windows")) {
     message.layout = workspaceLayout;
     message.focusLayout = focusLayout;
@@ -527,7 +539,7 @@ function sessionCard(session) {
   path.title = session.cwd || "";
   select.append(context, titleLine, path);
   const previewText = hit?.text || session.last_input;
-  if (previewText && previewText !== title) {
+  if (previewText && previewText !== title && !previewText.startsWith("<send_user_message_question_reply>")) {
     const preview = element("span", "session-path session-preview", previewText);
     preview.title = previewText;
     select.append(preview);
@@ -1073,15 +1085,16 @@ function updateConnectionControls() {
   $("session-shortcuts").hidden = !attached;
   const queued = connected ? (current.kind === "codex" ? activeView.codexQueuedCount :
     current.kind === "claude" ? activeView.claudeQueuedCount : 0) : 0;
-  const awaiting = connected && activeView.submission?.committed;
+  const awaiting = attached && activeView.submission;
   const queueStatus = $("session-queue-status");
-  const sending = connected && activeView.submission;
-  queueStatus.hidden = !queued && !sending;
-  const progress = !sending ? "" : !awaiting ? uiText("发送中") : sending.waiting ? uiText("回执未确认，请核对终端") : uiText("等待回执");
+  const progress = attached && !shell ? Delivery.label(activeView) : "";
+  queueStatus.hidden = !queued && !progress;
   const queueLabel = [queued ? uiText("待提交 {0} 条", queued) : "", progress].filter(Boolean).join(" · ");
   if (queueStatus.textContent !== queueLabel) queueStatus.textContent = queueLabel;
   $("end-submission-wait").hidden = !awaiting || !activeView.submission.waiting;
   $("interrupt-session").disabled = !connected;
+  $("interrupt-session").hidden = false;
+  $("interrupt-session").textContent = "Ctrl+C";
   $("shortcut-model").textContent = current?.kind === "codex" ? uiText("模型 / 思考强度") : uiText("模型");
   $("shortcut-model").hidden = shell;
   $("shortcut-effort").hidden = !["claude", "agy"].includes(current?.kind);
@@ -1098,7 +1111,8 @@ function updateConnectionControls() {
   $("resume-current").textContent = current?.opening ? uiText("终端启动中…") : current?.token ? uiText("连接终端") : uiText("恢复并继续");
   $("resume-current").disabled = Boolean(current?.opening || (!current?.id && !current?.token));
   $("fork-current").hidden = !current?.id || current.kind === "agy";
-  $("send-message").disabled = !ready;
+  AgentControls.toolbar();
+  $("send-message").disabled = !ready || !!activeView.agentLock;
   $("send-message").textContent = shell ? uiText("运行") : uiText("发送");
   $("message").placeholder = shell ? uiText("输入 Shell 命令") :
     current?.kind === "agy" && !current.id ? uiText("发送首条消息，开始 AGY 会话") : uiText("输入消息，或输入 / 命令");
@@ -1149,7 +1163,9 @@ function inspectScreen() {
   const lines = terminalScreen();
   const footer = lines.join("\n").trimEnd().split("\n").slice(-12);
   const codexUpdateNow = state.current?.kind === "codex" && codexUpdatePrompt(lines);
-  Approval.update(codexUpdateNow ? null : readTerminalApproval(lines, state.current?.kind), lines);
+  const selecting = !codexUpdateNow && AgentControls.observe(lines);
+  Approval.update(codexUpdateNow || selecting ? null : readTerminalApproval(lines, state.current?.kind, terminal), lines);
+  if (Approval.current && AgentControls.current) AgentControls.close();
   if (state.current?.kind === "codex") {
     const warning = footer.join(" ").replace(/\s+/g, " ");
     setNativeLock(/conversation is open in another app/i.test(warning)
@@ -1848,7 +1864,7 @@ function connectInBackground(session) {
       view.terminal.open(view.screen);
       bindTerminalTextInput(view.terminal);
       TerminalClipboard.bind(view.terminal);
-      view.terminal.onData((data) => { if (state.current === session) inputBytes(data); });
+      view.terminal.onData((data) => { if (view.capturePaste) view.capturePaste(data); else if (state.current === session) inputBytes(data); });
       view.terminal.onBinary((data) => {
         if (state.current === session) inputBytes(Uint8Array.from(data, (c) => c.charCodeAt(0)));
       });
@@ -1908,6 +1924,7 @@ function displayMode(mode, focus = true) {
   $("latest-messages").hidden = full;
   $("view-conversation").setAttribute("aria-pressed", !full);
   $("view-terminal").setAttribute("aria-pressed", full);
+  AgentControls.toolbar();
   placeChatHeader();
   setAttention();
   usableHeight();
@@ -2070,8 +2087,11 @@ function recordTerminalRecovery(view) {
 
 function pendingReceipt(view, draft) {
   const pending = view.submission;
-  if (!pending?.committed || pending.text !== draft || pending.draftRevision !== view.draftRevision) return;
+  if (!pending?.committed && !pending?.requestId) return;
+  if (!pending.requestId && (pending.text !== draft || pending.draftRevision !== view.draftRevision)) return;
   return {token: pending.token, id: pending.id, started: pending.started, committed: pending.committed,
+    edited: pending.draftRevision !== view.draftRevision,
+    requestId: pending.requestId, stage: pending.stage, original: pending.text === draft ? undefined : pending.text,
     known: [...pending.known].slice(-128)};
 }
 
@@ -2128,10 +2148,10 @@ window.workspaceRestore = async (snapshot) => {
     const view = openSessions.get(restored);
     view.mode = mode || "chat";
     // Reconcile a pending Enter against history only. Never replay it on a fresh PTY.
-    if (receipt?.committed && draft && restored.attached && receipt.token === restored.token &&
+    if ((receipt?.committed || receipt?.requestId) && (receipt.original || draft) && restored.attached && receipt.token === restored.token &&
         (!receipt.id || receipt.id === restored.id) && Array.isArray(receipt.known)) {
-      view.submission = {...receipt, session: restored, text: draft, waiting: true,
-        known: new Set(receipt.known), draftRevision: view.draftRevision};
+      view.submission = {...receipt, session: restored, text: receipt.original || draft, waiting: true,
+        known: new Set(receipt.known), draftRevision: receipt.edited ? -1 : view.draftRevision};
       if (view === activeView) updateConnectionControls();
     }
     trackTerminalRecovery(restored, restoreStarted);
@@ -2248,6 +2268,11 @@ window.workspaceOpenFileFromNative = async (message) => {
 function stopSocket(session = state.current) {
   const view = openSessions.get(session);
   if (!view) return;
+  if (typeof AgentControls !== "undefined" && AgentControls.current?.view === view) AgentControls.close();
+  if (typeof AgentControls !== "undefined" && AgentControls.exiting?.view === view) AgentControls.finishExit();
+  view.agentModel = "";
+  view.agentInfo = null;
+  view.agentBusy = false;
   view.cancelGoal?.();
   clearTimeout(view.retryTimer);
   view.retryTimer = null;
@@ -2255,7 +2280,9 @@ function stopSocket(session = state.current) {
   view.firstFrameTimer = null;
   clearTimeout(view.draftTimer);
   clearTimeout(view.receiptTimer);
-  if (view.submission?.committed && view.submission.token === session.token) view.submission.waiting = true;
+  clearInterval(view.pulse);
+  view.probe = null;
+  if ((view.submission?.committed || view.submission?.requestId) && view.submission.token === session.token) view.submission.waiting = true;
   else view.submission = null;
   Object.assign(view, {slashInFlight: false, codexPromptReady: false,
     codexUpdate: false, codexSide: "", codexQueuedCount: 0, observedCodexId: null, terminalWrites: 0});
@@ -2284,6 +2311,7 @@ function connect(session = state.current) {
   const url = new URL("/api/pty/" + session.token, location.href);
   url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
   url.search = new URLSearchParams({host: session.host, cols: term.cols, rows: term.rows});
+  const opening = Delivery.sample(Delivery.connections);
   const connection = new WebSocket(url);
   view.socket = connection;
   let firstOutput = null;
@@ -2300,19 +2328,27 @@ function connect(session = state.current) {
   }
   connection.binaryType = "arraybuffer";
   connection.onopen = () => {
-    if (view.socket !== connection || state.current !== session) return;
+    if (view.socket !== connection) return;
+    Delivery.mark(opening, "socket");
+    Delivery.monitor(view, connection, () => terminalSocketClosed(session, view, connection, 1006, firstOutput));
+    if (state.current !== session) return;
     updateConnectionControls();
     dimensions();
   };
   connection.onmessage = (event) => {
     if (view.socket !== connection) return;
+    view.lastFrame = performance.now();
+    view.probe = null;
+    if (typeof event.data === "string") return Delivery.receive(view, event.data);
     if (firstOutput === null) {
       firstOutput = Date.now();
+      Delivery.mark(opening, "terminal");
       clearTimeout(view.firstFrameTimer);
       view.firstFrameTimer = null;
       if (state.current === session) updateConnectionControls();
       recordTerminalRecovery(view);
       term.reset();
+      Delivery.connected(view);
       const starting = waitingForCodex(session, view) ? uiText("Codex 启动中") :
         waitingForAgy(session, view) ? uiText("AGY 启动中") : "";
       showConnectionStatus(session, view.nativeLocked ? uiText("会话占用") : starting || uiText("已连接"),
@@ -2326,7 +2362,12 @@ function connect(session = state.current) {
     view.terminalWrites++;
     term.write(new Uint8Array(event.data), () => {
       if (view.socket !== connection) return;
-      if (--view.terminalWrites !== 0) return;
+      if (--view.terminalWrites !== 0) {
+        // A continuous PTY stream need not drain before the next paint.
+        // Control keys and receipts still require a fully parsed screen.
+        if (state.current === session && session.kind !== "shell") Conversation.observeTerminal?.(session, view);
+        return;
+      }
       if (state.current === session) inspectScreen();
       else if (session.kind === "codex" && view.submission) inspectCodexSubmission(view);
       else if (session.kind === "agy" && view.submission) inspectAgySubmission(view);
@@ -2339,6 +2380,11 @@ function terminalSocketClosed(session, view, connection, code, firstOutput) {
   if (view.socket !== connection) return;
   if (view.firstFrameTimer) clearTimeout(view.firstFrameTimer);
   view.firstFrameTimer = null;
+  if (view.pulse) clearInterval(view.pulse);
+  if (typeof AgentControls !== "undefined" && AgentControls.current?.view === view) AgentControls.close();
+  if (typeof AgentControls !== "undefined" && AgentControls.exiting?.view === view) AgentControls.finishExit();
+  view.probe = null;
+  if (view.submission) Delivery.uncertain(view);
   if (code === 4004) {
     disconnectSession(true, session);
     if (session.host === state.host) loadCatalog(false, true);
@@ -2398,6 +2444,7 @@ function clearSubmission(view) {
   clearTimeout(view.draftTimer);
   clearTimeout(view.receiptTimer);
   view.submission = null;
+  if (typeof Delivery !== "undefined") Delivery.changed();
 }
 
 function failSubmission(reason, view = activeView) {
@@ -2408,7 +2455,8 @@ function failSubmission(reason, view = activeView) {
   } else view.sendNotice = reason;
 }
 
-function settleSubmission(view, pending) {
+function settleSubmission(view, pending, queued = false) {
+  if (pending.requestId) Delivery.confirmed(view, pending, queued);
   clearSubmission(view);
   view.sendNotice = null;
   const sameDraft = pending.draftRevision === view.draftRevision;
@@ -2438,7 +2486,7 @@ function inspectCodexSubmission(view, lines = terminalScreen(view.terminal)) {
   if (!queued && (!frame ||
       !terminalMessageMatches(frame.messages.slice(-1), pending.text) ||
       terminalMessageMatches(frame.messages, pending.text) <= pending.submittedBefore)) return;
-  settleSubmission(view, pending);
+  settleSubmission(view, pending, queued);
   if (view !== activeView) return;
   if (queued) notice(uiText("已排队，Codex 会在下一个工具调用后提交。"));
   else if (frame?.compacting) notice(uiText("已提交，Codex 正在压缩上下文。"));
@@ -2474,23 +2522,26 @@ function confirmSubmission(history, view = activeView, session = state.current) 
   const expected = normalize(pending.text);
   const characters = Array.from(expected);
   const preview = characters.slice(0, 250).join("");
-  const earliest = (session.kind === "agy" ? pending.started : pending.committed) - 1000;
+  const earliest = (session.kind === "agy" ? pending.started : pending.committed) - (pending.requestId ? 0 : 1000);
   const matches = entry => {
-    if (pending.known.has(entry.id) || (entry.queue_id && pending.known.has(entry.queue_id)) ||
+    if (entry.question_reply || pending.known.has(entry.id) || (entry.queue_id && pending.known.has(entry.queue_id)) ||
         !(new Date(entry.time).getTime() >= earliest) || entry.text !== preview) return false;
     // The preview is a search hint. A long receipt needs the full user message.
     const body = entry.body ?? history.messages?.find(row => row.role === "user" && row.id === entry.id)?.text;
     return typeof body === "string" ? normalize(body) === expected : characters.length < 250;
   };
-  if ((history.anchors || []).some(matches) || (history.receipts || []).some(matches)) settleSubmission(view, pending);
-  else if (queued.some(matches)) {
-    settleSubmission(view, pending);
+  const submitted = history.anchors?.find(matches) || history.receipts?.find(matches);
+  const hit = submitted || queued.find(matches);
+  if (!hit) return;
+  view.recentReceipts = [...(view.recentReceipts || []), hit.id, hit.queue_id].filter(Boolean).slice(-128);
+  settleSubmission(view, pending, !submitted);
+  if (!submitted) {
     if (view === activeView) notice(uiText("已排队，Claude 会在当前处理允许时提交。"));
   }
 }
 
 function waitForSubmission(view, pending) {
-  if (view.submission !== pending) return;
+  if (view.submission !== pending || !pending.committed) return;
   const {kind, id, host} = pending.session;
   if (view.socket?.readyState === WebSocket.OPEN) {
     if (kind === "codex") inspectCodexSubmission(view);
@@ -2511,7 +2562,7 @@ function requiresTerminalInput(view, kind) {
   if (view === activeView) return view.terminalAttention || Boolean(Approval.current) || Approval.controlsOpen;
   const lines = terminalScreen(view.terminal);
   return view.terminalTitleAttention || terminalPromptNeedsAttention(lines.slice(-22))
-    || Boolean(readTerminalApproval(lines, kind));
+    || Boolean(readTerminalApproval(lines, kind, view.terminal));
 }
 
 function closeSession(session) {
@@ -2969,7 +3020,6 @@ $("rename-form").addEventListener("submit", renameSession);
 $("rename-input").addEventListener("input", (event) => event.target.setCustomValidity(""));
 // Native navigation delegates open external links in the system browser.
 if (nativeClient) {
-  $("project-author").removeAttribute("target");
   $("logout-web").remove();
 } else {
   $("logout-web").hidden = false;
@@ -3083,12 +3133,13 @@ $("fork-current").addEventListener("click", () => {
   if (state.current?.id) start(state.current.kind, "fork", state.current);
 });
 $("interrupt-session").addEventListener("click", interruptSession);
-$("shortcut-model").addEventListener("click", () => runSessionShortcut("model"));
-$("shortcut-effort").addEventListener("click", () => runSessionShortcut("effort"));
-$("shortcut-usage").addEventListener("click", () => {
-  const command = usageCommands.get(state.current?.kind);
-  if (command) runSessionShortcut(command, "terminal");
-});
+$("agent-more").addEventListener("click", () => AgentControls.open("more"));
+$("agent-close").addEventListener("click", () => AgentControls.close(true));
+$("agent-dialog").addEventListener("cancel", event => { event.preventDefault(); AgentControls.close(true); });
+$("agent-dialog").addEventListener("close", () => { if (!$("agent-dialog").open) AgentControls.close(); });
+$("shortcut-model").addEventListener("click", () => AgentControls.open("model"));
+$("shortcut-effort").addEventListener("click", () => AgentControls.open("model"));
+$("shortcut-usage").addEventListener("click", () => AgentControls.open("usage"));
 $("shortcut-agy-fork").addEventListener("click", () => runSessionShortcut("fork"));
 $("shortcut-fast").addEventListener("click", () => runSessionShortcut("fast"));
 $("shortcut-goal").addEventListener("click", () => {
@@ -3225,7 +3276,7 @@ $("composer").addEventListener("submit", (event) => {
     notice(uiText("AGY 正在启动，输入已保留。"));
     return;
   }
-  if (activeView.submission || activeView.slashInFlight) return;
+  if (activeView.submission || activeView.slashInFlight || activeView.agentLock) return;
   if (activeView.nativeLocked) {
     displayMode("command");
     return;
@@ -3266,7 +3317,7 @@ $("composer").addEventListener("submit", (event) => {
     return;
   }
   const slash = text.trimStart().startsWith("/") && !text.includes("\n");
-  if (fromChat && (activeView.terminalAttention || Approval.controlsOpen)) {
+  if (fromChat && (activeView.terminalAttention || Approval.current || Approval.controlsOpen || agentMenu(terminalScreen()))) {
     if (!Approval.current && !Approval.controlsOpen) Approval.toggleControls(true);
     notice(uiText("请先处理当前请求，输入已保留。"));
     return;
@@ -3289,28 +3340,8 @@ $("composer").addEventListener("submit", (event) => {
       const frame = codexSubmissionFrame(view.terminal, lines);
       pending.submittedBefore = frame ? terminalMessageMatches(frame.messages, text) : null;
     } else if (pending.session.kind === "agy") pending.agyEcho = agySubmissionBaseline(view, text);
-    view.submission = pending;
-    updateConnectionControls();
-    terminal.paste(text);
-    view.draftTimer = setTimeout(() => {
-      if (view.socket !== connection || pending !== view.submission) return;
-      if (pending.session.kind === "agy" && !view.terminalWrites) {
-        pending.agyEcho = agySubmissionBaseline(view, text) ?? pending.agyEcho;
-      }
-      if (view.nativeLocked || (fromChat && requiresTerminalInput(view, pending.session.kind)) || !inputBytes("\r", view)) {
-        failSubmission(uiText("终端需要处理，未确认发送。原文已保留。"), view);
-        return;
-      }
-      pending.committed = Date.now() + serverClockOffset;
-      if (view === activeView) updateConnectionControls();
-      Conversation.trackInput(text, pending.session);
-      view.draftTimer = setTimeout(() => {
-        if (view.submission !== pending || view !== activeView || Conversation.session !== pending.session) return;
-        if (pending.session.kind === "codex") void Conversation.readCodexTail();
-        else void Conversation.readLatest();
-      }, 400);
-      view.receiptTimer = setTimeout(() => waitForSubmission(view, pending), 18000);
-    }, 350);
+    for (const key of view.recentReceipts || []) pending.known.add(key);
+    Delivery.start(view, pending, fromChat);
     return;
   }
   message.value = "";
@@ -3455,6 +3486,9 @@ function applyDisplaySize(module) {
   const size = displaySizes[module];
   if (widthRanges[module]) displayOptions(module, displayChoices[module]);
   else $("size-" + module).value = size ?? "";
+  if (module === "base") {
+    for (const name of Object.keys(displayChoices)) refreshSizeButtons(name);
+  } else refreshSizeButtons(module);
   if (module === "error-notice") return;
   if (module === "terminal") {
     fitTerminalFont();
@@ -3494,8 +3528,11 @@ window.workspaceApplyDisplaySettings = (message) => {
   }
   if (!payload || typeof payload !== "object") return false;
   if (payload.sizes && typeof payload.sizes === "object") {
+    if (payload.sizeDefaults) readSizeDefaults(payload);
+    const sizes = payload.sizeDefaults && !receivedDisplay ? {...payload.sizes, ...pinnedSizes} : payload.sizes;
+    if (typeof receivedDisplay !== "undefined") receivedDisplay = true;
     for (const [module, choices] of Object.entries(displayChoices)) {
-      if (validDisplaySize(module, choices, payload.sizes[module])) displaySizes[module] = payload.sizes[module];
+      if (validDisplaySize(module, choices, sizes[module])) displaySizes[module] = sizes[module];
       else delete displaySizes[module];
     }
     displayRevision++;
@@ -3537,16 +3574,18 @@ async function restoreDisplaySizes() {
   }
 }
 
+function inheritedSize(module) {
+  return {
+    "chat-width": focusLayout ? 0 : 880, "sidebar-width": Math.round(23.5 * currentDefaultFontSize()),
+    "table-column": 112, terminal: defaultTerminalFontSize(), pdf: 100,
+    "error-notice": defaultErrorNoticeSeconds, base: defaultBaseFontSize,
+  }[module] ?? currentDefaultFontSize();
+}
+
 function displayDefaultLabel(module) {
-  const value = {
-    "chat-width": focusLayout ? uiText("铺满可用宽度") : "880 px",
-    "sidebar-width": Math.round(23.5 * currentDefaultFontSize()) + " px",
-    "table-column": "112 px",
-    terminal: defaultTerminalFontSize() + " px",
-    pdf: "100%",
-    "error-notice": defaultErrorNoticeSeconds + uiText(" 秒"),
-    base: defaultBaseFontSize + " px",
-  }[module] ?? (currentDefaultFontSize() + " px");
+  const size = inheritedSize(module);
+  const value = size === 0 ? uiText("铺满可用宽度") :
+    size + (module === "pdf" ? "%" : module === "error-notice" ? uiText(" 秒") : " px");
   return uiText("默认（{0}）", value);
 }
 
@@ -3592,7 +3631,10 @@ function refreshWorkspaceLanguage() {
   date = uiDate();
   const proxyHost = $("proxy-host").dataset.host;
   if (proxyHost) $("proxy-host").textContent = hostLabel(proxyHost) + uiText(" · 当前服务器账号的所有设备共享");
-  for (const [module, choices] of Object.entries(displayChoices)) displayOptions(module, choices);
+  for (const [module, choices] of Object.entries(displayChoices)) {
+    displayOptions(module, choices);
+    refreshSizeButtons(module);
+  }
   renderFileHostChoices();
   if (!state.path) {
     $("folder-label").textContent = uiText("全部目录");
@@ -3754,6 +3796,7 @@ function initWidthGrips() {
 }
 
 function commitDisplaySize(module, size) {
+  receivedDisplay = true;
   if (size === null) delete displaySizes[module];
   else displaySizes[module] = size;
   displayRevision++;
@@ -3773,9 +3816,86 @@ function commitDisplaySize(module, size) {
   }
 }
 
+function adjacentSize(module, direction) {
+  const current = displaySizes[module] ?? inheritedSize(module);
+  const width = module === "chat-width";
+  const rank = value => width && value === 0 ? Infinity : value;
+  const steps = displayChoices[module];
+  return direction > 0 ? steps.find(value => rank(value) > rank(current)) :
+    [...steps].reverse().find(value => rank(value) < rank(current));
+}
+
+function refreshSizeButtons(module) {
+  const row = $("size-" + module)?.closest(".size-controls");
+  if (!row) return;
+  const label = row.querySelector("select").labels[0].textContent;
+  for (const control of row.querySelectorAll("button")) {
+    const step = Number(control.dataset.step);
+    if (step) control.disabled = adjacentSize(module, step) == null;
+    const title = uiText(control.dataset.action);
+    control.title = title;
+    control.setAttribute("aria-label", label + " · " + title);
+    if (!step && !control.dataset.restore) control.textContent = title;
+  }
+}
+
+function sizePreset(module, save) {
+  const bridge = nativeDisplayBridge();
+  const key = "bridge-default-" + module;
+  const size = displaySizes[module] ?? null;
+  if (displayClient === "mac" && bridge && module !== "error-notice") {
+    bridge(JSON.stringify({action: save ? "saveSize" : "restoreSize", module, size}));
+  } else if (save) {
+    if (bridge) {
+      receivedDisplay = true;
+      pinnedSizes[module] = size;
+      sendNativeDisplaySettings();
+    } else remember(key, size ?? "inherit");
+  } else {
+    const value = bridge ? pinnedSizes[module] : stored(key, null);
+    commitDisplaySize(module, validDisplaySize(module, displayChoices[module], value) ? value : null);
+  }
+}
+
+function bindSizeButtons(module, select) {
+  const row = element("div", "size-controls " + select.className);
+  row.dataset.scope = select.dataset.scope;
+  select.before(row);
+  function step(symbol, direction, action) {
+    const control = button(symbol, "secondary", () => {
+      const value = adjacentSize(module, direction);
+      if (value != null) commitDisplaySize(module, value);
+    });
+    control.dataset.step = direction;
+    control.dataset.action = action;
+    return control;
+  }
+  const save = button("", "text-button size-save", () => {
+    sizePreset(module, true);
+    save.textContent = uiText("已保存");
+    save.classList.add("saved");
+    clearTimeout(save.feedback);
+    save.feedback = setTimeout(() => {
+      save.classList.remove("saved");
+      refreshSizeButtons(module);
+    }, 1200);
+  });
+  save.dataset.action = "设为默认";
+  const reset = button("↺", "bare", () => sizePreset(module, false));
+  reset.dataset.restore = "true";
+  reset.dataset.action = "恢复此项默认值";
+  row.append(step("−", -1, "减小"), select, step("+", 1, "增大"), save, reset);
+}
+
 for (const [module, choices] of Object.entries(displayChoices)) {
   const select = $("size-" + module);
   if (!validDisplaySize(module, choices, displaySizes[module])) delete displaySizes[module];
+  bindSizeButtons(module, select);
+  if (!nativeDisplayBridge()) {
+    const saved = stored("bridge-default-" + module, undefined);
+    if (saved === "inherit") delete displaySizes[module];
+    else if (validDisplaySize(module, choices, saved)) displaySizes[module] = saved;
+  }
   if (!widthRanges[module]) displayOptions(module, choices);
   applyDisplaySize(module);
   select.addEventListener("change", () => commitDisplaySize(module, select.value ? Number(select.value) : null));

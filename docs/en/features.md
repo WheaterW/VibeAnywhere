@@ -31,9 +31,22 @@ Direct access over the internet requires SSH login through the server’s public
 | Claude Code | Submit native `/goal` or clear with `/goal clear` | Model, reasoning effort, usage, Fast, history forks |
 | AGY | No dedicated Goal button | Model, reasoning effort, usage, native `/fork` |
 
+**Chat toolbar in development builds** (unreleased)
+
+- Click the model name and choose **Choose model**. Select an option from the running CLI and click **Confirm selection**. If a second menu appears, confirm the reasoning level too. Check the returned session state. Use **Open terminal** for approvals, unknown menus or timeouts.
+- **Usage** shows available account limits, reset times and recent context usage separately. Codex checks the service that owns the session and labels historical values. Only **Query CLI** sends a usage command. Available fields vary by agent.
+- The model panel includes Fast when supported. **•••** contains My inputs, Goal and Fork. Rich text appears as the CLI prints it. The saved transcript supplies the final formatting.
+- Viewing model and usage information sends no keystrokes. After you explicitly open a CLI menu, closing the panel dismisses only recognized menus opened by that panel. Choose **Open terminal** to keep the menu open.
+- For a queued Codex question, click **Answer questions**, select an option and confirm. Claude Code supports single choice, multiple choice and answer review. When offered, **Edit queued messages** recalls the queue into the CLI. Edit the text, insert it, check the prompt and press Enter to send. Claude Code may combine several messages. Use **Prompt controls** if the full text cannot be verified.
+- Chat shows readable Codex question replies and inert automation placeholders. Terminal retains the original output.
+
 Availability depends on the remote CLI version, login state, and account. **Display & input → Visible agents** lets you hide individual launch and filter buttons. Existing sessions remain available under **All**.
 
 For example, select Goal and enter “Fix the pagination test, run it, and explain the result.” In Claude Code, resolve pending approvals and clear the terminal input first. The workspace checks the full command echo before sending Enter. If confirmation fails, inspect the terminal input. The goal text is retained. Check the CLI response to confirm activation.
+
+**Display defaults**
+
+In **Display & input**, use − and + or pick a size from the list. Click **Set default** to save only that font size, width or PDF zoom. Click ↺ to restore it. Select and save the first list item to follow the inherited size again.
 
 <a id="agent-settings"></a>
 ## Configure agents on the server
@@ -79,6 +92,8 @@ If you already have a wrapper, enter its name and choose **Use server environmen
 | Unconfirmed. Check Terminal | The workspace cannot verify receipt yet | Check Terminal and history before retrying |
 
 **Stop waiting** keeps your draft. Reconnecting does not resend it. Two intentional submissions can have identical text.
+
+Development builds also distinguish server receipt, paste and Enter for ordinary messages. The workspace checks terminal echoes or history before marking them queued or submitted. The service retains request IDs per session in memory for up to 15 minutes. Reconnecting only checks status. Check for text already in the CLI input before pasting again.
 
 ## Files and reports
 

@@ -138,6 +138,12 @@ struct WorkspacePreferences {
         get {
             guard let saved = defaults.dictionary(forKey: displayDefaultsKey),
                   let sizes = saved["sizes"] as? [String: Int], let zoom = saved["zoom"] as? Int else { return nil }
+            // Until the first full preset, unpinned fields still remember their last value.
+            if let pinned = saved["pinned"] as? [String] {
+                var live = currentDisplay(zoom: zoom).sizes
+                for field in pinned { live[field] = sizes[field] }
+                return WorkspaceDisplay(sizes: live, zoom: zoom)
+            }
             return WorkspaceDisplay(sizes: sizes, zoom: zoom)
         }
         nonmutating set {
@@ -146,12 +152,27 @@ struct WorkspacePreferences {
         }
     }
 
+    func saveSize(_ key: String, value: Int?) {
+        guard WorkspaceDisplay.fields.contains(where: { $0.key == key }) else { return }
+        if let value, WorkspaceDisplay(sizes: [key: value]).sizes[key] == nil { return }
+        let stored = defaults.dictionary(forKey: displayDefaultsKey)
+        var sizes = stored?["sizes"] as? [String: Int] ?? [:]
+        sizes[key] = value
+        var payload: [String: Any] = ["sizes": sizes, "zoom": displayDefaults?.zoom ?? 100]
+        if stored == nil || stored?["pinned"] != nil {
+            var pinned = Set(stored?["pinned"] as? [String] ?? [])
+            pinned.insert(key)
+            payload["pinned"] = Array(pinned)
+        }
+        defaults.set(payload, forKey: displayDefaultsKey)
+    }
+
     @discardableResult
-    func applyDisplay(_ display: WorkspaceDisplay, previewOnly: Bool = false) -> String? {
+    func applyDisplay(_ display: WorkspaceDisplay, previewOnly: Bool = false, only: String? = nil) -> String? {
         var payload = displayPayload
         var sizes = payload["sizes"] as? [String: Any] ?? [:]
         for (key, _) in WorkspaceDisplay.fields where !previewOnly || key == "preview" || key == "pdf" {
-            sizes[key] = display.sizes[key]
+            if only == nil || only == key { sizes[key] = display.sizes[key] }
         }
         payload["sizes"] = sizes
         payload["action"] = "set"

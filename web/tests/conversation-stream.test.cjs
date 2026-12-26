@@ -637,3 +637,67 @@ test("two identical Codex turns less than a second apart use separate indexed ro
   chat.page.messages.push({...first, id: "indexed:2", time: 10180});
   assert.deepEqual(Array.from(chat.displayedMessages(), m => m.id), ["indexed:1", "indexed:2"]);
 });
+
+test("Codex may hide Working before the very first paragraph and between subsequent chunks", () => {
+  let paint;
+  const session = {attached: true, kind: "codex"};
+  const view = {socket: {readyState: 1}};
+  const {Conversation: chat} = setup({state: {current: session}, activeView: view, WebSocket: {OPEN: 1},
+    Approval: {}, requestAnimationFrame(fn) {paint = fn; return 1;}, setTimeout() {return 1;}});
+  chat.session = session;
+  const seen = [];
+  chat.scheduleLiveReply = () => seen.push(chat.liveReply.text);
+  function update(...lines) {
+    view.terminal = terminal([...lines, "› Explain this codebase", "  session · model"]);
+    chat.observeTerminal(session, view);
+    paint();
+  }
+  update("• previous message");
+  update("› demo", "◦ Working (1s • esc to", "  interrupt)");
+  update("› demo", "• first **paragraph**");
+  update("› demo", "• first **paragraph**", "", "  ## Title");
+  update("› demo", "• first **paragraph**", "", "  ## Title", "", "  - list");
+  update("› demo", "• first **paragraph**");
+  update("• Edited notes.md (+1 -1)");
+  assert.deepEqual(seen, ["first **paragraph**", "first **paragraph**\n\n## Title",
+    "first **paragraph**\n\n## Title\n\n- list"]);
+});
+
+test("an open code fence stays a text node as the streamed block grows", {skip: !existsSync(markedPath)}, () => {
+  const {Marked} = vm.runInNewContext(readFileSync(markedPath, "utf8") + "\nmarked");
+  const marked = new Marked();
+  const {Conversation: chat} = setup({markdown: marked, Node: {ELEMENT_NODE: 1}});
+  const code = {textContent: "one\n"};
+  const block = {nodeType: 1, matches: selector => selector === ".code-block", querySelector: () => code};
+  const card = {body: {childNodes: [block], firstChild: block}, blocks: [{nodes: [block], source: "~~~js\none\n"}]};
+  chat.renderReply(card, "~~~js\none\n<img src=x onerror=bad>", true);
+  assert.equal(code.textContent, "one\n<img src=x onerror=bad>\n");
+  assert.equal(card.blocks[0].nodes[0], block);
+});
+
+test("a full busy frame and first text coalesced into one animation frame still render", () => {
+  let paint;
+  const session = {attached: true, kind: "codex"};
+  const view = {socket: {readyState: 1}, agentBusy: true, terminal: terminal(["◦ Working (1s • esc to interrupt)", "›"])};
+  const {Conversation: chat} = setup({state: {current: session}, activeView: view, WebSocket: {OPEN: 1},
+    Approval: {}, requestAnimationFrame(fn) {paint = fn; return 1;}, setTimeout() {return 1;}});
+  chat.session = session;
+  chat.scheduleLiveReply = () => {};
+  chat.observeTerminal(session, view);
+  view.agentBusy = false;
+  view.terminal = terminal(["• first line", "›"]);
+  chat.observeTerminal(session, view);
+  paint();
+  assert.equal(chat.liveReply.text, "first line");
+});
+
+test("automation display payloads remain inert, preserve code, and never flash partial IDs", () => {
+  const render = vm.runInNewContext(source + "\ncodexDisplayText");
+  const marker = '\ue200genui\ue202{"display_automation":{"automation_id":"Automation_test"}}\ue201';
+  for (let i=1; i<marker.length; i++) assert.equal(render("demo "+marker.slice(0,i), true), "demo ");
+  assert.equal(render("demo\n"+marker+"\n"+marker,false), "demo\n〔自动化任务〕\n〔自动化任务〕");
+  const code = "~~~\n"+marker+"\n~~~";
+  assert.equal(render(code,false),code);
+  assert.equal(render("genui {}",false),"genui {}");
+  assert.equal(render(marker.replace("display_automation","literal"),false),marker.replace("display_automation","literal"));
+});

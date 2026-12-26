@@ -35,8 +35,6 @@ struct SettingsPanel: View {
                     } label: {
                         LabeledContent(l("About Vibe Anywhere"), value: AboutPanel.version)
                     }
-                } footer: {
-                    AboutPanel.credit
                 }
             }
             .navigationTitle(l("Settings")).navigationBarTitleDisplayMode(.inline)
@@ -65,7 +63,6 @@ private struct AboutPanel: View {
                     Text(Self.version).foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity).padding(.vertical)
-                Link(l("Created by WheaterW"), destination: Self.author)
             }
             Section {
                 Link("GitHub", destination: Self.project)

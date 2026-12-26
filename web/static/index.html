@@ -24,6 +24,8 @@
   <script defer src="/static/approval.js"></script>
   <script defer src="/static/terminal-history.js"></script>
   <script defer src="/static/trash.js"></script>
+  <script defer src="/static/delivery.js"></script>
+  <script defer src="/static/agent-controls.js"></script>
   <script defer src="/static/app.js"></script>
 </head>
 <body>
@@ -212,9 +214,11 @@
         </div>
         <div id="chat-pane" class="chat-pane">
           <section id="approval" class="approval" aria-label="当前交互" hidden>
+            <div class="approval-actions" id="approval-hints" hidden></div>
             <div id="approval-menu" hidden>
               <div class="approval-heading"><h2 id="approval-title"></h2><span id="approval-state" role="status"></span></div>
               <pre id="approval-preview" tabindex="0"></pre>
+              <div class="approval-actions" id="question-actions"></div>
               <div id="approval-options" class="approval-options"></div>
               <div class="approval-actions">
                 <button id="approval-details" class="text-button" type="button" hidden>查看完整内容</button>
@@ -230,7 +234,16 @@
                 <button type="button" data-approval-key="Esc">Esc</button><button type="button" data-approval-key="Tab">Tab</button>
                 <button type="button" data-approval-key="Up" aria-label="上">↑</button><button type="button" data-approval-key="Down" aria-label="下">↓</button>
                 <button type="button" data-approval-key="Left" aria-label="左">←</button><button type="button" data-approval-key="Right" aria-label="右">→</button>
+                <button type="button" data-approval-key="Backspace">⌫</button><button type="button" data-approval-key="BackTab">⇧ Tab</button>
                 <button type="button" data-approval-key="Space">空格</button><button type="button" data-approval-key="Enter">回车</button>
+              </div>
+              <div id="approval-edit" hidden>
+                <label for="approval-edit-text">编辑取回的内容，填入后按回车发送</label>
+                <textarea id="approval-edit-text" rows="3"></textarea>
+                <div class="approval-actions">
+                  <button id="approval-edit-apply" type="button" class="secondary">填入</button>
+                  <button id="approval-edit-manual" type="button" class="text-button">使用操作键</button>
+                </div>
               </div>
               <form id="approval-reply" class="control-row">
                 <textarea id="approval-input" rows="1" placeholder="输入给当前提示的文字" aria-label="输入给当前提示的文字"></textarea>
@@ -304,6 +317,7 @@
               <button id="terminal-side-return" class="quiet" type="button" title="关闭 Codex 侧聊并返回主会话" hidden>BTW 侧聊 · 返回主会话</button>
               <span id="session-queue-status" class="session-queue-status" role="status" hidden></span>
               <button id="end-submission-wait" class="quiet" type="button" title="结束回执等待并保留草稿" hidden>结束等待</button>
+              <span id="agent-running" class="session-queue-status" role="status" hidden>执行中</span>
               <button id="interrupt-session" class="quiet" type="button" title="发送 Ctrl+C 到当前终端">Ctrl+C</button>
               <button id="shortcut-model" class="quiet" type="button">模型</button>
               <button id="shortcut-effort" class="quiet" type="button">思考强度</button>
@@ -311,6 +325,7 @@
               <button id="shortcut-agy-fork" class="quiet" type="button" title="调用 AGY 原生 /fork" hidden>Fork</button>
               <button id="shortcut-fast" class="quiet" type="button" title="调用原生 Fast 模式切换">Fast</button>
               <button id="shortcut-goal" class="quiet" type="button" title="设置 Codex 目标" hidden>Goal</button>
+              <button id="agent-more" class="quiet" type="button" hidden aria-haspopup="dialog" aria-label="更多操作">•••</button>
             </div>
             <div id="history-actions" class="history-actions" hidden>
               <button id="resume-current" class="primary" type="button">恢复并继续</button>
@@ -404,7 +419,6 @@
       </div>
       <p id="display-settings-error" class="error" role="status"></p>
       <button id="logout-web" class="text-button" type="button" hidden>退出网页登录</button>
-      <footer class="project-credit">© 2026 <a id="project-author" href="https://github.com/WheaterW" rel="noopener noreferrer" target="_blank">WheaterW</a> &amp; contributors</footer>
     </div>
   </dialog>
   <dialog id="terminal-copy-dialog" aria-labelledby="terminal-copy-title">
@@ -608,6 +622,13 @@
         <button id="rename-submit" class="primary" type="submit">保存</button>
       </div>
     </form>
+  </dialog>
+  <dialog id="agent-dialog" aria-labelledby="agent-heading">
+    <div class="dialog-heading">
+      <h2 id="agent-heading"></h2>
+      <button id="agent-close" class="icon-button bare" type="button" aria-label="关闭"><svg><use href="#i-close"/></svg></button>
+    </div>
+    <div class="dialog-body" id="agent-body"></div>
   </dialog>
   <dialog id="goal-dialog" aria-labelledby="goal-heading">
     <div class="dialog-heading"><h2 id="goal-heading">设置 Codex 目标</h2><button class="icon-button bare" type="button" data-close="goal-dialog" aria-label="关闭"><svg><use href="#i-close"/></svg></button></div>

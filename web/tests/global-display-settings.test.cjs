@@ -142,3 +142,15 @@ test("hiding providers resets an inactive filter and keeps all and shell accessi
   assert.equal(get("new-codex").classList.primary, true);
   assert.equal(get("show-claude").checked, true);
 });
+
+test("a pinned size overrides the initial value, then accepts live broadcasts", () => {
+  const {context} = setup();
+  const payload = {sizes:{chat:18,terminal:12},sizeDefaults:{chat:16,terminal:99}};
+  context.clientParams = new URLSearchParams({displaySettings: JSON.stringify(payload)});
+  vm.runInContext(initial + apply, context);
+  assert.deepEqual({...context.displaySizes}, {chat:16,terminal:12});
+  context.window.workspaceApplyDisplaySettings(payload);
+  assert.deepEqual({...context.displaySizes}, {chat:16,terminal:12});
+  context.window.workspaceApplyDisplaySettings(payload);
+  assert.deepEqual({...context.displaySizes}, {chat:18,terminal:12});
+});

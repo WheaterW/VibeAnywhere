@@ -36,7 +36,7 @@
 - **核对消息状态**　在对话里看排队和提交状态，切到终端查看原始输出、工具调用和编辑差异。
 - **查看结果**　编辑 Markdown，预览 HTML 和 PDF，上传文件或下载整个目录。
 
-[代理能力与 Goal](docs/zh-CN/features.md#agents) · [连接恢复与常见问题](docs/zh-CN/quickstart.md#troubleshooting) · [架构与接口](docs/zh-CN/architecture.md)
+[代理能力与 Goal](docs/zh-CN/features.md#agents) · [连接恢复与常见问题](docs/zh-CN/quickstart.md#troubleshooting) · [架构与接口](docs/zh-CN/architecture.md) · [客户端路线图](docs/zh-CN/roadmap.md)
 
 ## 一起开发
 

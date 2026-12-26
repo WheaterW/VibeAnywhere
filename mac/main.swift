@@ -200,7 +200,6 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
     private var connectionBarCollapsed = UserDefaults.standard.bool(forKey: "connectionBarCollapsed")
     private var focusLayout = false
     private var placeholder: NSStackView!
-    private let credits = ProjectCredits.footer()
     private var placeholderInfo: NSTextField!
     private var placeholderChoose: NSButton!
     private weak var loadedTunnel: SSHTunnel?
@@ -422,11 +421,7 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         placeholder.spacing = 12
         placeholder.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(placeholder)
-        credits.translatesAutoresizingMaskIntoConstraints = false
-        content.addSubview(credits)
         NSLayoutConstraint.activate([
-            credits.centerXAnchor.constraint(equalTo: content.centerXAnchor),
-            credits.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -18),
             placeholder.centerXAnchor.constraint(equalTo: content.centerXAnchor),
             placeholder.centerYAnchor.constraint(equalTo: content.centerYAnchor)
         ])
@@ -1056,7 +1051,6 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
                 browser.bottomAnchor.constraint(equalTo: content.bottomAnchor)
             ])
             placeholder.isHidden = true
-            credits.isHidden = true
         }
         browser.pageZoom = app?.pageZoom ?? 1
         var page = URLComponents(url: url, resolvingAgainstBaseURL: false)!
@@ -1156,7 +1150,6 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         web?.removeFromSuperview()
         web = nil
         placeholder.isHidden = false
-        credits.isHidden = false
         connectButton.title = L("连接")
         refreshButton.isEnabled = false
         updateConnectionStatus(message)
@@ -1419,6 +1412,16 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
                   let action = payload["action"] as? String else { return }
             if action == "language", let choice = payload["choice"] as? String {
                 app?.chooseLanguage(choice)
+            } else if action == "saveSize" || action == "restoreSize" {
+                guard let key = payload["module"] as? String,
+                      WorkspaceDisplay.fields.contains(where: { $0.key == key }),
+                      sender === web || ["preview", "pdf"].contains(key), let app else { return }
+                if action == "saveSize" {
+                    guard payload["size"] is NSNull || payload["size"] is Int else { return }
+                    app.preferences.saveSize(key, value: payload["size"] as? Int)
+                } else if let merged = app.preferences.applyDisplay(app.preferences.displayDefaults ?? WorkspaceDisplay(), only: key) {
+                    app.broadcastDisplaySettings(merged)
+                }
             } else if action == "set", sender === previewWeb {
                 guard let sizes = payload["sizes"] as? [String: Int],
                       let merged = app?.preferences.applyDisplay(WorkspaceDisplay(sizes: sizes), previewOnly: true)
@@ -1789,7 +1792,19 @@ private final class DisplayDefaultsForm: NSObject {
         for percent in WorkspaceDisplay.zoomSteps { add(zoom, "\(percent)%", percent) }
         zoom.selectItem(withTag: initial.zoom)
         zoom.setAccessibilityLabel(L("工作台缩放"))
-        var rows: [[NSView]] = [[NSTextField(labelWithString: L("工作台缩放")), zoom]]
+        func row(_ key: String, _ label: String, _ popup: NSPopUpButton) -> [NSView] {
+            func control(_ title: String, _ description: String, _ delta: Int) -> NSButton {
+                let button = NSButton(title: title, target: self, action: #selector(step(_:)))
+                button.identifier = NSUserInterfaceItemIdentifier(key)
+                button.tag = delta
+                button.toolTip = description
+                button.setAccessibilityLabel(label + " " + description)
+                return button
+            }
+            return [NSTextField(labelWithString: label), control("−", L("减小"), -1), popup,
+                    control("+", L("增大"), 1), control("↺", L("使用内置值"), 0)]
+        }
+        var rows = [row("zoom", L("工作台缩放"), zoom)]
         for (key, choices) in WorkspaceDisplay.fields {
             let popup = NSPopUpButton(frame: .zero, pullsDown: false)
             let label = labels[key] ?? key
@@ -1806,13 +1821,13 @@ private final class DisplayDefaultsForm: NSObject {
             }
             popup.selectItem(withTag: initial.sizes[key] ?? -1)
             controls[key] = popup
-            rows.append([NSTextField(labelWithString: label), popup])
+            rows.append(row(key, label, popup))
         }
         let grid = NSGridView(views: rows)
-        grid.columnSpacing = 16
+        grid.columnSpacing = 5
         grid.rowSpacing = 5
         grid.column(at: 0).xPlacement = .trailing
-        grid.column(at: 1).xPlacement = .fill
+        grid.column(at: 2).xPlacement = .fill
         grid.rowAlignment = .firstBaseline
         let help = NSTextField(wrappingLabelWithString: L("默认显示在这台 Mac 的所有主机间共享，启动时自动应用。临时缩放后按 Control 0 恢复默认比例。"))
         help.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
@@ -1830,6 +1845,22 @@ private final class DisplayDefaultsForm: NSObject {
 
     var value: WorkspaceDisplay {
         WorkspaceDisplay(sizes: controls.mapValues { $0.selectedTag() }, zoom: zoom.selectedTag())
+    }
+
+    @objc private func step(_ sender: NSButton) {
+        guard let key = sender.identifier?.rawValue, let popup = key == "zoom" ? zoom : controls[key] else { return }
+        if sender.tag == 0 {
+            popup.selectItem(withTag: key == "zoom" ? 100 : -1)
+            return
+        }
+        let base = value.sizes["base"] ?? 16
+        let fallback = ["base": 16, "terminal": base - 2, "pdf": 100, "table-column": 112,
+                        "sidebar-width": Int((23.5 * Double(base)).rounded()), "chat-width": 880]
+        let current = popup.selectedTag() == -1 ? fallback[key] ?? base : popup.selectedTag()
+        func rank(_ n: Int) -> Int { key == "chat-width" && n == 0 ? Int.max : n }
+        let choices = popup.itemArray.map { $0.tag }.filter { $0 >= 0 }.sorted { rank($0) < rank($1) }
+        let next = sender.tag > 0 ? choices.first { rank($0) > rank(current) } : choices.last { rank($0) < rank(current) }
+        if let next { popup.selectItem(withTag: next) }
     }
 
     @objc private func useBuiltIn() {
@@ -1861,7 +1892,6 @@ final class WorkbenchApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         alert.messageText = "Vibe Anywhere"
         alert.informativeText = version
         let credits = NSStackView(views: [
-            ProjectCredits.line(L("作者") + "  WheaterW", links: [("WheaterW", ProjectCredits.author)]),
             ProjectCredits.line("GitHub  ·  Apache-2.0", links: [
                 ("GitHub", ProjectCredits.repository),
                 ("Apache-2.0", ProjectCredits.repository + "/blob/master/LICENSE")

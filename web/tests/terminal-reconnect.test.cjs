@@ -85,7 +85,7 @@ test("a socket stalled before the first PTY frame reuses the existing retry path
   const view = {terminal: {}, screen: {}, retries: 0};
   const timers = [], calls = [];
   const ctx = {openSessions: new Map([[session, view]]), state: {current: null}, location: {href: "http://localhost/"},
-    URL, URLSearchParams, WebSocket: class {close() {calls.push("close"); this.onclose({code: 1006});}},
+    Delivery: {sample() {}}, URL, URLSearchParams, WebSocket: class {close() {calls.push("close"); this.onclose({code: 1006});}},
     stopSocket() {}, render() {}, showConnectionStatus() {}, setTimeout(fn, ms) {timers.push({fn, ms}); return timers.length;},
     clearTimeout() {}, connectInBackground(s) {calls.push(s.token);}};
   vm.runInNewContext(helper("connect", "function disconnectSession(") + "\nconnect([...openSessions.keys()][0])", ctx);

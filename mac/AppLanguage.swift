@@ -268,6 +268,8 @@ private let translations: [String: String] = [
     "设置默认显示…": "Display Defaults…",
     "将当前显示设为默认": "Save Current Display as Default",
     "恢复默认显示": "Restore Display Defaults",
+    "减小": "Decrease",
+    "增大": "Increase",
     "使用内置值": "Use Built-in Values",
     "默认显示在这台 Mac 的所有主机间共享，启动时自动应用。临时缩放后按 Control 0 恢复默认比例。": "Defaults apply to all hosts on this Mac at launch. Press Control 0 to return to your default zoom.",
     "打开 Vibe Anywhere 时，自动连接上次使用的 SSH 主机，并恢复该主机的工作目录。": "Automatically reconnect to the last SSH host and restore its working directory when Vibe Anywhere opens.",

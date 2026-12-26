@@ -1606,6 +1606,80 @@ def claude_live_id(pid):
     return None
 
 
+def limit_windows(data):
+    """Allowlist numeric quota fields only. Unknown is different from zero."""
+    if not isinstance(data, dict):
+        return []
+    windows = []
+    for key in ("primary", "secondary"):
+        window = data.get(key)
+        if not isinstance(window, dict):
+            continue
+        used = window.get("used_percent", window.get("usedPercent"))
+        if type(used) not in (float, int) or not 0 <= used <= 100:
+            continue
+        minutes = window.get("window_minutes", window.get("windowDurationMins"))
+        reset = window.get("resets_at", window.get("resetsAt"))
+        windows.append({"remaining": round(100 - used, 2),
+                        "minutes": minutes if type(minutes) is int and 0 < minutes < 10**7 else None,
+                        "reset": reset if type(reset) is int and 0 < reset < 10**11 else None})
+    return windows
+
+
+def agent_session_info(args):
+    sid, kind = args.get("id"), args.get("kind")
+    if kind not in KINDS or not isinstance(sid, str) or not re.fullmatch(UUID, sid):
+        raise ValueError("会话参数无效")
+    result = {"id": sid, "kind": kind, "windows": []}
+    if kind == "agy":
+        return result
+    path = conversation.codex_log(CODEX, sid) if kind == "codex" else conversation.claude_log(CLAUDE, sid)
+    def label(key, value):
+        if isinstance(value, str) and 0 < len(value) <= 120 and value.isprintable():
+            result[key] = value
+    if path:
+        for _, row in conversation.read_rows(path, tail_bytes=2*1024*1024):
+            payload = row.get("payload")
+            if kind == "claude":
+                message = row.get("message")
+                if row.get("type") == "assistant" and isinstance(message, dict) and message.get("model") != "<synthetic>":
+                    label("model", message.get("model"))
+                    label("modelAt", row.get("timestamp"))
+                continue
+            if not isinstance(payload, dict):
+                continue
+            if row.get("type") == "turn_context":
+                label("model", payload.get("model"))
+                label("effort", payload.get("effort"))
+                label("modelAt", row.get("timestamp"))
+            if row.get("type") != "event_msg" or payload.get("type") != "token_count":
+                continue
+            limits = limit_windows(payload.get("rate_limits"))
+            if limits:
+                result["windows"] = limits
+                label("updated", row.get("timestamp"))
+            info = payload.get("info")
+            if isinstance(info, dict) and isinstance(info.get("last_token_usage"), dict):
+                size = info.get("model_context_window")
+                used = info["last_token_usage"].get("total_tokens")
+                if type(size) is int and type(used) is int and 0 <= used <= size and size > 0:
+                    result["context"] = {"tokens": used, "size": size}
+    # Only contact the actual writer. A newly launched helper could be logged
+    # into a different account or use a different wrapper and proxy.
+    if kind == "codex" and args.get("refresh"):
+        try:
+            writer = codex_writer_daemon(sid)
+            if writer:
+                response = codex_app_rpc(Path(writer.removeprefix("unix://")),
+                                         "account/rateLimits/read", {}, timeout=4)
+                windows = limit_windows(response.get("rateLimits")) if isinstance(response, dict) else []
+                if windows:
+                    result.update(windows=windows, updated=int(time.time()*1000), live=True)
+        except (ValueError, OSError, subprocess.TimeoutExpired):
+            pass
+    return result
+
+
 def history(args):
     kind, sid, token = (args.get(key) for key in ("kind", "id", "token"))
     if kind not in KINDS:
@@ -2331,7 +2405,7 @@ def main():
                      "terminal-history": terminal_history_snapshot, "terminal-delete": delete_shell,
                      "terminal-exited": terminal_exited,
                      "search": lambda data: conversation.search_codex_inputs(CODEX, data["query"]),
-                     "codex-goal": codex_goal,
+                     "codex-goal": codex_goal, "agent-info": agent_session_info,
                      "resolve-path": resolve_path,
                      "launch": launch, "history": history, "capabilities": lambda _: capabilities()}
         data = functions[operation](args)

@@ -16,7 +16,7 @@ import sys
 import termios
 import tempfile
 import time
-from collections import deque
+from collections import OrderedDict, deque
 from pathlib import Path
 from urllib.parse import quote, urlsplit
 
@@ -997,6 +997,17 @@ async def launch(req):
     return reply(with_session_title(host, data, session_titles()))
 
 
+async def agent_info(req):
+    host = get_host(req)
+    kind, sid = req.query.get("kind"), req.query.get("id", "")
+    if kind not in ("codex", "claude", "agy") or not SESSION_ID.fullmatch(sid):
+        raise web.HTTPBadRequest(text="会话参数无效")
+    if (kind, sid) in trashed_sessions(host):
+        raise web.HTTPNotFound(text="该会话已移入回收站")
+    return reply(await work(host, "agent-info", {"kind": kind, "id": sid,
+                                                 "refresh": req.query.get("refresh") == "1"}))
+
+
 async def history(req):
     keys = ("kind", "id", "token", "anchor", "before", "after", "revision", "input", "preview", "complete", "tail")
     args = {key: req.query.get(key) for key in keys}
@@ -1355,22 +1366,89 @@ async def pipe_to_web(socket, fd):
         await socket.send_bytes(data)
 
 
-async def pipe_to_terminal(socket, fd):
+# One event loop per Linux account. Reserve before the first await and keep
+# only identifiers, phases and times. An ambiguous write must never be replayed.
+SUBMISSIONS = OrderedDict()
+SUBMISSION_TTL = 15 * 60
+SUBMISSION_LIMIT = 8192
+
+
+async def write_terminal(fd, data):
+    pending = memoryview(data)
+    while pending:
+        try:
+            count = os.write(fd, pending)
+            if not count:
+                raise OSError("PTY closed")
+            pending = pending[count:]
+        except BlockingIOError:
+            await ready(fd, write=True)
+
+
+async def submit_frame(socket, fd, token, owner, msg):
+    ident = msg.get("id")
+    if not isinstance(ident, str) or not re.fullmatch("[0-9a-f]{32}", ident):
+        return
+    key = (token, ident)
+    now = time.monotonic()
+    while SUBMISSIONS and now - next(iter(SUBMISSIONS.values()))["start"] >= SUBMISSION_TTL:
+        SUBMISSIONS.popitem(last=False)
+    item = SUBMISSIONS.get(key)
+
+    async def ack(stage):
+        await socket.send_json({"type": "receipt", "id": ident, "stage": stage,
+                                "elapsed": round((time.monotonic() - now) * 1000)})
+
+    phase = msg.get("phase")
+    if phase == "check":
+        return await ack(item["stage"] if item else "unknown")
+    if phase == "paste":
+        if item:
+            return await ack("duplicate")
+        value = msg.get("value")
+        if not isinstance(value, str) or not value or len(SUBMISSIONS) >= SUBMISSION_LIMIT:
+            return await ack("rejected")
+        try:
+            data = value.encode()
+        except UnicodeError:
+            return await ack("rejected")
+        # Do not let concurrent clients interleave two managed submissions.
+        if any(t == token and entry["stage"] in ("received", "pasted", "entering")
+               and now - entry["start"] < 12 for (t, _), entry in reversed(SUBMISSIONS.items())):
+            return await ack("busy")
+        item = SUBMISSIONS[key] = {"owner": owner, "stage": "received", "start": now}
+        await ack("received")
+        final = "pasted"
+    elif phase == "enter":
+        if not item or item["owner"] is not owner or item["stage"] != "pasted" or now - item["start"] >= 12:
+            return await ack("duplicate" if item else "unknown")
+        item["stage"] = "entering"
+        data, final = b"\r", "written"
+    else:
+        return
+    try:
+        await write_terminal(fd, data)
+    except (OSError, asyncio.CancelledError):
+        item["stage"] = "unknown"
+        raise
+    item["stage"] = final
+    await ack(final)
+
+
+async def pipe_to_terminal(socket, fd, token):
+    owner = object()
     async for event in socket:
         if event.type == WSMsgType.BINARY:
-            pending = memoryview(event.data)
-            while pending:
-                try:
-                    pending = pending[os.write(fd, pending):]
-                except BlockingIOError:
-                    await ready(fd, write=True)
-                except OSError:
-                    return
+            await write_terminal(fd, event.data)
         elif event.type == WSMsgType.TEXT:
             try:
                 msg = json.loads(event.data)
                 if isinstance(msg, dict) and msg.get("type") == "resize":
                     resize(fd, msg.get("cols"), msg.get("rows"))
+                elif isinstance(msg, dict) and msg.get("type") == "submit":
+                    await submit_frame(socket, fd, token, owner, msg)
+                elif isinstance(msg, dict) and msg.get("type") == "ping":
+                    await socket.send_json({"type": "pong"})
             except (ValueError, OSError):
                 continue
         elif event.type == WSMsgType.ERROR:
@@ -1401,7 +1479,7 @@ async def terminal(req):
         os.close(slave)
         slave = None
         pipes = [asyncio.create_task(pipe_to_web(socket, master)),
-                 asyncio.create_task(pipe_to_terminal(socket, master))]
+                 asyncio.create_task(pipe_to_terminal(socket, master, token))]
         done = set()
         while not done and authenticated(req):
             done, _ = await asyncio.wait(pipes, timeout=2, return_when=asyncio.FIRST_COMPLETED)
@@ -1451,7 +1529,7 @@ async def assets(req):
                                 headers={"Content-Type": "text/javascript", "Content-Encoding": "gzip"})
     if name in VENDOR:
         return web.FileResponse(BASE / "node_modules" / VENDOR[name])
-    if name in ("index.html", "i18n.js", "app.js", "conversation.js", "preview.js", "pdf-reader.js", "files.js", "approval.js",
+    if name in ("index.html", "i18n.js", "app.js", "delivery.js", "agent-controls.js", "conversation.js", "preview.js", "pdf-reader.js", "files.js", "approval.js",
                 "terminal-history.js", "trash.js", "style.css", "markdown-editor.js", "file-actions.js", "va.png"):
         return web.FileResponse(BASE / "static" / name)
     raise web.HTTPNotFound()
@@ -1502,6 +1580,7 @@ if __name__ == "__main__":
         web.post("/api/session-title", rename_session),
         web.get("/api/session-trash", session_trash), web.post("/api/session-trash", session_trash),
         web.post("/api/launch", launch), web.post("/api/codex-goal", codex_goal),
+        web.get("/api/agent-info", agent_info),
         web.get("/api/history", history), web.get("/api/terminal-history", terminal_history),
         web.post("/api/terminal-delete", terminal_delete),
         web.get("/api/file-preview", file_preview), web.get("/api/file-download", file_download), web.get("/api/file-image", file_image),

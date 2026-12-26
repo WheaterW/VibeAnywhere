@@ -84,8 +84,9 @@ def check_app(app):
     version, build_number = info["CFBundleShortVersionString"], info["CFBundleVersion"]
     require(re.fullmatch(r"\d+\.\d+\.\d+", version) and re.fullmatch(r"[1-9]\d*", build_number),
             "Expected a numeric version and positive build number")
-    require(version == json.loads((ROOT / "packaging/package.json").read_bytes())["version"], "iOS and workspace versions disagree")
-    return f"ios-v{version}"
+    workspace = json.loads((ROOT / "packaging/package.json").read_bytes())["version"]
+    require(re.fullmatch(re.escape(version) + r"(-beta\.[0-9]+)?", workspace), "iOS and workspace versions disagree")
+    return f"ios-v{workspace}"
 
 
 def write_ipa(app, dest):

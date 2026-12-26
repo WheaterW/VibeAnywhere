@@ -22,7 +22,6 @@ internal sealed class MainWindow : Form {
     readonly ToolStripMenuItem zoomMenu=new ToolStripMenuItem();
     readonly TabPage home=new TabPage("Home") { BackColor=Color.FromArgb(248,248,249) };
     readonly Image brand=Image.FromFile(Path.Combine(Application.StartupPath,"static","va.png"));
-    LinkLabel homeCredit;
     readonly Button reveal=new Button { Text="⌄",Width=34,Height=24,FlatStyle=FlatStyle.Flat,Visible=false };
     bool exiting,barHidden,sizingBar;
     internal Workspace Active { get {return Tabs.SelectedTab as Workspace;} }
@@ -105,7 +104,6 @@ internal sealed class MainWindow : Form {
     }
     void LayoutHome() {
         var panel=home.Controls[0];
-        homeCredit.Height=D(48);
         int width=Math.Min(D(500),Math.Max(1,ClientSize.Width-D(24)));
         int i=0;
         foreach(Control c in panel.Controls) {
@@ -159,9 +157,6 @@ internal sealed class MainWindow : Form {
         while(home.Controls.Count>0)home.Controls[0].Dispose();
         var center=new FlowLayoutPanel { FlowDirection=FlowDirection.TopDown,WrapContents=false,AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink };
         home.Controls.Add(center);
-        homeCredit=Dialogs.Credit(0);
-        homeCredit.Dock=DockStyle.Bottom;
-        home.Controls.Add(homeCredit);
         Action<string,Color> line=(t,c)=>center.Controls.Add(new Label { Text=t,ForeColor=c,TextAlign=ContentAlignment.MiddleCenter });
         center.Controls.Add(new PictureBox {Image=brand,SizeMode=PictureBoxSizeMode.Zoom});
         line("Vibe Anywhere",Color.FromArgb(32,34,39));

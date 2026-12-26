@@ -27,7 +27,9 @@ async function installAnywhere(previous) {
     }
   }
   const status = document.getElementById("session-queue-status");
-  if (status) new MutationObserver(() => { save(); watchSubmissions(); }).observe(status, {childList: true, characterData: true, subtree: true});
+  // Includes background sessions and phases with an unchanged visible label.
+  if (window.workspaceReceiptEvents) window.addEventListener("workspace-receipt", soon);
+  else if (status) new MutationObserver(() => { save(); watchSubmissions(); }).observe(status, {childList: true, characterData: true, subtree: true});
   const tabs = document.getElementById("session-tabs");
   if (tabs) new MutationObserver(soon).observe(tabs, {childList: true, subtree: true, attributes: true,
     attributeFilter: ["aria-pressed", "data-connection"]});

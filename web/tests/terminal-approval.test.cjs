@@ -17,7 +17,7 @@ function inspect(lines) {
   const kind = "codex";
   const Approval = {controlsOpen: false, update(menu) { this.current = menu; }};
   const context = {
-    terminal, activeView, Approval, state: {current: {kind}},
+    terminal, activeView, Approval, AgentControls: {observe() {return false;}}, state: {current: {kind}},
     kindName: {codex: "Codex"}, Conversation: {},
     codexUpdatePrompt: () => false, waitingForAgy: () => false, codexSideState: () => null,
     setNativeLock() {}, setCodexUpdate() {}, inspectCodexSubmission() {},
@@ -66,4 +66,38 @@ test("an unparsed approval heading still prompts for terminal controls", () => {
   assert.equal(result.active, true);
   assert.equal(result.background, true);
   assert.equal(result.menu, null);
+});
+
+const parse = vm.runInNewContext(approval + "\n({readTerminalApproval, queueHint})", {
+  kindName: {codex:"Codex", claude:"Claude Code", agy:"AGY"},
+});
+
+test("Codex pending questions are controls only at the composer, separate from submission", () => {
+  const rows = ["• Queued follow-up inputs", "  ? 1 question", "  shift+← to answer", "─────", "› Ask Codex to do anything"];
+  assert.equal(parse.queueHint(rows, "codex").key, "\x1b[1;2D");
+  assert.equal(parse.queueHint([...rows, "• New reply", "› "], "codex"), null);
+  const menu = ["Question 1/2 (2 unanswered)", "Which?", "› 1. First", "  2. Second",
+    "tab to add notes | enter to submit answer | ←/→ to navigate questions | esc to interrupt"];
+  const first = parse.readTerminalApproval(menu, "codex");
+  assert.ok(first.navigate && first.notes && !first.escape);
+  assert.equal(first.confirm, "answer");
+  assert.equal(parse.readTerminalApproval([...menu, "› "], "codex"), null);
+  menu[4] = menu[4].replace("submit answer", "submit all");
+  assert.equal(parse.readTerminalApproval(menu, "codex").confirm, "all");
+});
+
+test("Claude queue, multi-select, and final review are distinct screens", () => {
+  const rows = ["  ❯ first", "  ❯ second", "─────", "❯ Press up to edit queued messages", "─────"];
+  assert.equal(parse.queueHint(rows,"claude").queued, "first\nsecond");
+  assert.equal(parse.queueHint(rows,"agy"), null);
+  const tabs = "←  ☒ Language  ☐ Output  ✔ Submit  →";
+  const multi = parse.readTerminalApproval([tabs, "Which outputs?", "❯ 1. [✔] HTML", "  2. [ ] JSON",
+    "  3. [ ] Type something", "  Submit", "─────", "  4. Chat about this",
+    "Enter to select · Tab/Arrow keys to navigate · Esc to cancel"], "claude");
+  assert.ok(multi.multi && multi.navigate);
+  assert.equal(multi.options[2].label, "[ ] Type something");
+  const review = parse.readTerminalApproval([tabs, "Review your answers", "  ● Which outputs?", "   → HTML",
+    "Ready to submit your answers?", "❯ 1. Submit answers", "  2. Cancel"], "claude");
+  assert.ok(!review.multi && !review.navigate);
+  assert.match(review.body, /HTML/);
 });

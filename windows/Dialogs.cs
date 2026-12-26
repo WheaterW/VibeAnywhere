@@ -37,7 +37,7 @@ internal static class Dialogs {
         link.LinkClicked+=delegate{OpenLink(url);};
         return link;
     }
-    internal static LinkLabel Credit(int y) {
+    static LinkLabel Credit(int y) {
         var credit=ProjectLink("© 2026 WheaterW & contributors",AuthorUrl,y);
         credit.ForeColor=credit.LinkColor=Color.DimGray;
         credit.LinkArea=new LinkArea(credit.Text.IndexOf("WheaterW",StringComparison.Ordinal),"WheaterW".Length);
@@ -61,8 +61,7 @@ internal static class Dialogs {
             content.Controls.Add(new Label {Name="version",Text=ClientUpdates.Version+"  ·  Build "+ClientUpdates.Build+"  ·  Windows x64",
                 ForeColor=Color.DimGray,AutoSize=true,Anchor=AnchorStyles.None});
             var links=new FlowLayoutPanel {AutoSize=true,WrapContents=false,Anchor=AnchorStyles.None};
-            foreach(var link in new[]{ProjectLink(owner.L("作者 · WheaterW","Created by WheaterW"),AuthorUrl,0),
-                ProjectLink("GitHub",ProjectUrl,0),ProjectLink("Apache-2.0",ProjectUrl+"/blob/master/LICENSE",0)}) {
+            foreach(var link in new[]{ProjectLink("GitHub",ProjectUrl,0),ProjectLink("Apache-2.0",ProjectUrl+"/blob/master/LICENSE",0)}) {
                 link.AutoSize=true;link.Margin=new Padding(9,0,9,0);link.LinkColor=Color.FromArgb(38,84,176);
                 links.Controls.Add(link);
             }

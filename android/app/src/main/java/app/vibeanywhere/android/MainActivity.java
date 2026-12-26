@@ -529,7 +529,6 @@ public final class MainActivity extends Activity {
         add(enrollment, text(Ui.text("添加连接后，点该连接旁的「授权」生成适用的命令。"), 13, MUTED), 8);
 
         add(body, action(Ui.text("关于 Vibe Anywhere"), false, this::showAbout), 14);
-        add(body, credit(), 4);
         updateKey();
     }
 
@@ -548,7 +547,6 @@ public final class MainActivity extends Activity {
         LinearLayout body = column();
         body.setPadding(dp(20), dp(8), dp(20), 0);
         add(body, text(getString(R.string.app_name) + " · " + version, 16, INK), 0);
-        add(body, action(Ui.text("作者 · WheaterW"), false, () -> openPage(AUTHOR)), 12);
         add(body, action("GitHub", false, () -> openPage(PROJECT)), 6);
         add(body, action("Apache-2.0", false, () -> openPage(PROJECT + "/blob/master/LICENSE")), 6);
         add(body, credit(), 4);

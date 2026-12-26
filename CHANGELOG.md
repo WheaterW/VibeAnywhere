@@ -2,6 +2,18 @@
 
 [Quickstart](docs/en/quickstart.md) · [Key features](docs/en/features.md)
 
+## 0.2.1-beta.1 (local development)
+
+macOS build 62 · Windows x64 build 7 · Android build 40 · iOS and iPadOS build 6 · Linux service `0.2.1-beta.1`
+
+- Closing a model or usage panel also dismisses its recognized CLI menus. Manual terminal sessions and unrelated approval prompts keep their state.
+- Chat handles Codex follow-up questions and Claude Code question pages. Recall queued Claude Code messages for editing when the CLI offers it.
+- Show readable Codex question replies and automation placeholders in chat. Keep raw output in Terminal.
+- Adjust display sizes with minus and plus buttons. Save and restore one default at a time. Author credits appear only in About.
+- Chat now groups model selection, reasoning effort and usage in panels. Other agent shortcuts are under More. Unknown CLI menus can still be handled in Terminal.
+- Live replies keep updating when Codex hides its Working indicator. Markdown, tables, math and code render while the reply grows.
+- Composer messages have per-request receipts. A reconnect checks the prior submission and keeps uncertain drafts for review. Idle terminal connections now have a liveness check.
+
 ## 0.2.0 · First stable release
 
 macOS build 61 · Windows x64 build 6 · Android build 39 · iOS and iPadOS build 5 · Linux service `0.2.0`

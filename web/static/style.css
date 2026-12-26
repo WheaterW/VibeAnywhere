@@ -199,10 +199,20 @@ dialog::backdrop { background: #14243e50; }
 .dialog-body { display: grid; gap: .6rem; padding: .85rem 1rem; }
 .dialog-body .dialog-footer { padding: .25rem 0 0; }
 .dialog-footer { justify-content: flex-end; }
-.settings-controls { display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr) minmax(40%, 55%); align-items: center; gap: .45rem .65rem; }
-.project-credit { color: var(--muted); font-size: .8rem; text-align: center; padding: .4rem 0; }
-.project-credit a { color: inherit; text-underline-offset: .18em; }
-.project-credit a:hover, .project-credit a:focus-visible { color: var(--accent); }
+#input-dialog { width: min(100% - 1.2rem, 39rem); }
+.size-controls { display: flex; align-items: center; min-width: 0; gap: .2rem; }
+.size-controls select { min-width: 0; flex: 1; font-size: max(14px, .85rem); padding-left: .4rem; }
+.size-controls button { min-width: 2rem; padding: .2rem; font-size: 1rem; }
+.size-controls .size-save { font-size: .78rem; white-space: nowrap; }
+.size-controls .size-save.saved { color: #147752; }
+@media (max-width: 440px) {
+  .size-controls button { min-width: 32px; min-height: 36px; }
+  .size-controls .size-save { font-size: 13px; }
+}
+.question-answer blockquote { margin: 0 0 .35rem; border-left: 3px solid #91a8df; padding-left: .6rem; color: var(--muted); }
+.question-answer + .question-answer { margin-top: .7rem; }
+#approval-native-keys { flex-wrap: wrap; }
+.settings-controls { display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr) minmax(40%, 64%); align-items: center; gap: .45rem .65rem; }
 .settings-hint { grid-column: 1 / -1; color: var(--muted); font-size: .8rem; }
 #agent-proxy { grid-column: 1 / -1; min-width: 0; border-bottom: 1px solid var(--line); padding-bottom: .5rem; }
 #agent-proxy summary { cursor: pointer; font-weight: 650; padding-block: .3rem; }
@@ -221,7 +231,7 @@ dialog::backdrop { background: #14243e50; }
 #proxy-form button { justify-self: start; }
 #proxy-status:empty { display: none; }
 #proxy-status.error { color: #ad303b; }
-@media (max-width: 480px) {
+@media (max-width: 620px) {
   .settings-controls { grid-template-columns: minmax(0, 1fr); }
   .settings-controls > label { margin-top: .3rem; font-size: .9rem; }
 }
@@ -941,3 +951,32 @@ dialog::backdrop { background: #14243e50; }
 .preview-image-stage { position: relative; flex: 1; min-width: 0; min-height: 0; overflow: hidden; touch-action: none; cursor: grab; }
 .preview-image-stage:active { cursor: grabbing; }
 .preview-image-file { position: absolute; inset: 0 auto auto 0; max-width: none; max-height: none; transform-origin: top left; pointer-events: none; user-select: none; box-shadow: 0 1px 8px #182c4e2e; background: #fff; }
+
+/* Shared agent actions. The full terminal retains its original shortcuts. */
+#agent-dialog[open] { display: flex; flex-direction: column; width: min(25rem, 96vw); overflow: hidden; }
+#agent-dialog .dialog-heading { flex: none; }
+#agent-body { display: grid; overflow-y: auto; grid-template-columns: minmax(0, 1fr); gap: .65rem; overflow-wrap: anywhere; }
+#agent-body .agent-note { font-size: .84rem; color: var(--muted); line-height: 1.5; }
+#agent-body progress { width: 100%; height: .65rem; accent-color: var(--accent); }
+#agent-body .agent-option { text-align: left; justify-content: flex-start; white-space: normal; }
+#agent-body .agent-option[aria-pressed=true] { color: var(--accent-dark); border-color: #91a9ed; background: var(--accent-light); }
+#agent-body .agent-option[aria-pressed=true]::before { content: "✓"; }
+#agent-more { letter-spacing: .08em; }
+.compact-agent :is(#open-anchors, #shortcut-effort, #shortcut-fast, #shortcut-goal, #shortcut-agy-fork) { display: none; }
+.compact-agent #shortcut-model { display: block; max-width: min(17rem, 30vw); overflow: hidden; text-overflow: ellipsis; color: var(--accent-dark); }
+.compact-agent #interrupt-session { color: #ae3626; font-family: inherit; }
+.compact-agent .session-shortcuts { flex-wrap: wrap; min-width: 0; max-width: 100%; }
+.compact-agent .session-queue-status { white-space: normal; }
+.compact-agent .history-navigation { min-height: 0; }
+.compact-agent .history-navigation:not(:has(button:not(#open-anchors):not([hidden]))) { display: none; }
+.workspace .footer-actions.compact-agent { display: flex; flex-wrap: wrap; align-items: center; gap: .2rem .5rem; overflow: visible; }
+.workspace .footer-actions.compact-agent .conversation-controls { margin: 0; }
+@media (max-width: 740px) {
+  #agent-dialog[open] { width: 100%; max-width: 100%; margin: auto 0 0; border-radius: 18px 18px 0 0; padding-bottom: env(safe-area-inset-bottom); }
+  #agent-body button { min-height: 2.7rem; }
+  .workspace .footer-actions.compact-agent { column-gap: .25rem; justify-content: space-between; }
+  .workspace .footer-actions.compact-agent .session-shortcuts { flex: 1 1 auto; flex-wrap: wrap; justify-content: flex-end; margin: 0; overflow: visible; gap: 0; }
+  .workspace .footer-actions.compact-agent .session-shortcuts button { padding-inline: .35rem; min-height: 2.25rem; }
+  .compact-agent #shortcut-model { max-width: 26vw; }
+  .compact-agent .session-queue-status { flex-basis: 100%; text-align: right; }
+}

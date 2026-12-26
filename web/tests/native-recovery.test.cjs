@@ -208,3 +208,23 @@ test("recovery restores only committed input for the same token and never sends 
   await replaced.window.workspaceRestore(snapshot);
   assert.equal(replaced.openSessions.get(replaced.state.current).submission, undefined);
 });
+
+test("recovery keeps a paste-only request separate from an edited or retyped draft", async () => {
+  for (const draft of ["next", "same", ""]) {
+    const before = fixture();
+    const session = before.openTerminal({id: "1", kind: "codex", token: "one"}, "local", true);
+    before.message.value = draft;
+    const view = before.openSessions.get(session);
+    view.draftRevision = 2;
+    view.submission = {session, text: "same", draftRevision: 1, token: session.token, id: "1",
+      requestId: "a".repeat(32), stage: "pasted", started: 1, known: new Set()};
+    const after = fixture(true, {activeView: null});
+    await after.window.workspaceRestore(JSON.parse(JSON.stringify(before.window.workspaceSnapshot())));
+    const restored = after.openSessions.get(after.state.current);
+    assert.equal(restored.submission.text, "same");
+    assert.equal(restored.submission.waiting, true);
+    assert.equal(restored.submission.committed, undefined);
+    assert.notEqual(restored.draftRevision, restored.submission.draftRevision);
+    assert.equal(after.message.value, draft);
+  }
+});
