@@ -68,16 +68,18 @@ Skip this section to [install the prebuilt IPA](../../ios/README.en.md#ipa). To 
 swift test --package-path ios --only-use-versions-from-resolved-file -j 3
 node --test ios/Tests/bridge.test.cjs
 python3.12 scripts/package-ios.py
-cd dist/ios-v0.2.0
+cd "dist/ios-v$(node -p "require('./packaging/package.json').version")"
 shasum -a 256 -c SHA256SUMS
 ```
 
-This build uses `MARKETING_VERSION=0.2.0` and `CURRENT_PROJECT_VERSION=4`. Match the other clients and increment both Debug and Release build numbers for each distribution. Packaging refuses to overwrite an existing directory. Return to the repository root afterward.
+Set `MARKETING_VERSION` to the version without the beta suffix. Increment `CURRENT_PROJECT_VERSION` for both Debug and Release on each distribution. Packaging refuses to overwrite an existing directory. Return to the repository root afterward.
 
 1. Run the [iOS workflow](../../.github/workflows/ios.yml) manually on a reviewed commit or push a matching `ios-v` tag. It only builds artifacts. Extract the artifact, verify the IPA, sign locally and run the [hardware checklist](../../ios/README.en.md#tests) on both iPhone and iPad.
 2. Place the tested original `-unsigned.ipa` alongside the other clients for the same release and generate one `SHA256SUMS`. Keep personal signatures, certificates and profiles local. Sign and update manually on iOS and iPadOS.
 
-## Package macOS and Android
+## Package all four clients
+
+Prepare the matching unsigned IPA and place the Windows ZIP in `dist/`. Build Windows using the same Linux bundle generated below. The `--all` flag checks desktop workspace files, the IPA version and device support. Omit it for a Mac and Android build only.
 
 Prepare both build environments on a Mac. Keep the Android signing directory private and start with fresh output paths. The Mac app uses an ad hoc signature. For optional Developer ID signing and notarization, see the [Mac release guide](../../mac/RELEASE.en.md).
 
@@ -88,7 +90,7 @@ export VIBE_ANYWHERE_MAC_OUTPUT="$PWD/dist/mac-$version"
 bash scripts/build-remote.sh
 bash mac/build.sh --remote-dir "$VIBE_REMOTE_OUTPUT"
 bash android/build.sh
-bash scripts/package-client-beta.sh "$VIBE_ANYWHERE_MAC_OUTPUT/Vibe Anywhere.app" "$VIBE_REMOTE_OUTPUT"
+bash scripts/package-client-beta.sh "$VIBE_ANYWHERE_MAC_OUTPUT/Vibe Anywhere.app" "$VIBE_REMOTE_OUTPUT" --all
 (cd "dist/clients-$version" && shasum -a 256 -c SHA256SUMS)
 ```
 

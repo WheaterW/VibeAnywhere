@@ -55,16 +55,35 @@ function terminalMessageMatches(messages, text) {
   return expected ? messages.filter((value) => compact(value) === expected).length : 0;
 }
 
-function codexSubmissionFrame(term, lines) {
+function codexComposerBounds(term, lines) {
   const input = codexComposerRow(lines);
-  if (input < 1 || !terminalInputDivider.test(lines[input - 1]) ||
-      !lines.slice(input + 1).some((line) => terminalInputDivider.test(line))) return null;
+  if (input < 0) return null;
+  const divider = lines.findIndex((line, i) => i > input && terminalInputDivider.test(line));
+  if (input && terminalInputDivider.test(lines[input - 1]) && divider > input) {
+    return {start: input - 1, input, bottom: divider};
+  }
+  // Recent Codex builds paint a solid editor with blank padding instead
+  // of rules. A historical user bubble can have the very same background.
+  const buffer = term.buffer.active;
+  const shaded = row => buffer.getLine(buffer.baseY + row)?.getCell(0)?.isBgDefault() === false;
+  if (!shaded(input) || !(buffer.cursorY >= input)) return null;
+  let bottom = input + 1;
+  while (bottom < lines.length && shaded(bottom)) bottom++;
+  if (buffer.cursorY >= bottom || !lines.slice(bottom, bottom + 4).some(line =>
+    /^\s*[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\b/i.test(line) ||
+    /\b(?:esc to interrupt|for shortcuts|context left|for agents)\b/i.test(line))) return null;
+  return {start: input, input, bottom};
+}
+
+function codexSubmissionFrame(term, lines) {
+  const bounds = codexComposerBounds(term, lines);
+  if (!bounds) return null;
 
   // Codex gives submitted user messages a background that spans each row,
   // including wrapped lines and blank lines between paragraphs.
   const buffer = term.buffer.active;
   const messages = [];
-  const end = input - 1;
+  const end = bounds.start;
   let messageEnd = -1;
   for (let row = 0; row < end; row++) {
     const line = buffer.getLine(buffer.baseY + row);
@@ -174,11 +193,13 @@ function joinTerminalCells(previous, cells) {
   return previous.map((text, column) => [text, cells[column]].filter(Boolean).join(" "));
 }
 
-function codexTerminalTable(rows, index) {
+function codexTerminalTable(rows, index, continuation = false) {
   const rule = rows[index + 1];
-  if (!rule || rule.cells.isWrapped || !/^ *━{3,}(?: {2,}━{3,})* *$/u.test(rule.text)) return null;
+  if (!rule || rule.cells.isWrapped) return null;
+  const heavy = continuation ? rule.text.replace(/─/gu, "━") : rule.text;
+  if (!/^ *━{3,}(?: {2,}━{3,})* *$/u.test(heavy)) return null;
   // The heavy rule gives the actual cell ranges, including blank and right-aligned cells.
-  const columns = Array.from(rule.text.matchAll(/━+/gu), (segment) => {
+  const columns = Array.from(heavy.matchAll(/━+/gu), (segment) => {
     const start = rule.column + segment.index;
     return {start, end: start + segment[0].length};
   });
@@ -195,8 +216,8 @@ function codexTerminalTable(rows, index) {
     }
     return row.cells.translateToString(true, previous).trim() ? null : values;
   };
-  const header = read(rows[index]);
-  if (!header?.some(Boolean)) return null;
+  const header = continuation ? null : read(rows[index]);
+  if (!continuation && !header?.some(Boolean)) return null;
   const body = [];
   const rowRule = rule.text.replace(/━/gu, "─");
   let pending = null;
@@ -214,7 +235,7 @@ function codexTerminalTable(rows, index) {
     pending = pending ? joinTerminalCells(pending, cells) : cells;
   }
   if (pending) body.push(pending);
-  return terminalMarkdownTable(header, body, next);
+  return continuation ? {body: body.map(terminalMarkdownRow), next} : terminalMarkdownTable(header, body, next);
 }
 
 const terminalBoxBorder = /^[┌├└]─+(?:[┬┼┴]─+)*[┐┤┘]$/u;
@@ -317,6 +338,54 @@ function codexPatchPreview(label, cells, rows) {
     rows.some(row => /^\s*\d+\s+[+−-]/u.test(row.text));
 }
 
+// Codex redraws a growing table in place. Its first paint may replace the
+// entire paragraph, then the header scrolls off and column widths change.
+// Join decoded cells, never raw divider lines or a guessed character offset.
+function continueCodexTable(rows, previous) {
+  const heavy = rows.findLastIndex(row => /^ *━{3,}(?: {2,}━{3,})+ *$/u.test(row.text));
+  const old = previous.split("\n");
+  const divider = old.findLastIndex(line => /^\|(?: --- \|){2,}$/.test(line));
+  let prefix, table;
+  if (heavy > 0) {
+    table = codexTerminalTable(rows, heavy - 1);
+    if (!table) return "";
+    const heading = table.text.split("\n", 1)[0];
+    const same = divider > 0 && old[divider - 1] === heading;
+    prefix = (same ? old.slice(0, divider - 1).join("\n") : previous).trimEnd() + "\n\n" + table.text;
+  } else {
+    if (divider < 1) return "";
+    const light = rows.findIndex(row => /^ *─{3,}(?: {2,}─{3,})+ *$/u.test(row.text));
+    if (light < 0) return "";
+    table = codexTerminalTable(rows, light - 1, true);
+    if (!table?.body.length) return "";
+    let end = divider + 1;
+    while (old[end]?.startsWith("| ")) end++;
+    let count = Math.min(end - divider - 1, table.body.length);
+    while (count && !table.body.slice(0, count).every((line, i) => line === old[end - count + i])) count--;
+    if (!count) return "";
+    prefix = old.slice(0, end).concat(table.body.slice(count)).join("\n");
+  }
+  const tail = rows.slice(table.next).map(terminalReplyMarkup).join("\n").trim();
+  return prefix.trim() + (tail ? "\n\n" + tail : "");
+}
+
+// Codex can replace "Working" with a free-form activity. Only recognize the
+// timed interrupt hint near the editor, never a verb in the assistant's prose.
+function codexActivity(line, start, end) {
+  for (let row = end - 1; row >= Math.max(start, end - 8); row--) {
+    if (!/^\s*[•◦○●]\s+/u.test(line(row))) continue;
+    const hint = Array.from({length: end - row}, (_, i) => line(row + i).trim()).join(" ")
+      .replace(/^[•◦○●]\s+/u, "");
+    const match = hint.match(/^(.{1,220}?)\s+\((<?\d+(?:\.\d+)?[hms](?:\s*\d+[ms])*)\s*[•·]\s*esc\s+to\s+interrupt\s*\)/i);
+    if (match) return {row, label: match[1], elapsed: match[2]};
+    if (/^(?:Working|Waiting for background terminal|Compacting context)\b.*\besc\s+to\s+interrupt\b/i.test(hint)) {
+      return {row, label: hint.split(/\s+\(/)[0]};
+    }
+    break;
+  }
+  return null;
+}
+
 function terminalReplyFrame(term, kind, previous, watching = false) {
   const buffer = term.buffer.active;
   const bottom = Math.min(buffer.length, buffer.baseY + term.rows);
@@ -333,21 +402,14 @@ function terminalReplyFrame(term, kind, previous, watching = false) {
   const divider = /^\s*(?:─{4,}|━{4,})\s*$/u;
   const progress = /^(?:[\u2800-\u28ff]\s|[✻✶✽✳✢*]\s.*\b(?:for|tokens)\b|└\s*Tip:|\s*[•◦○●]\s+(?:Working|Waiting for background terminal|Compacting context)\b|\s*Worked for [\d<])/u;
   while (end > start && (!line(end - 1).trim() || divider.test(line(end - 1)))) end--;
-  // On narrow panes tmux can wrap the busy line, including the Esc hint.
-  const status = Math.max(start, end - 4);
-  let codexStatus = false;
-  if (kind === "codex") {
-    for (let row = end - 1; row >= status; row--) {
-      if (!/^\s*[•◦○●]\s+(?:Working|Waiting for background terminal|Compacting context)\b/u.test(line(row))) continue;
-      const hint = Array.from({length: end - row}, (_, i) => line(row + i)).join(" ");
-      if (/\besc\s+to\s+interrupt\b/i.test(hint)) { codexStatus = true; end = row; }
-      break;
-    }
-  }
-  const busy = kind === "agy" ? /\besc to cancel\b/i.test(footer) : codexStatus || /\besc to interrupt\b/i.test(footer);
-  if (!busy && !previous && !watching) return {busy, text: ""};
+  const activity = kind === "codex" && codexActivity(line, buffer.baseY, end);
+  if (activity) end = activity.row;
+  const busy = kind === "agy" ? /\besc to cancel\b/i.test(footer) : !!activity || /\besc to interrupt\b/i.test(footer);
+  const frame = {busy, text: ""};
+  if (activity) frame.activity = activity;
+  if (!busy && !previous && !watching) return frame;
   while (end > start && (!line(end - 1).trim() || divider.test(line(end - 1)) || progress.test(line(end - 1)))) end--;
-  if (end <= start) return {busy, text: ""};
+  if (end <= start) return frame;
 
   const rows = [];
   let foundStart = false;
@@ -360,7 +422,7 @@ function terminalReplyFrame(term, kind, previous, watching = false) {
     }
     if (kind === "agy") {
       if (!text.trim() || text.startsWith("  ")) {
-        if (/^\s*⎿\s/u.test(text)) return {busy, text: ""};
+        if (/^\s*⎿\s/u.test(text)) return frame;
         // AGY renders the submitted prompt, including its wrapped lines, in blue.
         if (text && agyEchoStyle(cells.getCell(2))) {
           foundStart = true;
@@ -373,7 +435,7 @@ function terminalReplyFrame(term, kind, previous, watching = false) {
         foundStart = true;
         break;
       }
-      return {busy, text: ""};
+      return frame;
     }
 
     const marker = kind === "codex" ? /^•\s(.*)$/u : /^[●⏺]\s(.*)$/u;
@@ -384,15 +446,29 @@ function terminalReplyFrame(term, kind, previous, watching = false) {
       const claudeTool = kind === "claude" && color?.isFgPalette() &&
         ![7, 15, 231].includes(color.getFgColor());
       const toolLabel = /^(?:Ran|Explored|Searched|Called|Updated Plan|Working|Waiting|Reconnecting)\b|^(?:Bash|Read|Write|Edit|Update|Search|Glob|Grep|Agent|TodoWrite|WebFetch|WebSearch|Task)\(/i;
-      const codexTool = kind === "codex" && (/^(?:Messages to be submitted|Queued follow-up inputs|Compacting context)\b/i.test(label) ||
+      const codexTool = kind === "codex" && (/^(?:Messages to be submitted|Queued follow-up inputs|Compacting context|Service tier set to)\b/i.test(label) ||
+        /\(\d+[hms](?:\s*\d+[ms])*\s*[•·]\s*esc\b/i.test(label) ||
         codexPatchPreview(label, cells, rows));
-      if (claudeTool || codexTool || toolLabel.test(label.trimStart())) return {busy, text: ""};
+      if (claudeTool || codexTool || toolLabel.test(label.trimStart())) return frame;
+      if (kind === "codex") {
+        // A visible prompt directly above the bullet can disambiguate an
+        // intentional repeat from a redraw of a previous turn.
+        let above = row - 1;
+        while (above >= start && !line(above).trim()) above--;
+        if (above >= start && codexInputPrompt.test(line(above))) {
+          frame.prompt = line(above).replace(codexInputPrompt, "").trim();
+        }
+      }
       rows.push({cells, text: label, column: 2});
       foundStart = true;
       break;
     }
     const boxedRow = kind === "claude" && /^│.*│$/u.test(text.trim());
-    if (text && (!/^\s{2}/.test(text) || /^\s*(?:⎿|└|│)\s/u.test(text) && !boxedRow)) return {busy, text: ""};
+    if (text && (!/^\s{2}/.test(text) || /^\s*(?:⎿|└|│)\s/u.test(text) && !boxedRow)) {
+      if (kind === "codex" && previous && watching && !prompt.test(text) && !progress.test(text) &&
+          !/^\s*(?:⎿|└|│)/u.test(text)) break;
+      return frame;
+    }
     rows.push({cells, text: text.slice(2), column: 2});
   }
 
@@ -400,6 +476,10 @@ function terminalReplyFrame(term, kind, previous, watching = false) {
   // an existing reply when its trailing lines overlap the new screen.
   let text = "", fence = "";
   rows.reverse();
+  if (!foundStart && kind === "codex" && previous && watching) {
+    const table = continueCodexTable(rows, previous);
+    if (table) return {...frame, text: table};
+  }
   for (let index = 0; index < rows.length; index++) {
     const row = rows[index];
     if (kind === "codex" && !fence && !row.cells.isWrapped && terminalCodeRow(row)) {
@@ -431,8 +511,8 @@ function terminalReplyFrame(term, kind, previous, watching = false) {
   text = text.trim();
   if (!foundStart && previous && text) {
     text = extendTerminalReply(previous, text);
-  } else if (!foundStart && kind !== "agy" && !previous) return {busy, text: ""};
-  return {busy, text};
+  } else if (!foundStart && kind !== "agy" && !previous) return frame;
+  return {...frame, text};
 }
 
 // Codex can emit private-use delimited display instructions directly in prose.
@@ -469,6 +549,26 @@ function liveReplyTextKey(text) {
     .replace(/^[ \t]*[`~]{3,}[^\n]*$/gm, "")
     .replace(/^[ \t|:-]+$/gm, "")
     .replace(/[\s`*_~#|>•\u2500-\u257f]/g, "");
+}
+
+// Codex displays [label](/project/docs/a.md) as label (docs/a.md).
+// Compare against actual saved destinations, never synthesize links from terminal text.
+function matchesRenderedLinks(liveKey, text, key) {
+  if (liveKey.length <= key.length || !text.includes("](") || !liveKey.includes("(")) return false;
+  const paths = new Map();
+  for (const [, raw] of text.matchAll(/\]\(([^()\n]+)\)/g)) {
+    const path = liveReplyTextKey(raw.replace(/#L\d+(?:-L?\d+)?$/i, "")).replace(/^\.\//, "");
+    const name = path.slice(path.lastIndexOf("/") + 1);
+    if (!name) continue;
+    if (!paths.has(name)) paths.set(name, []);
+    paths.get(name).push(path);
+  }
+  const stripped = liveKey.replace(/\(([^()]+)\)/g, (whole, raw) => {
+    const path = raw.replace(/^\.\//, "").replace(/:\d+(?::\d+)?$/, "");
+    const candidates = paths.get(path.slice(path.lastIndexOf("/") + 1));
+    return candidates?.some(saved => saved === path || saved.endsWith("/" + path)) ? "" : whole;
+  });
+  return stripped === key;
 }
 
 // Growing replies keep their finalized Markdown blocks; only the block that is still
@@ -517,6 +617,16 @@ function reconcileNodes(parent, nodes) {
 }
 
 const HISTORY_BATCH = 64;
+
+// Historical Markdown is stable across many terminal paints.
+const replyKeys = new WeakMap();
+function savedReplyKey(entry) {
+  const cached = replyKeys.get(entry);
+  if (cached && cached.text === entry.text) return cached.key;
+  const key = liveReplyTextKey(entry.text || "");
+  replyKeys.set(entry, {text: entry.text, key});
+  return key;
+}
 
 function chatMessageTime(entry) {
   return entry?.time == null ? NaN : new Date(entry.time).getTime();
@@ -576,6 +686,7 @@ const Conversation = {
   expandedAnchors: new Set(), anchorOutputs: new Map(), anchorOutputNodes: new Map(),
 
   init() {
+    this.activityBar = $("codex-activity");
     $("older-messages").addEventListener("click", () => {
       if (this.session?.kind === "codex" && this.page?.pending_full) this.loadCompleteCodexHistory();
       else this.loadPage(-1);
@@ -585,16 +696,17 @@ const Conversation = {
     $("previous-anchor").addEventListener("click", () => this.step(-1));
     $("next-anchor").addEventListener("click", () => this.step(1));
     $("open-anchors").addEventListener("click", () => {
+      if ($("anchor-dialog").open) return $("anchor-dialog").close();
       $("anchor-search").value = "";
       $("anchor-favorites").setAttribute("aria-pressed", "false");
       this.anchorFavorites = null;
       this.expandedAnchors.clear();
       this.renderAnchors();
-      $("anchor-dialog").showModal();
+      showActionPanel($("anchor-dialog"), $("open-anchors"), () => $("anchor-dialog").close());
       // The list runs oldest to newest, so the latest input sits at the bottom.
       const entries = $("anchor-entries");
       entries.scrollTop = entries.scrollHeight;
-      $("anchor-search").focus();
+      if (matchMedia("(pointer: fine)").matches) $("anchor-search").focus();
       this.loadAnchorFavorites();
     });
     $("anchor-search").addEventListener("input", () => this.renderAnchors());
@@ -780,19 +892,55 @@ const Conversation = {
     return true;
   },
 
-  observeTerminal(session, view) {
+  clearActivity() {
+    clearTimeout(this.activityTimeout);
+    this.activityTimeout = null;
+    this.activity = null;
+    if (!this.activityBar || this.activityBar.hidden) return;
+    this.activityBar.hidden = true;
+    $("activity-label").textContent = "";
+    $("activity-time").textContent = "";
+  },
+
+  updateActivity(frame, streaming) {
+    if (!this.activityBar) return;
+    // During a paragraph the CLI can hide its status entirely. Keep the
+    // last label alive on each new chunk, even if history already caught up.
+    if (frame.busy || streaming) {
+      clearTimeout(this.activityTimeout);
+      this.activityTimeout = null;
+    }
+    if (!frame.busy && !this.activityTimeout && (streaming || this.activity)) {
+      this.activityTimeout = setTimeout(() => this.clearActivity(), 1800);
+    }
+    if (!frame.busy && !streaming) return;
+    const next = frame.activity || this.activity || {label: uiText("执行中")};
+    if (next === this.activity) return;
+    const follow = this.activityBar.hidden && !this.anchored && this.nearBottom();
+    if (next.label !== this.activity?.label) $("activity-label").textContent = next.label;
+    if (next.elapsed !== this.activity?.elapsed) $("activity-time").textContent = next.elapsed || "";
+    this.activity = next;
+    this.activityBar.hidden = false;
+    if (follow) $("chat-scroll").scrollTop = $("chat-scroll").scrollHeight;
+  },
+
+  observeTerminal(session, view, lines) {
     if (session !== this.session) return;
     // A fast first paragraph can replace Working within a single animation frame.
     if (session.kind === "codex" && view.agentBusy && !view.agentLock) {
       this.streamSocket = view.socket;
       this.streamUntil = Date.now() + 15000;
+      if (lines) {
+        const activity = codexActivity(i => lines[i], 0, codexComposerRow(lines));
+        if (activity) this.pendingActivity = activity;
+      }
     }
     if (this.liveFrame) return;
     this.liveFrame = requestAnimationFrame(() => {
       this.liveFrame = null;
       if (session !== this.session || session !== state.current || view !== activeView) return;
       if (!session.attached || view.socket?.readyState !== WebSocket.OPEN || view.nativeLocked ||
-          view.codexSide || view.codexUpdate || Approval.current ||
+          view.codexSide || (view.sideChat && view.sideChat.phase !== "draft") || view.codexUpdate || Approval.current ||
           (session.id && view.observedCodexId && session.id !== view.observedCodexId)) {
         this.clearLiveReply();
         return;
@@ -814,19 +962,21 @@ const Conversation = {
       if (changed && (frame.busy || watching || previous)) {
         const key = liveReplyTextKey(frame.text);
         const echo = this.lastTerminalReply;
-        const saved = !previous && echo && echo.id === this.displayedMessages().at(-1)?.id && echo.key.startsWith(key);
+        const messages = this.displayedMessages();
+        const saved = !previous && echo && echo.id === messages.at(-1)?.id && echo.key.startsWith(key);
         const shorter = previous && previous.key.startsWith(key) && key.length < previous.key.length;
         // An idle redraw can expose an unrelated earlier tool or message.
         const related = !previous || key.startsWith(previous.key) || key.includes(previous.key.slice(-160)) ||
           (previous.key.length >= 16 && key.startsWith(previous.key.slice(0, 16)));
-        if (key && !saved && !shorter && (frame.busy || related)) {
+        if (key && !saved && !shorter && (frame.busy || related) &&
+            !this.earlierCodexReply(messages, key, frame.prompt)) {
           const resuming = !previous || previous.finished;
           const continuing = previous && (!previous.finished || related);
-          const live = continuing ? previous : {start: this.page ? this.page.offset + this.displayedMessages().length : undefined};
-          if (previous && live !== previous) this.clearLiveReply();
+          const live = continuing ? previous : {start: this.page ? this.page.offset + messages.length : undefined};
+          if (previous && live !== previous) this.clearLiveReply(true, true);
           clearTimeout(this.finishTimer);
           this.finishTimer = null;
-          Object.assign(live, {text: frame.text, key, finished: false});
+          Object.assign(live, {text: frame.text, key, prompt: frame.prompt, finished: false, rechecked: false});
           if (typeof Delivery !== "undefined") live.paintSample ??= Delivery.sample(Delivery.streams);
           this.liveReply = live;
           this.streamSocket = view.socket;
@@ -836,6 +986,11 @@ const Conversation = {
         }
       }
       const live = this.liveReply;
+      if (session.kind === "codex") {
+        if (!frame.activity && this.pendingActivity) frame.activity = this.pendingActivity;
+        this.pendingActivity = null;
+        this.updateActivity(frame, changed && live?.text === frame.text);
+      }
       if (frame.busy || !live || live.finished || this.finishTimer) return;
       // A pause affects the sync indicator only. Never delay painting new text.
       this.finishTimer = setTimeout(() => {
@@ -854,7 +1009,9 @@ const Conversation = {
     if (typeof AgentControls !== "undefined") AgentControls.toolbar();
   },
 
-  clearLiveReply(render = true) {
+  clearLiveReply(render = true, keepActivity = false) {
+    this.pendingActivity = null;
+    if (!keepActivity) this.clearActivity();
     this.streamSocket = null;
     this.streamUntil = 0;
     cancelAnimationFrame(this.liveFrame);
@@ -876,12 +1033,30 @@ const Conversation = {
     }
   },
 
-  savedReply(live) {
+  // Working can outlive a single exchange. After a follow-up the terminal
+  // may repaint an older bullet, even several prompts behind the current one.
+  earlierCodexReply(messages, key, prompt) {
+    if (this.session?.kind !== "codex" || !this.page || this.page.end !== this.page.total || key.length < 12) return false;
+    let pastPrompt = false;
+    for (let i = messages.length - 1; i >= Math.max(0, messages.length - HISTORY_BATCH); i--) {
+      const entry = messages[i];
+      if (entry.role === "user" && !pastPrompt) {
+        if (prompt && terminalMessageMatches([prompt], entry.text || "")) return false;
+        pastPrompt = true;
+      }
+      if (entry.role !== "assistant") continue;
+      const saved = savedReplyKey(entry);
+      if (saved === key || (key.length >= 20 && saved.startsWith(key)) ||
+          (saved && matchesRenderedLinks(key, entry.text, saved))) return pastPrompt;
+    }
+    return false;
+  },
+
+  savedReply(live, messages = this.displayedMessages()) {
     const page = this.page;
     if (!page || page.end !== page.total) return null;
     // A terminal can draw a rendered table or a link label with no trace of
     // its Markdown. Fall back only to a new assistant at the end of this turn.
-    const messages = this.displayedMessages();
     const tail = messages.at(-1);
     const newTail = tail?.role === "assistant" && page.offset + messages.length > live.start && !live.savedId;
     for (let i = messages.length - 1; i >= 0; i--) {
@@ -890,7 +1065,10 @@ const Conversation = {
       if (!live.savedId && page.offset + i < live.start && entry !== tail) break;
       if (entry.role !== "assistant") continue;
       if (live.savedId && entry.id !== live.savedId) continue;
-      const key = liveReplyTextKey(entry.text);
+      const key = savedReplyKey(entry);
+      if (this.session?.kind === "codex" && key && matchesRenderedLinks(live.key, entry.text, key)) {
+        return {entry, key: live.key};
+      }
       if (entry.id === live.savedId) return {entry, key};
       if (!key) continue;
       // Formatting, wrapping and link destinations may differ from the CLI.
@@ -908,20 +1086,36 @@ const Conversation = {
 
   // Reuse the original DOM node even when history arrives before the terminal
   // goes idle, or when a provider saves several revisions of the same reply.
-  reconcileReply() {
+  reconcileReply(messages = this.displayedMessages()) {
     const live = this.liveReply;
     if (!live) return;
-    const saved = this.savedReply(live);
+    // History can catch up after the preview was painted. Retire only the
+    // preview, keeping the current activity and stream watcher alive.
+    if (this.earlierCodexReply(messages, live.key, live.prompt)) {
+      this.retireLiveReply();
+      return;
+    }
+    const saved = this.savedReply(live, messages);
     if (!saved) return;
     const {entry, key} = saved;
     live.savedId = entry.id;
     live.card ??= this.cards.get(entry.id);
     if (live.card) this.cards.set(entry.id, live.card);
     if (key && live.key.length > key.length && live.key.startsWith(key)) return;
-    this.lastTerminalReply = {id: entry.id, key: live.key};
+    this.finishSavedReply(live);
+  },
+
+  finishSavedReply(live) {
+    this.lastTerminalReply = {id: live.savedId, key: live.key};
     this.streamSocket = null;
+    this.retireLiveReply();
+  },
+
+  retireLiveReply() {
     clearTimeout(this.finishTimer);
+    clearTimeout(this.liveRenderTimer);
     this.finishTimer = null;
+    this.liveRenderTimer = null;
     this.liveReply = null;
     this.updateStreamingControls();
   },
@@ -1227,16 +1421,26 @@ const Conversation = {
     }
     try {
       const revision = !force && (updatingPreview || !this.page?.pending_full) ? this.page?.revision : undefined;
-      const pending = this.liveReply?.finished && this.liveReply.savedId ? this.liveReply : null;
+      const pending = this.liveReply?.finished ? this.liveReply : null;
+      const pendingKey = pending?.key;
       const params = updatingPreview ? {revision, tail: 1}
         : session.kind === "codex" && this.loaded ? {revision, complete: 1} : {revision, preview: 1};
       let history = await this.fetch(params);
       // A CLI can append a link destination or other display-only text. If
       // the saved prefix is stable after idle, settle it in the existing card.
-      if (revision && history?.unchanged && pending && pending === this.liveReply && pending.finished &&
+      if (revision && history?.unchanged && pending && pending === this.liveReply && pending.finished && pending.key === pendingKey &&
           this.page?.revision === revision && !this.anchored && this.page.end === this.page.total) {
-        this.liveReply = null;
-        this.render({bottom: this.nearBottom()});
+        if (pending.savedId && this.savedReply(pending)) {
+          this.finishSavedReply(pending);
+          this.render({bottom: this.nearBottom()});
+        } else if (session.kind === "codex" && !pending.rechecked && !updatingPreview) {
+          // A final redraw can arrive after the indexed revision. Re-read one
+          // recent page without the revision, preserving the current scroll.
+          history = await this.fetch({complete: 1});
+          if (history && this.liveReply === pending && pending.key === pendingKey && pending.finished) {
+            pending.rechecked = true;
+          }
+        }
       }
       if (!history || history.unchanged) return;
       if (history.deferred) history = await this.fetch({complete: 1});
@@ -1568,7 +1772,9 @@ const Conversation = {
       if (this.liveReply?.finished) this.clearLiveReply();
       this.anchored = false;
       this.anchorId = null;
-      if (!this.polling) this.readLatest();
+      // Existing Codex sessions have a dedicated receipt tail poll. Avoid
+      // starting a full history refresh before Enter has reached the PTY.
+      if (!this.polling && !(session.kind === "codex" && session.id && this.page)) this.readLatest();
     }
   },
 
@@ -1610,8 +1816,8 @@ const Conversation = {
         if (this.lastTerminalReply?.id === recent.id) this.lastTerminalReply.id = entry.id;
       }
     }
-    this.reconcileReply();
     const all = this.displayedMessages();
+    this.reconcileReply(all);
     const fragments = [];
     const goals = this.goalCards(page);
     const goalsAt = new Map();
@@ -1772,7 +1978,8 @@ const Conversation = {
   updateCard(card, entry, streaming) {
     const {article, meta, body, role} = card;
     let status = "";
-    if (streaming) status = entry.finished ? uiText("正在同步") : uiText("正在输出");
+    if (streaming) status = !entry.finished ? uiText("正在输出") :
+      entry.rechecked ? uiText("终端预览") : uiText("正在同步");
     else if (role === "goal") {
       status = {active: uiText("进行中"), paused: uiText("已暂停"), cleared: uiText("已清除"), replaced: uiText("已替换"), failed: uiText("无法完成"),
         blocked: uiText("受阻"), complete: uiText("已完成"),

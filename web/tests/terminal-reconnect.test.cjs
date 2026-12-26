@@ -88,11 +88,23 @@ test("a socket stalled before the first PTY frame reuses the existing retry path
     Delivery: {sample() {}}, URL, URLSearchParams, WebSocket: class {close() {calls.push("close"); this.onclose({code: 1006});}},
     stopSocket() {}, render() {}, showConnectionStatus() {}, setTimeout(fn, ms) {timers.push({fn, ms}); return timers.length;},
     clearTimeout() {}, connectInBackground(s) {calls.push(s.token);}};
-  vm.runInNewContext(helper("connect", "function disconnectSession(") + "\nconnect([...openSessions.keys()][0])", ctx);
+  vm.runInNewContext(helper("fitChatTerminal", "function dimensions(") + helper("connect", "function disconnectSession(") + "\nconnect([...openSessions.keys()][0])", ctx);
   assert.equal(timers[0].ms, 15000);
   timers.shift().fn();
   assert.equal(timers.length, 1);
   assert.equal(timers[0].ms, 1000);
   timers[0].fn();
   assert.deepEqual(calls, ["close", "saved"]);
+});
+
+test("Codex chat has a stable canvas independent of phone size, visible terminals keep their dimensions", () => {
+  const fit = vm.runInNewContext(helper("fitChatTerminal","function dimensions(") + "\nfitChatTerminal");
+  const calls = [];
+  const view = {mode:"chat",terminal:{resize(cols, rows){calls.push([cols, rows]);Object.assign(this,{rows,cols});}}};
+  assert.ok(fit({kind:"codex"},view));
+  fit({kind:"codex"},view);
+  assert.equal(fit({kind:"shell"},view),false);
+  view.mode = "terminal";
+  assert.equal(fit({kind:"codex"},view),false);
+  assert.deepEqual(calls,[[112,100]]);
 });

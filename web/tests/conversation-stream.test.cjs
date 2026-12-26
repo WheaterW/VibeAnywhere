@@ -65,6 +65,49 @@ test("read styled output and wrapped lines without tool or footer text", () => {
   assert.equal(read(terminal([""]), "codex", "partial"), null);
 });
 
+test("Codex dynamic activities are separate from the reply, including wrapped interrupt hints", () => {
+  const {terminalReplyFrame: read} = setup();
+  const prompt = ["", "› Ask Codex to do anything", "GPT · /work", "esc to interrupt"];
+  const status = "• Checking budget and time (8m 24s • esc to interrupt)";
+  const only = read(terminal([status, ...prompt]), "codex");
+  assert.equal(only.text, "");
+  assert.equal(only.activity.label, "Checking budget and time");
+  assert.equal(only.activity.elapsed, "8m 24s");
+  const mixed = read(terminal(["• 正在核对。", "", "◦ Checking budget and", "  time (8m 25s • esc to", "  interrupt)", ...prompt]), "codex");
+  assert.equal(mixed.text, "正在核对。");
+  assert.equal(mixed.activity.label, only.activity.label);
+  assert.equal(mixed.activity.elapsed, "8m 25s");
+  assert.equal(read(terminal(["• Checking budget and time is useful.", ...prompt]), "codex").text,
+    "Checking budget and time is useful.");
+  assert.equal(read(terminal(["• Service tier set to priority", ...prompt]), "codex").text, "");
+});
+
+test("Codex activity persists below streamed text, then clears on idle and tab changes", () => {
+  const nodes = {"codex-activity": {hidden: true}, "activity-label": {}, "activity-time": {}};
+  const timers = new Set();
+  const $ = id => nodes[id];
+  const {Conversation: chat} = setup({$, cancelAnimationFrame() {}, clearTimeout(fn) { timers.delete(fn); },
+    setTimeout(fn) { timers.add(fn); return fn; }});
+  chat.activityBar = $("codex-activity");
+  chat.nearBottom = () => false;
+  chat.updateActivity({busy:true, activity:{label:"Checking budget and time", elapsed:"8m 24s"}},false);
+  chat.updateActivity({busy:true, text:"第一段"},true);
+  assert.equal($("activity-label").textContent,"Checking budget and time");
+  assert.equal(chat.liveReply,undefined);
+  chat.updateActivity({busy:false, text:"第二段"},true);
+  assert.equal(chat.activityBar.hidden,false);
+  chat.updateActivity({busy:true,activity:{label:"Reviewing",elapsed:"9m"}},false);
+  assert.equal(timers.size,0);
+  assert.equal($("activity-time").textContent,"9m");
+  chat.updateActivity({busy:false},false);
+  [...timers][0]();
+  assert.equal(chat.activityBar.hidden,true);
+  chat.updateActivity({busy:true,activity:{label:"Working"}},false);
+  chat.clearLiveReply(false);
+  assert.equal(chat.activityBar.hidden,true);
+  assert.equal($("activity-label").textContent,"");
+});
+
 test("Codex edit previews never become live replies, including across partial redraws", () => {
   const {terminalReplyFrame: read} = setup();
   const footer = ["◦ Working (8m 52s • esc to interrupt)", "────────", "› Ask Codex to do anything", "────────"];
@@ -257,6 +300,80 @@ test("a previous turn with matching text cannot take over the live card", () => 
   assert.equal(chat.cards.has("old"), false);
 });
 
+test("late Codex redraw with wrapped paths cannot cover indexed Markdown", () => {
+  const base = "docs/releases/sample-project/assets/example_report_v2/";
+  const table = "\n\n| 资源 | 原计划 | 新计划 |\n| --- | --- | --- |\n| 图片 | 8 张 | **6 张** |";
+  const {chat, card, save} = replay("已更新示例文档。\n\n- 完整文档 (" + base + "index.html)\n" +
+    "- 调整指令 (" + base + "data/\n  EXAMPLES.txt)" + table, true);
+  chat.session = {kind:"codex", id:"session"};
+  chat.liveReply.start = 2; // History was already painted when the terminal redrew.
+  const reply = {role:"assistant", id:"a", text:"已更新示例文档。\n\n- [完整文档](/project/" +
+    base + "index.html)\n- [调整指令](" + base + "data/EXAMPLES.txt)" + table};
+  save(reply);
+  assert.equal(chat.liveReply, null);
+  assert.equal(chat.cards.get("a"), card);
+  assert.equal(chat.lastTerminalReply.id, "a");
+});
+
+test("an unmatched idle Codex frame revalidates the latest page once, without scrolling", async () => {
+  const {chat, card, save} = replay("最终答案", true);
+  save();
+  chat.session = {kind:"codex", id:"session"};
+  chat.loaded = true;
+  chat.page.revision = "r1";
+  const requests = [];
+  chat.fetch = async params => {
+    requests.push(params);
+    if (params.revision) return {unchanged:true};
+    return {...chat.page, messages:[...chat.page.messages, {id:"a", role:"assistant", text:"**最终答案**"}], end:2, total:2};
+  };
+  chat.applyLatest = (page, session, force) => {
+    assert.equal(force, false);
+    chat.page = page;
+    chat.reconcileReply();
+  };
+  await chat.readLatest();
+  await chat.readLatest();
+  assert.equal(requests.filter(r => r.complete && !r.revision).length, 1);
+  assert.equal(chat.liveReply, null);
+  assert.equal(chat.cards.get("a"), card);
+});
+
+test("an unchanged Codex page cannot trigger repeated reloads or erase an unsaved answer", async () => {
+  const {chat, save} = replay("阅读 (docs/b/index.html) 后继续", true);
+  chat.session = {kind: "codex", id: "session"};
+  chat.liveReply.start = 2;
+  save({id: "a", role: "assistant", text: "[阅读](/project/docs/a/index.html) 后继续"});
+  chat.loaded = true;
+  chat.page.revision = "r1";
+  let reloads = 0;
+  chat.fetch = async params => {
+    if (params.revision) return {unchanged: true};
+    reloads++;
+    return chat.page;
+  };
+  chat.applyLatest = () => chat.reconcileReply();
+  await chat.readLatest();
+  await chat.readLatest();
+  assert.equal(reloads, 1);
+  assert.equal(chat.liveReply.rechecked, true);
+  assert.equal(chat.liveReply.savedId, undefined);
+  assert.equal(chat.liveReply.text, "阅读 (docs/b/index.html) 后继续");
+});
+
+test("a poll that finishes after output resumed cannot settle the newer preview", async () => {
+  const {chat, save} = replay("部分文字和后续", true);
+  save({id: "a", role: "assistant", text: "部分文字"});
+  chat.session = {kind: "codex", id: "session"};
+  chat.page.revision = "r1";
+  chat.fetch = async () => {
+    chat.liveReply.key += "新内容";
+    return {unchanged: true};
+  };
+  await chat.readLatest();
+  assert.equal(chat.liveReply.savedId, "a");
+});
+
 test("a display-only file path cannot leave a completed reply syncing forever", async () => {
   const {chat, card, save} = replay("查看报告 (docs/report.md:42)", true);
   save({role: "assistant", id: "a", text: "查看[报告](./docs/report.md)"});
@@ -386,7 +503,7 @@ function submissionFixture(kind, text) {
   const field = {value: text};
   const notices = [];
   const screen = app.slice(app.indexOf("function terminalScreen("), app.indexOf("function terminalPromptNeedsAttention("));
-  const functions = vm.runInNewContext(source + screen + handlers + "\n({inspectCodexSubmission, agySubmissionBaseline, inspectAgySubmission, confirmSubmission, waitForSubmission})", {
+  const functions = vm.runInNewContext(source + screen + handlers + "\n({clearSubmission, inspectCodexSubmission, agySubmissionBaseline, inspectAgySubmission, confirmSubmission, waitForSubmission})", {
     activeView, state: {current: session}, $: () => field, clearTimeout, resizeDraft() {},
     updateConnectionControls() {}, notice: (text) => notices.push(text), WebSocket: {OPEN: 1},
   });
@@ -411,6 +528,30 @@ test("accept a newly queued Codex message without waiting for history or clearin
   assert.equal(notices.length, 1);
   inspect(activeView, codexPrompt);
   assert.equal(activeView.codexQueuedCount, 0);
+});
+
+test("Codex solid editor excludes the live draft and accepts a multiline turn above it", () => {
+  const {codexSubmissionFrame: read} = setup();
+  const footer = "00000000-0000-7000-8000-000000000004 · GPT-6.3 Astra xhigh · /work";
+  const rows = ["› 核对", "  数据", "", "  再汇总", "", "• Working", "", "› 核对", "  数据", "", "  再汇总", "", footer];
+  const term = terminal(rows, [], [0,1,2,3,6,7,8,9,10,11]);
+  term.buffer.active.cursorY = 10;
+  const result = read(term, rows);
+  assert.deepEqual([...result.messages], ["核对\n  数据\n\n  再汇总"]);
+  term.buffer.active.cursorY = 12;
+  assert.equal(read(term, rows), null);
+  term.buffer.active.cursorY = 10;
+  assert.equal(read(term, rows.slice(0,-1)), null);
+});
+
+test("ending a detached receipt preserves the original and any newer draft separately", () => {
+  for (const next of ["", "新的草稿"]) {
+    const {clearSubmission, activeView, field} = submissionFixture("codex", next);
+    activeView.submission = {text: "第一段\n\n第二段", detached: true};
+    clearSubmission(activeView);
+    assert.equal(field.value, next || "第一段\n\n第二段");
+    assert.equal(activeView.unconfirmed, next ? "第一段\n\n第二段" : undefined);
+  }
 });
 
 test("confirm a new multiline Codex message when context compaction starts before history updates", () => {
@@ -733,4 +874,80 @@ test("history cache bounds inactive pages and keeps its most recent range", () =
   assert.equal(c.historyCache(session).entries.size,384);
   assert.equal(c.cachedHistory(session,{after:0}),null);
   assert.equal(c.cachedHistory(session).messages.at(-1).id,"1023");
+});
+
+test("Codex redraws an entire table without the reply bullet, then scrolls out the header", () => {
+  const {terminalReplyFrame: read} = setup();
+  const next = (rows, text) => read(terminal([...rows,"","› Ask",""]), "codex", text, true).text;
+  let text = next(["• First paragraph.", "", "  Next paragraph."], "");
+  const header = ["   Id      Value", "  ━━━━━━  ━━━━━━━"];
+  const rule = "  ──────  ───────";
+  const line = n => "   " + String(n).padEnd(8) + n * 3;
+  text = next([...header,line(0),rule,line(1)],text);
+  assert.match(text, /Next paragraph\.\n\n\| Id \| Value \|/);
+  for (let n = 2; n <= 35; n++) {
+    const frame = [rule,line(n-1),rule,line(n)];
+    if (n === 35) frame.push("", "  Last paragraph.");
+    text = next(frame,text);
+    assert.ok(text.includes("| " + n + " | " + n*3 + " |"));
+  }
+  assert.equal(text.match(/^\| \d+ \|/gm).length,36);
+  assert.ok(text.endsWith("Last paragraph."));
+  assert.equal(next(["• Ran ls",...header,line(1)],text),"");
+  assert.equal(next([rule,line(81),rule,line(82)],text),text);
+});
+
+const oldComment = {id: "old", role: "assistant", text: "新版相册已生成预览。每页可以展示 **6 张**，还有其他图片待处理。"};
+const followUp = {id: "next", role: "user", text: "能按日期排序吗？"};
+const newComment = {id: "new", role: "assistant", text: "我会按照片的拍摄日期排序。"};
+const toolCall = {id: "tool", role: "tool"};
+const oldScreen = "新版相册已生成预览。每页可以展示 6 张，\n还有其他图片待处理。";
+
+test("Codex follow-ups retire an old preview on history arrival without borrowing a newer card", () => {
+  for (const finished of [false, true]) {
+    for (const later of [[], [newComment], [newComment, toolCall, {id: "second", role: "user", text: "继续"}]]) {
+      const {chat, save} = replay(oldScreen, finished);
+      chat.session = {kind: "codex"};
+      chat.streamSocket = {};
+      chat.finishTimer = chat.liveRenderTimer = 123;
+      save(oldComment, followUp, ...later);
+      assert.equal(chat.liveReply, null);
+      assert.equal(chat.cards.size, 0);
+      assert.equal(chat.finishTimer, null);
+      assert.equal(chat.liveRenderTimer, null);
+      assert.ok(chat.streamSocket);
+    }
+  }
+});
+
+test("busy Codex redraws cannot revive an earlier answer or overwrite the current stream", () => {
+  let paint;
+  const session = {attached: true, kind: "codex", id: "session"};
+  const view = {socket: {readyState: 1}};
+  const {Conversation: chat} = setup({state: {current: session}, activeView: view, WebSocket: {OPEN: 1},
+    Approval: {}, requestAnimationFrame(fn) {paint = fn; return 1;}});
+  chat.session = session;
+  chat.page = {id: session.id, messages: [oldComment], offset: 0, end: 1, total: 1};
+  chat.codexTail = {id: session.id, messages: [oldComment, followUp, newComment, toolCall]};
+  const seen = [];
+  chat.scheduleLiveReply = () => seen.push(chat.liveReply.text);
+  chat.updateActivity = () => {};
+  function update(...lines) {
+    view.terminal = terminal([...lines, "◦ Working (1s • esc to interrupt)", "› Ask Codex to do anything"]);
+    chat.observeTerminal(session, view);
+    paint();
+  }
+  update("• " + oldComment.text);
+  update("• 新的分析结果");
+  update("• " + oldComment.text);
+  assert.deepEqual(seen, ["新的分析结果"]);
+  assert.equal(chat.liveReply.text, "新的分析结果");
+  chat.codexTail.messages = [oldComment, followUp];
+  update("› " + followUp.text, "", "• " + oldComment.text);
+  chat.reconcileReply();
+  assert.equal(chat.liveReply.text, oldComment.text);
+  chat.codexTail.messages.push({...oldComment, id: "repeated"});
+  chat.reconcileReply();
+  assert.equal(chat.liveReply, null);
+  assert.equal(chat.lastTerminalReply.id, "repeated");
 });

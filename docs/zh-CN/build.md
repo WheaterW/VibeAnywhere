@@ -68,16 +68,18 @@ bash android/build.sh
 swift test --package-path ios --only-use-versions-from-resolved-file -j 3
 node --test ios/Tests/bridge.test.cjs
 python3.12 scripts/package-ios.py
-cd dist/ios-v0.2.0
+cd "dist/ios-v$(node -p "require('./packaging/package.json').version")"
 shasum -a 256 -c SHA256SUMS
 ```
 
-本版使用 `MARKETING_VERSION=0.2.0` 和 `CURRENT_PROJECT_VERSION=4`。版本号与其他客户端一致，每次分发都要同步递增 Debug 和 Release 的构建号。脚本拒绝覆盖已有目录。完成后回到仓库根目录。
+`MARKETING_VERSION` 使用不带 beta 后缀的版本号，每次分发同步递增 Debug 和 Release 的 `CURRENT_PROJECT_VERSION`。脚本拒绝覆盖已有目录。完成后回到仓库根目录。
 
 1. 在已审核的提交上手动运行 [iOS 工作流](../../.github/workflows/ios.yml)，或推送匹配的 `ios-v` 标签触发。工作流只生成构件。解压下载的构件，校验 IPA，在 iPhone 和 iPad 上按[真机清单](../../ios/README.md#测试)自签测试。
 2. 将测试过的原始 `-unsigned.ipa` 与其他客户端放入同一版发布目录，统一生成 `SHA256SUMS`。个人签名包、证书和描述文件留在本机。iOS 和 iPadOS 使用手动签名与更新。
 
-## 打包 macOS 和 Android
+## 四端测试包
+
+先准备同版本的 Windows ZIP 和 iOS 未签名 IPA。Windows ZIP 放在 `dist/`，Windows 构建使用下方生成的同一份 Linux 工作台。四端合包时，`--all` 会核对工作台文件及 IPA 版本和设备支持范围。只打包 Mac 和 Android 时可省略该选项。
 
 在 Mac 上准备好两端构建环境。妥善保管 Android 签名目录，使用全新的输出路径。Mac 版默认使用本地签名。如需 Developer ID 签名和公证，参阅 [Mac 分发指南](../../mac/RELEASE.md)。
 
@@ -88,7 +90,7 @@ export VIBE_ANYWHERE_MAC_OUTPUT="$PWD/dist/mac-$version"
 bash scripts/build-remote.sh
 bash mac/build.sh --remote-dir "$VIBE_REMOTE_OUTPUT"
 bash android/build.sh
-bash scripts/package-client-beta.sh "$VIBE_ANYWHERE_MAC_OUTPUT/Vibe Anywhere.app" "$VIBE_REMOTE_OUTPUT"
+bash scripts/package-client-beta.sh "$VIBE_ANYWHERE_MAC_OUTPUT/Vibe Anywhere.app" "$VIBE_REMOTE_OUTPUT" --all
 (cd "dist/clients-$version" && shasum -a 256 -c SHA256SUMS)
 ```
 

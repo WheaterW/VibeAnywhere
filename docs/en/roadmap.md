@@ -15,7 +15,7 @@ Run `workspaceTimingStats()` in the workspace console to see median and P95 mill
 **Proposed chat toolbar** (illustrative values)
 
 ```text
-[Chat | Terminal]   [Current model · High ▾]   [5h · 62% left]   [⋯]
+[Chat | Terminal]   [Current model · High ▾]   [My inputs] [Fast] [Goal] [Usage]   [⋯]
 [Message…                                                    ] [Send]
 ```
 
@@ -23,7 +23,7 @@ Open a popover on desktop and a bottom sheet on phones. Shorten labels on narrow
 
 - [ ] **Start with read-only queries.** Start with Codex and verify each capability separately for Claude Code and AGY. Show the active session’s actual model and reasoning effort. Open usage details to see each limit window, reset time, last refresh and a manual refresh action. Separate account limits from context usage. Label consumption alone as “Usage”. Show “Unavailable” for missing data and never guess the percentage left.
 - [ ] **Add model switching.** Get available options for the connected server and account. Group model, reasoning effort and Fast mode where supported. Explain whether changes affect the active session, the next turn or new sessions. Read back the effective state before updating the label. Mark new-session defaults separately and never restart a task silently.
-- [ ] **Reduce toolbar clutter.** Move Goal, Fork and My Inputs into the overflow menu. Show previous and next only while browsing inputs, and jump to latest only when away from the bottom. Keep Stop accessible while a task runs. Keep approvals and unresolved receipts visible.
+- [ ] **Reduce toolbar clutter.** Keep My inputs, Fast, Goal and Usage visible. Put Fork in the overflow menu. Show previous and next only while browsing inputs, and jump to latest only when away from the bottom. Keep Stop accessible while a task runs. Keep approvals and unresolved receipts visible.
 
 ### Integration and acceptance checks
 

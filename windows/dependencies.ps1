@@ -43,7 +43,7 @@ internal static class Bundle {
 $assets = @(
     'agent-controls.js','delivery.js','app.js','approval.js','conversation.js','file-actions.js','files.js','i18n.js',
     'index.html','markdown-editor.js','pdf-reader.js','preview.js','style.css',
-    'terminal-history.js','trash.js','va.png'
+    'side-chat.js','terminal-history.js','trash.js','va.png'
 )
 foreach ($asset in $assets) {
     Copy-Item -LiteralPath "$root\web\static\$asset" -Destination "$out\static"

@@ -26,6 +26,7 @@
   <script defer src="/static/trash.js"></script>
   <script defer src="/static/delivery.js"></script>
   <script defer src="/static/agent-controls.js"></script>
+  <script defer src="/static/side-chat.js"></script>
   <script defer src="/static/app.js"></script>
 </head>
 <body>
@@ -35,6 +36,9 @@
     <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h5l2.5 3H19a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
     <symbol id="i-file" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6m-6 4h6"/></symbol>
     <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m-4-4 4 4 4-4M4 16v4h16v-4"/></symbol>
+    <symbol id="i-goal" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9M12 7a5 5 0 1 0 5 5M12 12l5-5m-1 1V5l4-4v3h3l-4 4z"/></symbol>
+    <symbol id="i-flash" viewBox="0 0 24 24"><path d="M14 2 4 14h7l-1 8 10-12h-7z"/></symbol>
+    <symbol id="i-gauge" viewBox="0 0 24 24"><path d="M4 18a10 10 0 1 1 16 0H4zM12 13l5-5"/><circle cx="12" cy="13" r="1"/></symbol>
     <symbol id="i-locate" viewBox="0 0 24 24"><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/><path d="M12 3v3m0 12v3M3 12h3m12 0h3"/></symbol>
     <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4"/></symbol>
     <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M19.5 10a8 8 0 1 0-.9 6M20 4v6h-6"/></symbol>
@@ -270,6 +274,11 @@
               <div id="chat-scroll-thumb" class="chat-scroll-thumb"></div>
             </div>
           </div>
+          <div id="codex-activity" hidden>
+            <span class="activity-pulse" aria-hidden="true"></span>
+            <span id="activity-label" role="status" translate="no"></span>
+            <span id="activity-time" role="timer"></span>
+          </div>
         </div>
         <div id="terminal-panel-controls" class="terminal-panel-controls" hidden>
           <span>原生终端</span>
@@ -295,14 +304,14 @@
                 <button id="view-terminal" type="button" aria-pressed="false"><svg><use href="#i-terminal"/></svg>终端</button>
               </div>
               <div class="history-navigation">
-                <button id="open-anchors" class="text-button" type="button"><svg><use href="#i-list"/></svg>我的输入</button>
+                <button id="open-anchors" class="adaptive-action text-button" type="button" title="我的输入" aria-label="我的输入"><svg aria-hidden="true"><use href="#i-list"/></svg><span>我的输入</span></button>
                 <button id="previous-anchor" class="text-button" type="button" aria-label="上一条输入" title="上一条输入">上一条</button>
                 <button id="next-anchor" class="text-button" type="button" aria-label="下一条输入" title="下一条输入">下一条</button>
                 <button id="latest-messages" class="text-button" type="button">回到最新</button>
               </div>
+              <span id="agent-running" class="session-queue-status" role="status" hidden>执行中</span>
             </div>
             <div id="keys" class="keys" aria-label="终端快捷键" hidden>
-              <button type="button" data-key="Escape">Esc</button>
               <button type="button" data-key="Tab">Tab</button>
               <button type="button" data-key="Up" aria-label="上">↑</button>
               <button type="button" data-key="Down" aria-label="下">↓</button>
@@ -312,26 +321,49 @@
               <button type="button" id="terminal-ctrl-slash" aria-label="Ctrl 斜杠" title="发送 Ctrl+/" hidden>/</button>
               <button type="button" id="terminal-shift" data-key="Shift" aria-pressed="false">Shift</button>
               <button type="button" data-key="Enter">Enter</button>
+              <button type="button" data-key="Escape">Esc</button>
             </div>
             <div id="session-shortcuts" class="session-shortcuts" aria-label="会话快捷键" hidden>
-              <button id="terminal-side-return" class="quiet" type="button" title="关闭 Codex 侧聊并返回主会话" hidden>BTW 侧聊 · 返回主会话</button>
               <span id="session-queue-status" class="session-queue-status" role="status" hidden></span>
               <button id="end-submission-wait" class="quiet" type="button" title="结束回执等待并保留草稿" hidden>结束等待</button>
-              <span id="agent-running" class="session-queue-status" role="status" hidden>执行中</span>
-              <button id="interrupt-session" class="quiet" type="button" title="发送 Ctrl+C 到当前终端">Ctrl+C</button>
               <button id="shortcut-model" class="quiet" type="button">模型</button>
               <button id="shortcut-effort" class="quiet" type="button">思考强度</button>
-              <button id="shortcut-usage" class="quiet" type="button" hidden>用量</button>
+              <button id="shortcut-usage" class="adaptive-action quiet" type="button" hidden title="用量" aria-label="用量"><svg aria-hidden="true"><use href="#i-gauge"/></svg><span>用量</span></button>
               <button id="shortcut-agy-fork" class="quiet" type="button" title="调用 AGY 原生 /fork" hidden>Fork</button>
-              <button id="shortcut-fast" class="quiet" type="button" title="调用原生 Fast 模式切换">Fast</button>
-              <button id="shortcut-goal" class="quiet" type="button" title="设置 Codex 目标" hidden>Goal</button>
-              <button id="agent-more" class="quiet" type="button" hidden aria-haspopup="dialog" aria-label="更多操作">•••</button>
+              <button id="shortcut-fast" class="adaptive-action quiet" type="button" title="调用原生 Fast 模式切换" aria-label="快速"><svg aria-hidden="true"><use href="#i-flash"/></svg><span>快速</span></button>
+              <button id="shortcut-goal" class="adaptive-action quiet" type="button" aria-controls="goal-dialog" title="Codex 目标" hidden aria-label="目标"><svg aria-hidden="true"><use href="#i-goal"/></svg><span>目标</span></button>
+              <button id="shortcut-btw" class="adaptive-action quiet" type="button" hidden title="侧聊 /btw" aria-label="侧聊 /btw" aria-controls="side-chat"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M14 14H8l-5 4v-5a3 3 0 0 1-1-2V6a3 3 0 0 1 3-3h9a3 3 0 0 1 3 3v5a3 3 0 0 1-3 3Z"/><path d="M20 9a3 3 0 0 1 2 3v9l-4-3h-7a3 3 0 0 1-2-1"/></svg><span>侧聊</span></button>
+              <button id="agent-more" class="quiet" type="button" hidden aria-haspopup="dialog" aria-label="更多操作"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="6" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="18" cy="12" r="1.8"/></svg></button>
             </div>
             <div id="history-actions" class="history-actions" hidden>
               <button id="resume-current" class="primary" type="button">恢复并继续</button>
               <button id="fork-current" class="secondary" type="button"><svg><use href="#i-fork"/></svg>Fork</button>
             </div>
           </div>
+          <div id="side-chat" hidden>
+            <div class="side-heading">
+              <strong id="side-label" role="status">侧聊</strong>
+              <button id="side-Left" type="button" class="text-button" hidden>上一条</button>
+              <button id="side-Right" type="button" class="text-button" hidden>下一条</button>
+              <button id="side-Tab" type="button" class="text-button" hidden>展开</button>
+              <button id="side-switch" type="button" class="text-button" hidden>查看主会话</button>
+              <button id="terminal-side-return" type="button" class="secondary">返回主会话</button>
+            </div>
+            <div id="side-content" tabindex="0" hidden>
+              <div id="side-history"></div>
+              <div id="side-prompt"></div>
+              <div id="side-answer"></div>
+            </div>
+            <form id="side-form" class="composer">
+              <input id="side-question" autocomplete="off" enterkeyhint="send" aria-label="侧聊问题" placeholder="输入侧聊问题">
+              <button id="side-send" type="submit" class="primary">提问</button>
+            </form>
+          </div>
+          <details id="receipt-original" hidden>
+            <summary>查看未确认的原文</summary>
+            <div id="receipt-text" translate="no"></div>
+            <button id="receipt-dismiss" type="button" class="quiet" hidden>移除这份原文</button>
+          </details>
           <form id="composer" class="composer">
             <textarea id="message" rows="1" enterkeyhint="enter" placeholder="输入消息，或输入 / 命令" aria-label="消息"></textarea>
             <button id="send-message" type="submit" class="primary">发送</button>
@@ -631,15 +663,40 @@
     <div class="dialog-body" id="agent-body"></div>
   </dialog>
   <dialog id="goal-dialog" aria-labelledby="goal-heading">
-    <div class="dialog-heading"><h2 id="goal-heading">设置 Codex 目标</h2><button class="icon-button bare" type="button" data-close="goal-dialog" aria-label="关闭"><svg><use href="#i-close"/></svg></button></div>
+    <div class="dialog-heading">
+      <h2 id="goal-heading">Codex 目标</h2>
+      <button id="goal-refresh" class="text-button" type="button" hidden>刷新</button>
+      <button class="icon-button bare" type="button" data-close="goal-dialog" aria-label="关闭"><svg><use href="#i-close"/></svg></button>
+    </div>
     <form id="goal-form" class="dialog-body">
-      <label for="goal-input">目标内容</label>
-      <textarea id="goal-input" rows="5" required autofocus></textarea>
-      <p id="goal-error" class="error" role="alert"></p>
-      <div class="dialog-footer">
-        <button class="text-button" type="button" data-close="goal-dialog">取消</button>
-        <button id="goal-submit" class="primary" type="submit">发送目标</button>
+      <div id="goal-loading" role="status" hidden>正在读取目标…</div>
+      <section id="goal-current" hidden>
+        <div class="goal-info"><strong id="goal-status"></strong><span id="goal-elapsed"></span></div>
+        <div id="goal-created"></div>
+        <div id="goal-objective" tabindex="0"></div>
+      </section>
+      <div id="goal-management" class="dialog-footer" hidden>
+        <button id="goal-toggle" class="secondary" type="button">暂停目标</button>
+        <button id="goal-clear" class="secondary" type="button">清除目标</button>
+        <button id="goal-replace" type="button" class="primary">替换目标</button>
       </div>
+      <div id="goal-confirm" hidden>
+        <p>确定清除当前目标？清除后将停止该目标的计时。</p>
+        <div class="dialog-footer">
+          <button id="goal-clear-cancel" class="text-button" type="button">取消</button>
+          <button id="goal-clear-confirm" class="danger" type="button">确认清除</button>
+        </div>
+      </div>
+      <div id="goal-editor" hidden>
+        <label id="goal-input-label" for="goal-input">目标内容</label>
+        <textarea id="goal-input" rows="5" required></textarea>
+        <div id="goal-replace-note" hidden>提交后先清除当前目标，再创建新目标，累计时间从零开始。</div>
+        <div class="dialog-footer">
+          <button id="goal-back" class="text-button" type="button">返回</button>
+          <button id="goal-submit" class="primary" type="submit">发送目标</button>
+        </div>
+      </div>
+      <p id="goal-error" class="error" role="alert"></p>
     </form>
   </dialog>
   <dialog id="trash-confirm" aria-labelledby="trash-title">

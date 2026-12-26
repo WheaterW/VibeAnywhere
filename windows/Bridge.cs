@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Drawing;
 using System.Collections.Generic;
 using System.Threading.Tasks;
@@ -139,8 +140,9 @@ internal sealed partial class Workspace {
     internal static bool LocalAsset(string service,string path) {
         // Serve matching UI assets only for versions with a known API.
         if(service!="0.2.0-beta.23" && service!="0.2.0-beta.24")return false;
-        return path=="/" || path=="/static/app.js" || path=="/static/preview.js" ||
-            path=="/static/style.css" || path=="/static/i18n.js" || path=="/static/va.png";
+        // Use a complete local UI with the local index, including newer
+        // scripts that are missing from these older Linux bundles.
+        return path=="/" || Regex.IsMatch(path,@"\A/static/[A-Za-z0-9_-]+\.(js|css|png)\z");
     }
     void Resource(CoreWebView2 web,CoreWebView2WebResourceRequestedEventArgs e) {
         if(!Online || !Allowed(e.Request.Uri,Origin)||e.Response!=null)return;

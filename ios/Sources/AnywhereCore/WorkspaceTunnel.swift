@@ -146,7 +146,21 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
     }
 }
 
+// Reserve the WebView's loopback origin while replacing a failed SSH transport.
+// New local requests fail closed until the replacement has authenticated.
+private final class ForwardTarget: @unchecked Sendable {
+    private let lock = NSLock()
+    private var channel: Channel?
+    init(_ channel: Channel) { self.channel = channel }
+    var current: Channel? {
+        get { lock.withLock { channel } }
+        set { lock.withLock { channel = newValue } }
+    }
+}
+
 public final class WorkspaceTunnel: Sendable {
+    private let forwarding: ForwardTarget
+    private let profileID: UUID
     private static let group = MultiThreadedEventLoopGroup(numberOfThreads: 1)
     private let root: Channel
     private let target: Channel
@@ -154,12 +168,26 @@ public final class WorkspaceTunnel: Sendable {
     public let login: WorkspaceLogin
     public let origin: URL
 
-    private init(root: Channel, target: Channel, listener: Channel, login: WorkspaceLogin, port: Int) {
+    private init(root: Channel, target: Channel, listener: Channel, login: WorkspaceLogin, port: Int,
+                 forwarding: ForwardTarget, profileID: UUID) {
+        self.forwarding = forwarding
+        self.profileID = profileID
         self.root = root
         self.target = target
         self.listener = listener
         self.login = login
         origin = URL(string: "http://127.0.0.1:\(port)")!
+    }
+
+    public func suspendTransport() {
+        forwarding.current = nil
+        root.close(promise: nil)
+    }
+
+    public func route(to replacement: WorkspaceTunnel) -> Bool {
+        guard profileID == replacement.profileID, listener.isActive, replacement.target.isActive else { return false }
+        forwarding.current = replacement.target
+        return true
     }
 
     public func close() {
@@ -179,11 +207,11 @@ public final class WorkspaceTunnel: Sendable {
         return URLSession(configuration: config, delegate: NoRedirect(), delegateQueue: nil)
     }
 
-    public func check() async throws {
+    public func check(timeout: TimeInterval = 6) async throws {
         guard target.isActive, listener.isActive else { throw ClientIssue.connection }
         guard login.expiration.timeIntervalSinceNow > 120 else { throw ClientIssue.expired }
         var request = URLRequest(url: origin.appendingPathComponent("api/status"))
-        request.timeoutInterval = 6
+        request.timeoutInterval = timeout
         request.setValue("\(WorkspaceLogin.name)=\(login.cookie)", forHTTPHeaderField: "Cookie")
         let session = Self.session()
         defer { session.invalidateAndCancel() }
@@ -244,13 +272,14 @@ public final class WorkspaceTunnel: Sendable {
                     }.get()
                 } catch { result.fail(error); throw error }
                 let login = try await result.futureResult.get()
-                let listener = try await listen(target).get()
+                let forwarding = ForwardTarget(target)
+                let listener = try await listen(forwarding).get()
                 guard let port = listener.localAddress?.port else {
                     listener.close(promise: nil)
                     throw ClientIssue.connection
                 }
-                target.closeFuture.whenComplete { _ in listener.close(promise: nil) }
-                let tunnel = WorkspaceTunnel(root: root, target: target, listener: listener, login: login, port: port)
+                let tunnel = WorkspaceTunnel(root: root, target: target, listener: listener, login: login, port: port,
+                                             forwarding: forwarding, profileID: profile.id)
                 try await tunnel.check()
                 try Task.checkCancellation()
                 return tunnel
@@ -261,10 +290,13 @@ public final class WorkspaceTunnel: Sendable {
         } onCancel: { root.close(promise: nil) }
     }
 
-    private static func listen(_ target: Channel) -> EventLoopFuture<Channel> {
+    private static func listen(_ forwarding: ForwardTarget) -> EventLoopFuture<Channel> {
         ServerBootstrap(group: group)
             .childChannelInitializer { local in
-                child(target) { remote in
+                guard let target = forwarding.current else {
+                    return local.eventLoop.makeFailedFuture(ClientIssue.connection)
+                }
+                return child(target) { remote in
                     try remote.pipeline.syncOperations.addHandler(Bytes(command: "vibe-anywhere-http"))
                     try remote.pipeline.syncOperations.addHandler(Forward(local))
                     try local.pipeline.syncOperations.addHandler(Forward(remote))

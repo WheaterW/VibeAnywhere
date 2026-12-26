@@ -4,6 +4,14 @@
 // into the panel, and never infer an account quota from a context percentage.
 function agentFooter(lines, kind, id) {
   for (const line of lines.filter(line => line.trim()).slice(-8).reverse()) {
+    if (kind === "agy") {
+      const model = /(?:^|\s{3,})((?:Gemini|Claude|GPT|Orchestrator)[\w .()-]{1,65})\s*[·•]\s*(low|medium|high|xhigh|max|default)\s*$/i.exec(line);
+      if (model) return model[1].trim() + " · " + model[2];
+    }
+    if (kind === "codex") {
+      const short = /^\s*(gpt-[\w.-]+(?: [\w.-]+){0,3}\s+(?:minimal|low|medium|high|xhigh|extra high|max|ultra|default)(?: fast)?)\s*[·•]\s*[~/]/i.exec(line);
+      if (short) return short[1];
+    }
     const match = kind === "codex" ?
       /^\s*[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}\s*[·•|]\s*([^·•|]{1,90})(?:[·•|]|$)/i.exec(line) :
       /^\s*(?:Model|模型)\s*[:：]\s*([^·•|]{1,90})(?:[·•|]|$)/i.exec(line);
@@ -16,47 +24,204 @@ function agentFooter(lines, kind, id) {
   return "";
 }
 
-function agentMenu(lines) {
+// Both CLIs can draw a horizontal gauge. Only map the pointer to a label
+// when the scale, direction, selection and cancellation hints are visible.
+function effortGauge(lines) {
+  const rows = lines.slice(-18).map(line => line.replace(/^[│┃]|[│┃]$/g, " ").trimEnd());
+  while (rows.length && !rows.at(-1)) rows.pop();
+  const title = rows.findLast(row => /^\s*(?:(?:select|choose|set) )?(?:reasoning )?effort(?: level)?(?: for .+)?$/i.test(row));
+  if (!title) return null;
+  const body = rows.slice(rows.lastIndexOf(title) + 1);
+  const help = body.slice(-2).join(" ");
+  if (!/←.*→/u.test(help) || !/\benter\b.*(?:confirm|select|save)/i.test(help) ||
+      !/\besc\b.*(?:back|cancel|close)/i.test(help) ||
+      /approv|permission|interrupt|allow |trust |would you|do you|submit answer/i.test(body.join(" "))) return null;
+  const track = body.findIndex(row => /^\s*[─━┆┊│┄═━•·●○╌\- ]*[▲◆▼][─━┆┊│┄═•·●○╌\- ]*$/u.test(row));
+  if (track < 0 || !body[track + 1]) return null;
+  const pointer = body[track].search(/[▲◆▼]/u);
+  const labels = body[track + 1];
+  const matches = [...labels.matchAll(/\b(?:minimal|low|medium|high|xhigh|max|ultracode)\b/gi)];
+  if (matches.length < 2 || matches.map(m => m[0]).join(" ") !== labels.trim().replace(/\s+/g, " ")) return null;
+  const hits = matches.filter(m => pointer >= m.index && pointer < m.index + m[0].length);
+  if (hits.length !== 1 || new Set(matches.map(m => m[0].toLowerCase())).size !== matches.length) return null;
+  const selected = matches.indexOf(hits[0]);
+  const options = matches.map(([name], i) => ({name, label:name, selected:i === selected, number:i + 1}));
+  return {type:"effort", heading:title.trim(), horizontal:true, options, selected,
+    key:JSON.stringify(["gauge", title.trim(), options.map(o => o.name)])};
+}
+
+// AGY's searchable picker has two independent cursors. The model at the
+// bottom is the committed value, not the highlighted row above the gauge.
+function agyPicker(rows) {
+  const start = rows.findLastIndex(row => /^switch model$/i.test(row));
+  const end = rows.findLastIndex(row => /^Keyboard:/i.test(row));
+  if (start < 0 || end <= start) return null;
+  const help = rows.slice(end).join(" ");
+  if (!/↑\s*\/\s*↓\s+Navigate.*\benter\s+(?:to\s+)?select\b.*\besc\s+(?:go\s+)?back\b/i.test(help) ||
+      /approv|permission|interrupt|allow |trust |would you|do you|submit answer/i.test(rows.slice(start).join(" "))) return null;
+  const body = rows.slice(start+1, end).filter(Boolean);
+  if (!/^Search:\s*$/i.test(body.shift())) return null;
+  if (/^[─━_]+$/u.test(body[0])) body.shift();
+  const options = [];
+  while (body.length && !/^Effort\b/i.test(body[0])) {
+    const row = /^([>❯›▸▶])?\s*((?:Gemini|Claude|GPT|Orchestrator)\b[\w .()+/-]{0,100}?)(?:\s+\(current\))?$/i.exec(body.shift());
+    if (!row) return null;
+    const name = row[2].trim();
+    options.push({name, label:name, number:options.length+1, selected:!!row[1]});
+  }
+  const names = options.map(o => o.name);
+  if (options.length < 2 || new Set(names).size !== names.length || options.filter(o => o.selected).length !== 1) return null;
+  let effort;
+  if (body.length && /←\s*\/\s*→\s+Effort/i.test(help)) {
+    const marks = body[0].match(/[●○◉⦿⊙◎◍]/gu) || [];
+    const levels = (body[1] || "").toLowerCase().split(/\s+/);
+    const selected = marks.findIndex(m => /[◉⦿⊙◎◍]/u.test(m));
+    if (selected >= 0 && marks.length === levels.length && marks.length >= 2 &&
+        marks.every((m,i) => i === selected || m === (i < selected ? "●" : "○")) &&
+        levels.every(level => /^(?:minimal|low|medium|high|xhigh|max)$/.test(level)) &&
+        new Set(levels).size === levels.length) effort = {levels, selected};
+  }
+  return {type:"model", heading:"Switch Model", combined:true, options, effort,
+    selected:options.findIndex(o => o.selected), key:JSON.stringify(["agy", names])};
+}
+
+function agentMenu(lines, kind) {
+  if (kind === "claude" || kind === "agy") {
+    const gauge = effortGauge(lines);
+    if (gauge) return gauge;
+  }
   const rows = lines.slice(-50).map(line => line.trim().replace(/^[│┃]\s*|\s*[│┃]$/g, ""));
   while (rows.length && !rows.at(-1)) rows.pop();
-  const title = /^(?:select|choose|switch|change|set|pick)\s+(?:(?:a|your|the)\s+)?(model|(?:reasoning\s+)?effort|reasoning level|thinking level|fast mode)\b/i;
-  const heading = rows.findLast(row => title.test(row));
+  if (kind === "agy" && rows.some(row => /^switch model$/i.test(row))) return agyPicker(rows);
+  const title = /^(?:(?:select|choose|switch|change|set|pick)\s+(?:(?:a|your|the)\s+)?(?:(?:more|advanced|additional)\s+)?|more\s+)(models?|(?:reasoning\s+)?efforts?|(?:reasoning|thinking)(?: levels?| options?)?|fast mode)\b/i;
+  const compact = /^(?:advanced reasoning|reasoning (?:level|effort)|(?:more )?models?)(?: for .+)?$/i;
+  const heading = rows.findLast(row => title.test(row) || (kind === "codex" && compact.test(row)));
   if (!heading) return null;
+  const category = (title.exec(heading)?.[1] || heading.replace(/^more /i,"")).toLowerCase();
+  const advanced = /^advanced reasoning\b/i.test(heading);
+  const type = category.startsWith("model") ? "model" : category === "fast mode" ? "fast" : "effort";
   const body = rows.slice(rows.lastIndexOf(heading) + 1);
-  const footer = body.findLast(row => /\b(?:esc|escape)\b.*(?:back|cancel|close|exit)/i.test(row));
-  if (!footer || body.at(-1) !== footer || !/\benter\b/i.test(body.slice(-5).join(" "))) return null;
+  const footer = body.at(-1);
+  if (!/\besc(?:ape)?\b.*(?:back|cancel|close|exit)\b/i.test(footer) ||
+      !/\b(?:enter|return)\b/i.test(body.slice(-3).join(" ")) || /interrupt|submit answer/i.test(footer)) return null;
   const part = body.slice(0, -1);
   if (/(?:approv|permission|allow |proceed|trust |run this|confirm action|would you like|do you want)/i.test(part.join(" "))) return null;
   const options = [];
+  const unnumbered = kind === "agy" && type === "model" && /↑.*↓/u.test(footer) &&
+    !part.some(row => /^[›»❯>→▸▶]?\s*\d+[.)]\s+/.test(row));
   for (const row of part) {
-    const m = /^([›»❯>→▸▶])?\s*(\d{1,2})[.)]\s+(.{1,240})$/.exec(row);
+    if (unnumbered && !row) continue;
+    const m = unnumbered ? /^([›»❯>→▸▶])?\s*((?:Gemini|Claude|GPT|Orchestrator|More models)\b.{0,150})$/i.exec(row) :
+      /^([›»❯>→▸▶])?\s*(\d{1,2})[.)]\s+(.{1,240})$/.exec(row);
+    if (unnumbered && !m) return null;
     if (!m) continue;
-    if (options.length && Number(m[2]) !== options.at(-1).number + 1) return null;
-    options.push({label: m[3], number: Number(m[2]), selected: !!m[1]});
+    const number = unnumbered ? options.length + 1 : Number(m[2]);
+    const label = m.at(-1);
+    if (options.length && number !== options.at(-1).number + 1) return null;
+    const name = label.split(/\s{2,}/)[0].replace(/\s*\((?:current|default|recommended)\)/gi, "").replace(/\s*[✔✓]$/u, "").trim();
+    const more = /^more\s+(?:reasoning|thinking|effort|models?|levels?|options?)\b/i.test(name) ||
+      /^(?:show |see )?more(?:\s*(?:…|\.{3}|[›→>]))?$/i.test(name);
+    const back = /^(?:←\s*)?(?:go )?back(?: to (?:models?|reasoning levels?))?$/i.test(name);
+    options.push({label, name, more, back, number, selected: !!m[1]});
   }
   if (options.length < 2 || options.filter(o => o.selected).length !== 1) return null;
-  return {heading, options, selected: options.findIndex(o => o.selected),
-    key: JSON.stringify([heading, options.map(o => [o.number, o.label])])};
+  // Status badges and the description column change while the TUI redraws.
+  // Keep full labels for ambiguous rows so distinct choices never alias.
+  const unique = new Set(options.map(o => o.name)).size === options.length;
+  const sessionOnly = kind === "claude" && type === "model" && /\bs to use this session only\b/i.test(footer);
+  return {heading, type, advanced, options, sessionOnly, selected: options.findIndex(o => o.selected),
+    key: JSON.stringify([heading, sessionOnly, options.map(o => [o.number, unique ? o.name : o.label])])};
+}
+
+function agentChild(parent, menu) {
+  if (!parent || parent.key === menu.key) return false;
+  return parent.options[parent.selected].more ? menu.type === parent.type :
+    parent.type === "model" && menu.type === "effort";
+}
+
+function matchesEffort(menu, footer, parentModel) {
+  if (!footer || menu?.type !== "effort") return false;
+  const option = menu.options[menu.selected];
+  const model = menu.heading.split(/ for /i)[1] || parentModel;
+  if (!model || option.more || option.back) return false;
+  const normalize = s => s.toLowerCase().replace(/\bextra[ -]high\b/g, "xhigh").replace(/\s+/g, " ").trim();
+  return normalize(footer).replace(/ fast$/, "") === normalize(model + " " + option.name);
+}
+
+// AGY draws the selected slash suggestion below the editor. Its "esc to
+// cancel" belongs to autocomplete, even if the hardware cursor is parked.
+function agyCompletion(lines) {
+  const divider = /^\s*[─━]{4,}\s*$/u;
+  const bottom = lines.findLastIndex(row => divider.test(row));
+  if (bottom < 2 || !divider.test(lines[bottom-2])) return "";
+  const cmd = /^\s*[>❯]\s+\/(model|usage|effort|btw)\s*$/.exec(lines[bottom-1])?.[1];
+  const tail = lines.slice(bottom+1).filter(row => row.trim());
+  const selected = tail.filter(row => /^\s*[>❯›▶]\s*\//.test(row));
+  if (!cmd || selected.length !== 1 || selected[0].trim().slice(1).trim().split(/\s+/)[0] !== "/" + cmd) return "";
+  if (/\b(?:interrupt|approve|allow|permission|proceed|trust)\b/i.test(tail.join(" "))) return "";
+  return cmd;
+}
+
+function quotaLabel(w, kind, count) {
+  if (kind === "codex" && count === 1) return "";
+  if (w.name) return [w.name, w.window].filter(Boolean).join(" · ");
+  if (w.minutes === 7 * 24 * 60) return uiText("每周额度");
+  if (!w.minutes) return uiText("账号额度");
+  return w.minutes % 60 === 0 ? uiText("{0} 小时额度", w.minutes / 60) : uiText("{0} 分钟", w.minutes);
+}
+
+function quotaBeijingTime(seconds) {
+  // The API returns Unix seconds. Keep the fixed offset independent of device time zone.
+  return new Date((seconds + 8 * 3600) * 1000).toISOString().slice(0, 19).replace("T", " ") + " (UTC+8)";
 }
 
 function usageRows(lines) {
   const rows = [];
   let window = "";
-  for (const raw of lines.slice(-40)) {
+  let group = "";
+  let remainingBar = false;
+  for (const raw of lines) {
     const line = raw.replace(/[│┃]/g, "").trim();
-    const label = /^(current session|current week[^:]*|weekly limit|daily limit|(?:\d+\s*[hd]|week(?:ly)?|day|monthly)\s+limit|quota|usage|session limit)\b/i.exec(line);
+    if (!line) continue;
+    // /usage renders the label, filled bar and reset time on separate lines.
+    // Only accept an unqualified percentage immediately after "Remaining".
+    const bar = remainingBar && /^(?:\[[\s█▉▊▋▌▍▎▏▓▒░━─#=.-]*\]\s*)?(\d{1,3}(?:\.\d+)?)\s*%$/u.exec(line);
+    remainingBar = false;
+    const family = /^(Gemini(?: models)?|Claude (?:and|&) GPT(?: models)?)\s*:?$/i.exec(line);
+    if (family) { group = family[1]; window = ""; continue; }
+    const label = /^(current session|current week(?:\s*\([^)]*\))?|weekly limit|daily limit|(?:(?:\d+|five)[- ]*(?:hours?|h|d)|week(?:ly)?|day|monthly)\s+limit|quota|usage|session limit)(?=\s|:|$)/i.exec(line);
     if (label) window = label[0].slice(0, 65);
     if (/context|tokens/i.test(line)) { window = ""; continue; }
-    const value = /(\d{1,3}(?:\.\d+)?)\s*%\s*(left|remaining|used|consumed)/i.exec(line);
+    remainingBar = !!(group && label && /\blimit remaining:?$/i.test(line));
+    const value = bar || /(\d{1,3}(?:\.\d+)?)\s*%\s*(left|remaining|used|consumed)/i.exec(line) ||
+      /\bremaining\s*:?\s*(\d{1,3}(?:\.\d+)?)\s*%/i.exec(line);
     if (window && value && +value[1] <= 100) {
-      rows.push({name: window, remaining: /used|consumed/i.test(value[2]) ? 100 - Number(value[1]) : +value[1]});
+      rows.push({name: group ? group + " · " + window : window, remaining: /used|consumed/i.test(value[2]) ? 100 - Number(value[1]) : +value[1]});
       window = "";
     }
-    const reset = /\b(resets?\s+[^)]{1,75})/i.exec(line);
-    if (reset && rows.length && !rows.at(-1).resetText) rows.at(-1).resetText = reset[1];
+    const reset = /\b(resets?\s+[^)]{1,75}|refreshes in(?:\s+\d+[dhms]){1,4})/i.exec(line);
+    if (reset && !window && rows.length && !rows.at(-1).resetText) rows.at(-1).resetText = reset[1];
   }
   // /status can print the same window again in the visible scrollback.
   return [...new Map(rows.map(row => [row.name.toLowerCase(), row])).values()];
+}
+
+// Look below the empty editor, never in an earlier answer or a slash suggestion.
+function agyQuotaPage(lines) {
+  const rule = /^\s*[─━]{4,}\s*$/u;
+  const edge = lines.findLastIndex(row => rule.test(row));
+  if (edge < 2 || !rule.test(lines[edge-2]) || !/^\s*[>❯]\s*$/.test(lines[edge-1])) return null;
+  const body = lines.slice(edge+1);
+  const title = body.findIndex(row => /^\s*[\u2500-\u257f⎿⌞]?\s*Models\s*&\s*Quota\s*$/iu.test(row));
+  const counter = body.findLastIndex(row => /^\s*\(\d+\s*[-–—]\s*\d+ of \d+ lines\)\s*$/i.test(row));
+  const footer = body.slice(counter >= 0 ? counter+1 : -3).join(" ");
+  if (/approv|permission|interrupt|allow |trust |would you|do you|enter to (?:select|submit)/i.test(footer)) return null;
+  const paging = counter >= 0 && /↑\s*\/\s*↓\s+Scroll.*\bpgup\/pgdown\s+Page\b/i.test(footer);
+  const [first,last,total] = paging ? body[counter].match(/\d+/g).map(Number) : [];
+  if (paging && !(first > 0 && last >= first && total >= last && total <= 500)) return null;
+  if (title < 0 && !(paging && first > 1) || title > 0 && body.slice(0,title).some(s => s.trim())) return null;
+  const content = body.slice(title+1, counter >= 0 ? counter : undefined);
+  return {content, first,last,total, canClose:/\besc(?:ape)?\s+(?:to\s+)?(?:cancel|dismiss|exit|close|(?:go )?back)\b/i.test(footer)};
 }
 
 function usageOverlay(lines) {
@@ -64,12 +229,21 @@ function usageOverlay(lines) {
   const footer = tail.slice(-2).join(" ");
   if (!/\besc(?:ape)? (?:to )?(?:cancel|close|exit|go back|dismiss)\b/i.test(footer)) return false;
   if (/approval|allow |trust |would you like|do you want|enter to (?:select|confirm|submit)|esc to interrupt/i.test(tail.join(" "))) return false;
-  return usageRows(lines).length > 0 || tail.some(s => /^\s*(?:[│┃]\s*)?(?:usage|current session|current week|status\s+config\s+usage)\s*$/i.test(s));
+  return usageRows(lines).length > 0 || lines.slice(-32).some(s => /^\s*(?:[│┃]\s*)?(?:usage|model quotas?|current session|current week|(?:settings\s+)?status\s+config\s+usage(?:\s+stats)?)\s*$/i.test(s));
+}
+
+function fastUnavailable(lines) {
+  const tail = lines.filter(s => s.trim()).slice(-10).map(s => s.trim());
+  const start = tail.findLastIndex(s => /^↯?\s*Fast mode(?: \(research preview\))?$/i.test(s));
+  return start >= 0 && /^esc to (?:cancel|close)$/i.test(tail.at(-1)) &&
+    tail.slice(start).some(s => /^fast mode is (?:currently )?unavailable\.?$/i.test(s)) &&
+    !/enter to|allow |approv|interrupt|trust |do you|would you/i.test(tail.slice(start).join(" "));
 }
 
 const AgentControls = {
   current: null,
   busy(lines) {
+    if (state.current?.kind === "agy" && agyCompletion(lines)) return false;
     return /\besc to (?:interrupt|cancel)\b/i.test(lines.filter(line => line.trim()).slice(-15).join(" "));
   },
   owns(ctx) {
@@ -80,6 +254,10 @@ const AgentControls = {
   valid(ctx) {
     return this.owns(ctx) && ctx === this.current && $("agent-dialog").open;
   },
+  canInterrupt(ctx) {
+    return this.valid(ctx) && ctx.session.attached && !ctx.view.firstFrameTimer &&
+      ctx.socket?.readyState === WebSocket.OPEN;
+  },
   streaming() {
     return Conversation.session === state.current && Conversation.liveReply && !Conversation.liveReply.finished;
   },
@@ -89,7 +267,8 @@ const AgentControls = {
     if (ctx && !this.valid(ctx)) this.close();
     if (this.exiting && !this.owns(this.exiting)) this.finishExit();
     if (!session || session.kind === "shell" || !session.attached) {
-      $("agent-more").hidden = $("agent-running").hidden = true;
+      $("agent-more").hidden = !session?.attached;
+      $("agent-running").hidden = true;
       $("footer-actions").classList.remove("compact-agent");
       return;
     }
@@ -97,22 +276,16 @@ const AgentControls = {
     $("footer-actions").classList.toggle("compact-agent", chat);
     $("agent-more").hidden = false;
     const view = activeView;
-    const info = this.info(view);
     const model = $("shortcut-model");
-    const name = view.agentModel || uiText("模型");
+    const name = view.agentModel?.replace(/ default$/i, "") || uiText("模型");
     model.textContent = name + " ▾";
     model.title = name + " · " + uiText("模型 / 思考强度");
-    if (chat) model.disabled = false;
-    const usage = $("shortcut-usage");
-    const window = info?.windows?.[0];
-    const duration = window?.minutes && window.minutes % 60 === 0 ? uiText("{0} 小时", window.minutes / 60) + " · " : "";
-    usage.textContent = window && (!window.reset || window.reset * 1000 > Date.now()) ?
-      duration + uiText("剩余 {0}%", Math.round(window.remaining)) : uiText("用量");
-    usage.title = uiText("额度与上下文");
-    if (chat) usage.disabled = false;
-    $("interrupt-session").textContent = chat ? uiText("停止") : "Ctrl+C";
+    if (chat && !view.sideChat) model.disabled = false;
+    if (chat) $("shortcut-usage").disabled = false;
+    const fast = view.agentFast ?? /\bfast\b/i.test(view.agentModel || "");
+    $("shortcut-fast").classList.toggle("enabled", fast);
+    $("shortcut-fast").setAttribute("aria-pressed", String(fast));
     $("agent-running").hidden = !chat || !view.agentBusy || !!view.submission || !!view.terminalAttention;
-    $("interrupt-session").hidden = chat && !view.agentBusy && !this.streaming() && !view.submission && !view.terminalAttention;
     this.history();
   },
   history() {
@@ -128,19 +301,43 @@ const AgentControls = {
     return info?.id === state.current?.id && info?.kind === state.current?.kind ? info : null;
   },
   async load(ctx, refresh) {
-    if (!this.valid(ctx) || !ctx.id || ctx.session.kind === "agy" || ctx.loading) return;
+    if (!this.valid(ctx) || ctx.loading) return;
+    const kind = ctx.session.kind;
+    if (kind === "agy" ? !refresh : !ctx.id) return;
     ctx.loading = true;
+    ctx.error = "";
+    ctx.refreshNote = "";
     ctx.abort = new AbortController();
-    const timeout = setTimeout(() => ctx.abort.abort(), 7000);
+    const signal = ctx.abort.signal;
+    const timeout = setTimeout(() => ctx.abort.abort(), 11000);
+    const live = refresh && kind === "codex";
+    const previous = this.info(ctx.view);
+    if (previous?.live) ctx.view.agentInfo = {...previous, live:false};
     this.render(ctx);
-    try {
-      const info = await api("/api/agent-info", {host: ctx.host, signal: ctx.abort.signal,
-        params: {kind: ctx.session.kind, id: ctx.id, refresh: refresh ? 1 : 0}});
-      if (this.valid(ctx) && !ctx.command && info.id === ctx.id && info.kind === ctx.session.kind) {
-        ctx.view.agentInfo = info;
-        ctx.error = "";
+    let received = false, verified = false, expired = false;
+    const read = async refresh => {
+      try {
+        const info = await api("/api/agent-info", {host: ctx.host, signal,
+          params: {kind, id: ctx.id || "", refresh: refresh ? 1 : 0, live_only: refresh ? 1 : 0}});
+        if (!this.valid(ctx) || ctx.command || signal.aborted || info.id !== (ctx.id || "") || info.kind !== kind) return;
+        received = true;
+        const old = this.info(ctx.view);
+        const useful = info.windows?.length && (!verified || info.live);
+        if (useful && info.live) verified = true;
+        ctx.view.agentInfo = {...old, ...info, id:ctx.id, ...(!useful && old?.windows?.length ?
+          {windows:old.windows, updated:old.updated, live:old.live} : {})};
+        this.render(ctx);
+      } catch (error) {
+        if (error.status === 401) expired = true;
       }
-    } catch { if (!ctx.command) ctx.error = uiText("读取失败，请重试。"); }
+    };
+    try {
+      await Promise.all(live ? [read(false), read(true)] : [read(kind === "agy")]);
+      if (!this.valid(ctx) || ctx.command || ctx.quota) return;
+      if (expired) ctx.error = uiText("连接授权已过期，请在 App 中重新连接。");
+      else if (!received) ctx.error = signal.aborted ? uiText("读取超时，请刷新或向 CLI 查询。") : uiText("读取失败，请重试。");
+      else if ((live || kind === "agy") && !verified && !this.info(ctx.view)?.windows?.length) ctx.refreshNote = uiText("当前会话未提供额度，可向 CLI 查询。");
+    }
     finally {
       clearTimeout(timeout);
       ctx.loading = false;
@@ -148,29 +345,49 @@ const AgentControls = {
     }
   },
   open(tab) {
-    if (!state.current?.attached || !activeView || this.current || this.exiting) return;
+    if (this.current?.trigger === tab) return this.close(true);
+    if (this.current) this.close(true);
+    if (!state.current?.attached || !activeView || this.exiting) return;
     const ctx = this.current = {session: state.current, host: state.current.host, view: activeView,
-      token: state.current.token, id: state.current.id, socket: activeView.socket, tab};
+      token: state.current.token, id: state.current.id, socket: activeView.socket, trigger: tab,
+      tab: ["fast", "effort"].includes(tab) ? "model" : tab};
     const dialog = $("agent-dialog");
-    dialog.showModal();
-    this.render(ctx);
-    if (tab !== "more") void this.load(ctx, tab === "usage");
+    const anchor = $(tab === "more" ? "agent-more" : "shortcut-" + tab);
+    $("agent-body").replaceChildren();
+    showActionPanel(dialog, anchor, () => this.close(true));
+    if (ctx.session.kind === "agy" && tab === "usage" && !ctx.view.terminalWrites && this.readQuota(ctx,terminalScreen())) return;
+    const existing = (tab === "model" || tab === "effort") && ["codex","agy"].includes(ctx.session.kind) &&
+      this.canControl(ctx) && agentMenu(terminalScreen(), ctx.session.kind);
+    if (existing && existing.type !== "fast") {
+      ctx.command = existing.type === "effort" && ctx.session.kind === "agy" ? "effort" : "model";
+      ctx.view.agentLock = true;
+      this.showMenu(ctx, existing);
+    } else if (ctx.session.kind === "agy" && tab === "model") {
+      this.start(ctx,"model");
+    } else if (tab === "fast" || tab === "effort" || (tab === "model" && ctx.session.kind === "codex")) {
+      this.start(ctx, tab);
+    } else {
+      this.render(ctx);
+      if (tab !== "more") void this.load(ctx, tab === "usage");
+    }
   },
   close(cancel = false) {
     const ctx = this.current;
     if (!ctx) return;
     // The dialog may close while the slash command or an arrow is in flight.
     // Keep ownership until the CLI leaves this picker, including a parent menu.
-    if (cancel && this.valid(ctx) && ctx.command && (ctx.phase !== "unknown" || ctx.usageOverlay) &&
-        (ctx.phase !== "result" || ctx.usageOverlay)) {
+    if (cancel && this.valid(ctx) && ctx.command && (ctx.phase !== "unknown" || ctx.usageOverlay || ctx.menu) &&
+        (ctx.phase !== "result" || ctx.usageOverlay || ctx.fastOverlay)) {
       this.exiting = ctx;
-      ctx.dismissed = new Set();
+      ctx.dismissed = new Set((ctx.stalled || ctx.phase) === "back" ? [ctx.menu.key] : []);
       ctx.exitTimeout = setTimeout(() => {
         if (ctx === this.exiting) this.finishExit();
       }, 2800);
     }
     this.current = null;
+    clearTimeout(ctx.clickTimer);
     clearTimeout(ctx.timer);
+    clearTimeout(ctx.settle);
     ctx.abort?.abort();
     ctx.view.agentLock = this.exiting === ctx;
     if (this.exiting === ctx) this.exitFrame(terminalScreen());
@@ -194,35 +411,39 @@ const AgentControls = {
     if (ctx.view.terminalWrites) return true;
     const kind = ctx.session.kind;
     const screen = lines.join("\n");
-    const menu = agentMenu(lines);
+    const menu = agentMenu(lines, kind);
     const usage = ctx.command === "usage" || ctx.command === "status";
-    if (/\besc to interrupt\b/i.test(lines.filter(Boolean).slice(-4).join(" "))) return this.finishExit();
-    if (menu && !usage && ctx.phase !== "echo") {
-      if (ctx.phase === "confirm" && menu.key === ctx.previous && !ctx.dismissed.size) return true;
+    if (usage && /\besc to interrupt\b/i.test(lines.filter(Boolean).slice(-4).join(" "))) return this.finishExit();
+    const phase = ctx.stalled || ctx.phase;
+    if (menu && !usage && phase !== "echo" && this.accepts(ctx, menu)) {
+      if (phase === "confirm" && menu.key === ctx.previous && !ctx.dismissed.size) return true;
       if (ctx.dismissed.has(menu.key)) return true;
       const original = ctx.menu;
-      const child = ctx.phase === "confirm" && menu.key !== ctx.previous &&
-        /reasoning|effort|thinking/i.test(menu.heading);
-      if (child) ctx.parentMenu = ctx.previous;
-      const parent = ctx.dismissed.size && menu.key === ctx.parentMenu;
+      const child = phase === "confirm" && agentChild(original, menu);
+      const parents = ctx.parents ??= [];
       const same = menu.key === original?.key && (menu.selected === original.selected ||
-        (ctx.phase === "moving" && menu.selected === ctx.next));
-      const expected = ctx.dismissed.size ? parent : child || ctx.phase === "response" || same;
-      if (!expected) return this.finishExit();
+        (phase === "moving" && menu.selected === ctx.next));
+      if (ctx.dismissed.size) {
+        if (menu.key !== parents.at(-1)) return this.finishExit();
+        parents.pop();
+      } else if (child) parents.push(ctx.previous);
+      else if (phase !== "response" && !same) return this.finishExit();
       ctx.dismissed.add(menu.key);
       inputBytes(keys.Escape);
       return true;
     }
     if (readTerminalApproval(lines, kind, ctx.view.terminal)) return this.finishExit();
-    if (usage && ctx.phase !== "echo" && screen !== ctx.before && usageOverlay(lines)) {
+    const overlay = usage ? (kind === "agy" && agyQuotaPage(lines)?.canClose || usageOverlay(lines)) :
+      kind === "claude" && ctx.command === "fast" && fastUnavailable(lines);
+    if (overlay && ctx.phase !== "echo" && screen !== ctx.before) {
       if (!ctx.dismissed.size) {
-        ctx.dismissed.add("usage");
+        ctx.dismissed.add(ctx.command);
         inputBytes(keys.Escape);
       }
       return true;
     }
     if (ctx.phase === "echo" && !ctx.dismissed.size && this.commandEcho(ctx, lines) &&
-        !this.busy(lines) && !terminalPromptNeedsAttention(lines.slice(-12))) {
+        (!this.busy(lines) || ctx.duringTurn) && !terminalPromptNeedsAttention(lines.slice(-12))) {
       // Only our exact, unsubmitted slash command is present.
       ctx.dismissed.add("echo");
       inputBytes("\x15");
@@ -230,29 +451,93 @@ const AgentControls = {
     }
     if (menu || terminalPromptNeedsAttention(lines.slice(-8))) return this.finishExit();
     if (!screen.trim()) return true;
-    if (ctx.dismissed.size || screen !== ctx.before && ctx.phase !== "echo" &&
-        lines.some(line => /^\s*[›»❯>](?:\s|$)/u.test(line))) return this.finishExit();
+    if ((ctx.dismissed.size || screen !== ctx.before && ctx.phase !== "echo") &&
+        lines.some(line => /^\s*[›»❯>](?!\s*\d+[.)]\s)(?:\s|$)/u.test(line))) return this.finishExit();
     return false;
   },
   commandEcho(ctx, lines) {
     const expected = "/" + ctx.command, term = ctx.view.terminal;
-    return ctx.session.kind === "claude" ? claudeComposer(term)?.text === expected :
-      ctx.session.kind === "codex" ? codexCommandAtCursor(term, expected) :
-      lines[term.buffer.active.cursorY]?.trim().replace(/^[>❯]\s*/, "") === expected;
+    if (ctx.session.kind === "claude") return claudeComposer(term)?.text === expected;
+    if (ctx.session.kind === "codex") return codexCommandAtCursor(term, expected);
+    if (agyCompletion(lines) === ctx.command) return true;
+    const row = term.buffer.active.cursorY;
+    if (lines.slice(row+1).some(line => /^\s*[>❯›▶]\s*\//.test(line))) return false;
+    return /^\s*[>❯]\s+/.test(lines[row]) && lines[row].trim().slice(1).trim() === expected;
   },
   canControl(ctx) {
-    return this.valid(ctx) && !ctx.view.terminalWrites && this.writable(ctx);
+    return this.valid(ctx) && !ctx.view.terminalWrites && !ctx.view.terminalTitleAttention &&
+      !Approval.current && this.writable(ctx);
   },
   writable(ctx) {
     return ctx.socket?.readyState === WebSocket.OPEN && !ctx.view.firstFrameTimer &&
       !(ctx.id && ctx.view.observedCodexId && ctx.view.observedCodexId !== ctx.id) &&
       !ctx.view.nativeLocked && !ctx.view.submission && !ctx.view.slashInFlight &&
-      !ctx.view.codexUpdate && !ctx.view.codexSide && !Approval.controlsOpen;
+      !ctx.view.codexUpdate && !ctx.view.codexSide && !ctx.view.sideChat && !Approval.controlsOpen;
   },
-  start(ctx, command) {
-    if (!this.canControl(ctx) || ctx.command || !emptyNativePrompt() || Approval.current ||
-        this.streaming() || this.busy(terminalScreen()) || waitingForAgy()) {
-      ctx.error = uiText("请等当前任务结束，并确认终端输入框为空。");
+  readQuota(ctx, lines) {
+    const page = agyQuotaPage(lines);
+    if (!page) return false;
+    const previous = ctx.quota;
+    if (!previous && page.first > 1) return false;
+    if (previous && previous.total !== page.total && page.first !== 1) return false;
+    if (previous && previous.first === page.first && previous.last === page.last &&
+        previous.content.join("\n") === page.content.join("\n") && previous.canClose === page.canClose) return true;
+    // A group heading, bar and its refresh time can span a page boundary.
+    // Keep the page offsets rather than appending overlapping rows twice.
+    if (page.first > 1 && page.first > previous.last+1) return false;
+    const history = page.first > 1 ? previous.history.slice(0, Math.max(0,previous.history.length - (previous.last+1-page.first))) : [];
+    history.push(...page.content);
+    const windows = usageRows(history);
+    if (!windows.length && !page.first) return false;
+    ctx.abort?.abort();
+    clearTimeout(ctx.timer);
+    ctx.quota = {...page, history};
+    ctx.phase = "result";
+    ctx.error = ctx.refreshNote = "";
+    ctx.stalled = null;
+    ctx.usageOverlay = page.canClose;
+    ctx.view.agentInfo = {id:ctx.id, kind:"agy", windows, updated:Date.now(), live:true};
+    this.render(ctx);
+    return true;
+  },
+  nextQuota(ctx, page) {
+    if (!this.canControl(ctx) || ctx.quota !== page || page.pending || !(page.last < page.total)) return;
+    const lines = terminalScreen();
+    const live = agyQuotaPage(lines);
+    if (live?.first !== page.first || live.last !== page.last || live.total !== page.total ||
+        live.content.join("\n") !== page.content.join("\n") || readTerminalApproval(lines,"agy",ctx.view.terminal)) return;
+    if (!inputBytes("\x1b[6~")) return;
+    page.pending = true;
+    this.render(ctx);
+    ctx.timer = setTimeout(() => {
+      if (!this.valid(ctx) || ctx.quota !== page) return;
+      page.pending = false;
+      ctx.error = uiText("未检测到翻页，请在终端核对。");
+      this.render(ctx);
+    }, 3000);
+  },
+  start(ctx, command, retries = 12) {
+    if (!this.valid(ctx) || ctx.command) return;
+    // Let xterm finish an outstanding write before inspecting its cursor.
+    if (ctx.view.terminalWrites && retries > 0) {
+      clearTimeout(ctx.timer);
+      ctx.timer = setTimeout(() => this.start(ctx, command, retries - 1), 40);
+      return;
+    }
+    if (ctx.session.kind === "agy" && command === "model" && this.canControl(ctx)) {
+      const existing = agentMenu(terminalScreen(),"agy");
+      if (existing?.combined) {
+        ctx.command = command;
+        ctx.view.agentLock = true;
+        return this.showMenu(ctx,existing);
+      }
+    }
+    if (ctx.session.kind === "agy" && command === "usage" && this.readQuota(ctx,terminalScreen())) return;
+    const canRun = ctx.session.kind === "codex" && ["model", "fast", "status"].includes(command);
+    ctx.duringTurn = this.streaming() || this.busy(terminalScreen());
+    if (!this.canControl(ctx) || !emptyNativePrompt() || Approval.current || ctx.view.terminalTitleAttention ||
+        (ctx.duringTurn && !canRun) || waitingForAgy()) {
+      ctx.error = canRun ? uiText("请先处理终端提示或未提交的输入。") : uiText("请等当前任务结束，并确认终端输入框为空。");
       return this.render(ctx);
     }
     ctx.abort?.abort();
@@ -270,28 +555,109 @@ const AgentControls = {
     clearTimeout(ctx.timer);
     ctx.timer = setTimeout(() => this.stop(ctx), 5500);
   },
-  stop(ctx) {
-    if (!this.valid(ctx)) return;
-    clearTimeout(ctx.timer);
-    if (ctx.phase === "echo" && this.canControl(ctx) && this.commandEcho(ctx, terminalScreen()) &&
-        !this.busy(terminalScreen()) && !Approval.current && !terminalPromptNeedsAttention(terminalScreen().slice(-12))) {
-      inputBytes("\x15");
-    }
-    ctx.phase = "unknown";
-    ctx.target = null;
-    ctx.error = uiText("未能确认 CLI 状态。请在终端核对，未自动重试。");
+  accepts(ctx, menu) {
+    return ctx.command === "model" ? menu.type !== "fast" : ctx.command === menu.type;
+  },
+  // Clicks can land between xterm.write and its parsed-frame callback.
+  // Consume one intent on the next complete, identical menu. Never replay keys.
+  deferChoice(ctx, menu, run) {
+    if (!this.valid(ctx) || ctx.phase !== "menu" || ctx.menu !== menu || ctx.pendingClick) return true;
+    if (!ctx.view.terminalWrites) return false;
+    ctx.pendingClick = run;
+    ctx.clickTimer = setTimeout(() => {
+      if (this.valid(ctx) && ctx.pendingClick === run) {
+        ctx.pendingClick = null;
+        this.stop(ctx);
+      }
+    }, 1200);
+    return true;
+  },
+  back(ctx) {
+    if (this.deferChoice(ctx, ctx.menu, () => this.back(ctx))) return;
+    if (!this.canControl(ctx) || ctx.phase !== "menu" || !ctx.parents?.length) return;
+    const live = agentMenu(terminalScreen(), ctx.session.kind);
+    if (live?.key !== ctx.menu.key || live.selected !== ctx.menu.selected) return this.stop(ctx);
+    ctx.phase = "back";
+    if (!inputBytes(keys.Escape)) return this.stop(ctx);
+    this.wait(ctx);
     this.render(ctx);
   },
-  // Require a fresh frame for each cursor movement. Only an explicit click
-  // on the selected option can submit it. No blind key sequences.
+  showMenu(ctx, menu) {
+    ctx.adjusting = null;
+    clearTimeout(ctx.clickTimer);
+    ctx.pendingClick = null;
+    clearTimeout(ctx.timer);
+    ctx.timer = null;
+    ctx.phase = "menu";
+    ctx.stalled = null;
+    ctx.error = "";
+    ctx.apply = false;
+    ctx.target = null;
+    if (menu.type === "model") ctx.effortModel = null;
+    if (menu.type === "effort") ctx.effortModel = menu.heading.split(/ for /i)[1] || ctx.effortModel ||
+      ctx.view.agentModel?.replace(/\s+(?:minimal|low|medium|extra high|high|xhigh|max|ultra|default)(?: fast)?$/i, "");
+    ctx.menu = menu;
+    this.render(ctx);
+  },
+  rescan(ctx) {
+    // Never replay a command, an arrow or Enter after losing synchronization.
+    if (!this.canControl(ctx) || ctx.phase !== "unknown" || Approval.current || ctx.view.terminalTitleAttention) return;
+    const lines = terminalScreen();
+    if (!this.observe(lines) && this.valid(ctx) && ctx.phase === "unknown") {
+      ctx.error = uiText("仍未识别到原菜单，请在终端核对。");
+      this.render(ctx);
+    }
+  },
+  stop(ctx) {
+    if (!this.valid(ctx)) return;
+    clearTimeout(ctx.clickTimer);
+    ctx.pendingClick = null;
+    clearTimeout(ctx.timer);
+    clearTimeout(ctx.settle);
+    if (ctx.phase === "echo" && this.canControl(ctx) && this.commandEcho(ctx, terminalScreen()) &&
+        (!this.busy(terminalScreen()) || ctx.duringTurn) && !readTerminalApproval(terminalScreen(), ctx.session.kind, ctx.view.terminal) &&
+        !terminalPromptNeedsAttention(terminalScreen().slice(-12))) {
+      inputBytes("\x15");
+    }
+    ctx.stalled ||= ctx.phase;
+    ctx.phase = "unknown";
+    ctx.target = null;
+    ctx.apply = false;
+    ctx.error = ctx.stalled === "confirm" && ctx.menu?.options[ctx.menu.selected].more ?
+      uiText("尚未读到下一级菜单，请重新识别。") :
+      ctx.stalled === "confirm" ? uiText("已发送选择，尚未确认是否生效。") :
+      uiText("未能确认 CLI 状态。请在终端核对，未自动重试。");
+    this.render(ctx);
+  },
+  // The click authorizes one exact choice. Verify the cursor after every
+  // step, including the final one, before submitting it.
+  applyChoice(ctx, menu, index) {
+    if (this.deferChoice(ctx, menu, () => this.applyChoice(ctx, menu, index))) return;
+    if (!this.canControl(ctx) || ctx.phase !== "menu" || !menu.options[index]) return;
+    ctx.apply = true;
+    this.choose(ctx, menu, index);
+  },
   choose(ctx, menu, index) {
     if (!this.canControl(ctx) || ctx.phase !== "menu") return;
-    const live = agentMenu(terminalScreen());
+    const live = agentMenu(terminalScreen(), ctx.session.kind);
     if (!live || live.key !== menu.key || live.selected !== menu.selected) return this.stop(ctx);
     ctx.target = index;
     ctx.expected = menu;
     ctx.phase = "moving";
     this.advance(ctx, live);
+  },
+  adjust(ctx, menu, target) {
+    if (this.deferChoice(ctx,menu,() => this.adjust(ctx,menu,target)) || !this.canControl(ctx)) return;
+    const live = agentMenu(terminalScreen(), "agy");
+    if (!live?.combined || live.key !== menu.key || live.selected !== menu.selected ||
+        JSON.stringify(live.effort) !== JSON.stringify(menu.effort) || !live.effort?.levels[target]) return this.stop(ctx);
+    const delta = target - live.effort.selected;
+    if (!delta) return this.confirm(ctx,live);
+    ctx.adjusting = {target, next:live.effort.selected+Math.sign(delta)};
+    ctx.phase = "moving";
+    if (!inputBytes(delta > 0 ? keys.Right : keys.Left)) return this.stop(ctx);
+    this.wait(ctx);
+    this.render(ctx);
   },
   advance(ctx, menu) {
     if (!this.canControl(ctx) || menu.key !== ctx.expected.key) return this.stop(ctx);
@@ -302,28 +668,36 @@ const AgentControls = {
       ctx.phase = "menu";
       ctx.target = null;
       clearTimeout(ctx.timer);
+      if (ctx.apply) {
+        ctx.apply = false;
+        return this.confirm(ctx, menu);
+      }
       return this.render(ctx);
     }
     ctx.next = menu.selected + Math.sign(delta);
-    inputBytes(delta > 0 ? keys.Down : keys.Up);
+    ctx.menu = menu;
+    const key = menu.horizontal ? (delta > 0 ? keys.Right : keys.Left) : (delta > 0 ? keys.Down : keys.Up);
+    if (!inputBytes(key)) return this.stop(ctx);
     this.wait(ctx);
     this.render(ctx);
   },
   confirm(ctx, menu) {
     if (!this.canControl(ctx) || ctx.phase !== "menu") return;
-    const live = agentMenu(terminalScreen());
-    if (!live || live.key !== menu.key || live.selected !== menu.selected) return this.stop(ctx);
+    const live = agentMenu(terminalScreen(), ctx.session.kind);
+    if (!live || live.key !== menu.key || live.selected !== menu.selected ||
+        (live.combined && JSON.stringify(live.effort) !== JSON.stringify(menu.effort))) return this.stop(ctx);
     ctx.phase = "confirm";
     ctx.previous = live.key;
     ctx.previousModel = ctx.view.agentModel;
     ctx.before = terminalScreen().join("\n");
-    inputBytes(keys.Enter);
+    if (!inputBytes(live.sessionOnly ? "s" : keys.Enter)) return this.stop(ctx);
     this.wait(ctx);
     this.render(ctx);
   },
   observe(lines) {
     const view = activeView, kind = state.current.kind, ctx = this.current;
-    const busy = this.busy(lines) && !(ctx && agentMenu(lines));
+    const menu = ctx?.command && agentMenu(lines, kind);
+    const busy = ctx?.duringTurn && menu ? true : this.busy(lines);
     const name = agentFooter(lines, kind, state.current.id);
     if (busy && !view.agentBusy) {
       const pending = view.submission || view.lastDelivery?.pending;
@@ -336,78 +710,192 @@ const AgentControls = {
       this.toolbar();
     }
     if (this.exiting) return this.exitFrame(lines);
-    if (!this.valid(ctx) || !ctx.command || ctx.phase === "unknown") return false;
-    const menu = agentMenu(lines);
-    if (!this.canControl(ctx) || view.terminalTitleAttention || (!menu && readTerminalApproval(lines, kind, view.terminal))) {
-      this.stop(ctx);
+    if (kind === "agy" && this.valid(ctx) && !view.terminalWrites && !Approval.current &&
+        (ctx.tab === "usage" || ctx.command === "usage") && ctx.phase !== "echo") {
+      if (this.readQuota(ctx,lines)) return false;
+      if (ctx.quota && !agyQuotaPage(lines) && emptyNativePrompt()) {
+        clearTimeout(ctx.timer);
+        ctx.command = ctx.quota = null;
+        ctx.usageOverlay = view.agentLock = false;
+        this.render(ctx);
+      }
+    }
+    if (!this.valid(ctx) || !ctx.command || ctx.phase === "result") return false;
+    if (view.terminalWrites) return false;
+    if (!this.canControl(ctx) || (!menu && readTerminalApproval(lines, kind, view.terminal))) {
       this.close();
       return false;
     }
-    if (menu && (!["model", "effort", "fast"].includes(ctx.command) || (ctx.command === "fast" && !/fast mode/i.test(menu.heading)) || ctx.phase === "echo")) {
+    const phase = ctx.stalled || ctx.phase;
+    if (menu && (!this.accepts(ctx, menu) || phase === "echo")) {
       this.stop(ctx);
       return false;
     }
+    // Late frames may restore a picker or supply a receipt. They may never
+    // resume a partially executed movement or submit a timed-out command.
+    if (ctx.stalled && (phase === "echo" || !menu && phase !== "confirm" && phase !== "response")) return false;
+    if (menu && ctx.stalled && menu.key === ctx.menu?.key) {
+      this.showMenu(ctx, menu);
+      return true;
+    }
     if (ctx.phase === "echo") {
       const echo = this.commandEcho(ctx, lines);
-      if (echo && !this.busy(lines) && !terminalPromptNeedsAttention(lines.slice(-12))) {
-        if (ctx.command === "fast") {
-          // An unsupported slash command could become an ordinary prompt.
-          if (!lines.slice(-14).some(row => /^\s*[›»❯>▶]?\s*\/fast\s+\S/i.test(row) &&
+      const completion = kind === "agy" && agyCompletion(lines) === ctx.command;
+      const prompt = lines.slice(-12);
+      if (echo && (!this.busy(lines) || ctx.duringTurn) &&
+          !terminalPromptNeedsAttention(completion ? prompt.filter(line => !/^\s*↑\/?↓\s+navigate/i.test(line)) : prompt)) {
+        if (ctx.command === "fast" || ctx.duringTurn) {
+          // Never submit an unrecognized command as a queued follow-up.
+          if (!lines.slice(-14).some(row => /^\s*[›»❯>▶]?\s*\/(fast|model|status)\s+\S/i.exec(row)?.[1] === ctx.command &&
               !ctx.before.split("\n").includes(row))) return;
           ctx.previousModel = view.agentModel;
         }
         ctx.phase = "response";
         ctx.before = lines.join("\n");
-        inputBytes(keys.Enter);
+        if (!inputBytes(keys.Enter)) return this.stop(ctx);
         this.wait(ctx);
       }
+    } else if (phase === "response" && ctx.command === "fast" && kind === "claude" && fastUnavailable(lines)) {
+      ctx.fastOverlay = true;
+      ctx.feedback = uiText("当前无法使用快速模式。");
+      ctx.phase = "result";
+      ctx.error = "";
+      ctx.stalled = null;
+      clearTimeout(ctx.timer);
+      this.render(ctx);
+    } else if (phase === "response" && ctx.command === "effort" && kind === "agy" && !menu &&
+        lines.slice(-10).some(row => /(?:effort (?:is not|isn['’]t) adjustable|does not support (?:adjustable |reasoning )?effort)/i.test(row) && !ctx.before.includes(row.trim()))) {
+      ctx.feedback = uiText("当前模型不支持调整思考强度。");
+      ctx.phase = "result";
+      ctx.error = "";
+      ctx.stalled = null;
+      clearTimeout(ctx.timer);
+      this.render(ctx);
     } else if (ctx.command === "usage" || ctx.command === "status") {
       const overlay = usageOverlay(lines);
-      if (ctx.phase === "result") return false;
       if (overlay && lines.join("\n") !== ctx.before) ctx.usageOverlay = true;
-      const windows = usageRows(lines);
-      if (windows.length && lines.join("\n") !== ctx.before && (overlay ||
+      const header = lines.findLastIndex(s => /^\s*(?:settings\s+)?status\s+config\s+usage(?:\s+stats)?\s*$/i.test(s));
+      const panel = overlay && header >= 0 ? lines.slice(header) : lines;
+      const windows = usageRows(panel);
+      const cost = kind === "claude" && overlay && header >= 0 &&
+        panel.map(s => /^\s*Total cost:\s*(\$[\d,.]+)\s*$/i.exec(s)).find(Boolean)?.[1];
+      if ((windows.length || cost) && lines.join("\n") !== ctx.before && (overlay ||
           JSON.stringify(windows) !== JSON.stringify(usageRows(ctx.before.split("\n"))))) {
         ctx.usageOverlay = overlay;
+        ctx.cost = cost;
         view.agentInfo = {...this.info(view), id: ctx.id, kind, windows, updated: Date.now(), live: true};
         ctx.phase = "result";
+        ctx.stalled = null;
+        ctx.error = "";
         clearTimeout(ctx.timer);
         this.toolbar();
         this.render(ctx);
       }
-    } else if (ctx.phase === "moving") {
-      if (menu && menu.selected !== ctx.expected.selected) {
+    } else if (phase === "moving" && ctx.adjusting) {
+      if (menu && !ctx.stalled) {
+        if (menu.key !== ctx.menu.key || menu.selected !== ctx.menu.selected) return this.stop(ctx);
+        if (!menu.effort || menu.effort.selected === ctx.menu.effort.selected) return true;
+        if (menu.effort.selected !== ctx.adjusting.next || menu.effort.levels.join() !== ctx.menu.effort.levels.join()) return this.stop(ctx);
+        const target = ctx.adjusting.target;
+        ctx.adjusting = null;
+        ctx.phase = "menu";
+        ctx.menu = menu;
+        this.adjust(ctx, menu, target);
+      }
+    } else if (phase === "moving") {
+      if (menu && !ctx.stalled && menu.key === ctx.expected.key && menu.selected !== ctx.expected.selected) {
         if (menu.selected !== ctx.next) this.stop(ctx);
         else this.advance(ctx, menu);
       }
-    } else if (menu && (ctx.phase !== "confirm" || menu.key !== ctx.previous)) {
-      if (ctx.phase === "menu" && ctx.menu.key !== menu.key) return this.stop(ctx);
-      if (ctx.phase !== "menu" || ctx.menu?.selected !== menu.selected) {
-        if (ctx.phase === "confirm") ctx.parentMenu = ctx.previous;
-        ctx.menu = menu;
-        ctx.phase = "menu";
+    } else if (phase === "menu") {
+      if (menu && ctx.menu.key === menu.key) {
         clearTimeout(ctx.timer);
-        this.render(ctx);
+        ctx.timer = null;
+        if (menu.selected !== ctx.menu.selected || JSON.stringify(menu.effort) !== JSON.stringify(ctx.menu.effort)) this.showMenu(ctx, menu);
+        else if (ctx.pendingClick) {
+          const run = ctx.pendingClick;
+          clearTimeout(ctx.clickTimer);
+          ctx.pendingClick = null;
+          run();
+        }
+      } else if (!ctx.timer && !ctx.stalled) {
+        // A repaint can clear the footer, then draw it in another SSH frame.
+        ctx.timer = setTimeout(() => {
+          if (!this.valid(ctx) || ctx.phase !== "menu") return;
+          const live = !ctx.view.terminalWrites && agentMenu(terminalScreen(), ctx.session.kind);
+          if (live?.key === ctx.menu.key) this.showMenu(ctx, live);
+          else this.stop(ctx);
+        }, 650);
       }
-    } else if (!menu && (ctx.phase === "confirm" || (ctx.phase === "response" && ctx.command === "fast")) && lines.join("\n") !== ctx.before) {
-      const feedback = lines.slice(-14).map(s => s.trim()).findLast(s =>
-        /^(?:[•●⎿]\s*)?(?:set (?:model|effort(?: level)?) to|(?:model|effort) changed to|fast mode(?: is(?: now)?)?) .{1,100}$/i.test(s) && !ctx.before.includes(s));
-      if (!feedback && (!name || name === ctx.previousModel)) return;
-      const confirmed = feedback?.match(/^(?:[•●⎿]\s*)?(?:set model to|model changed to) (.+)$/i);
-      if (confirmed && !name && !confirmed[1].includes("…")) view.agentModel = confirmed[1];
-      const effort = feedback?.match(/^(?:[•●⎿]\s*)?(?:set effort(?: level)? to|effort changed to) ([\w-]+)\.?$/i);
+    } else if (menu) {
+      const parents = ctx.parents ??= [];
+      if ((phase === "back" || phase === "confirm") && menu.key === parents.at(-1)) {
+        parents.pop();
+        this.showMenu(ctx, menu);
+      } else if (phase === "confirm" && agentChild(ctx.menu, menu)) {
+        parents.push(ctx.previous);
+        this.showMenu(ctx, menu);
+      } else if (phase === "response") this.showMenu(ctx, menu);
+    } else if ((phase === "confirm" || (phase === "response" && ctx.command === "fast")) && lines.join("\n") !== ctx.before) {
+      const response = ctx.command === "fast" ?
+        /^(?:[•●⎿]\s*)?(?:fast mode(?: is(?: now)?)?|service tier set to) .{1,100}$/i :
+        /^(?:[•●⎿]\s*)?(?:set (?:model|effort(?: level)?) to|(?:model|effort) changed to|switched model to|reasoning effort set to) .{1,220}$/i;
+      const feedback = lines.slice(-14).map(s => s.trim()).findLast(s => response.test(s) && !ctx.before.includes(s) &&
+        !/unavailable|not available|research preview/i.test(s));
+      if (ctx.command === "fast" && feedback) {
+        if (/\b(?:priority|on|enabled)\b/i.test(feedback)) view.agentFast = true;
+        else if (/\b(?:default|standard|off|disabled)\b/i.test(feedback)) view.agentFast = false;
+      }
+      if (kind === "agy" && ctx.menu?.combined) {
+        // While moving in the picker its bottom line still says "(old model) · high".
+        // Accept only a matching, committed footer after the picker disappears.
+        const [model,level] = name.toLowerCase().split(" · ");
+        const gauge = ctx.menu.effort;
+        if (lines.some(row => /^\s*(?:Switch Model|Keyboard:|Search:)/i.test(row)) ||
+            model !== ctx.menu.options[ctx.menu.selected].name.toLowerCase() ||
+            gauge && level !== gauge.levels[gauge.selected]) return false;
+      } else if (!feedback && kind === "codex" && ctx.menu?.type === "effort") {
+        if (!matchesEffort(ctx.menu, name, ctx.effortModel)) return false;
+        // inspectScreen refreshes terminalAttention *after* observe. Recheck
+        // the live prompt once that frame settles, even on an idle connection.
+        if (!emptyNativePrompt()) {
+          if (!ctx.settle) ctx.settle = setTimeout(() => {
+            if (this.canControl(ctx) && emptyNativePrompt()) this.observe(terminalScreen());
+          }, 120);
+          return false;
+        }
+      } else if (!feedback && (!name || name === ctx.previousModel || phase === "confirm" && ctx.command === "fast")) return false;
+      const confirmed = feedback?.match(/^(?:[•●⎿]\s*)?(?:set model to|model changed to|switched model to) (.+)$/i);
+      if (confirmed && !name && !confirmed[1].includes("…")) {
+        view.agentModel = confirmed[1].replace(/ (?:for this session only|and saved as your default for new sessions).*$/i, "");
+      }
+      const effort = feedback?.match(/^(?:[•●⎿]\s*)?(?:set effort(?: level)? to|effort changed to|reasoning effort set to) ([\w-]+)\b/i);
       if (effort && view.agentModel && !name) view.agentModel = view.agentModel.split(" · ")[0] + " · " + effort[1];
       ctx.feedback = feedback;
-      this.toolbar();
       ctx.phase = "result";
+      ctx.error = "";
+      ctx.stalled = null;
       clearTimeout(ctx.timer);
-      this.render(ctx);
-    } else if (!menu && ctx.phase === "menu") this.stop(ctx);
+      clearTimeout(ctx.settle);
+      ctx.view.agentLock = false;
+      this.toolbar();
+      if (ctx.trigger) {
+        this.close();
+        if (feedback) notice(feedback);
+      } else this.render(ctx);
+    }
     return !!menu && ctx.phase !== "unknown";
   },
   render(ctx) {
     if (!this.valid(ctx)) return;
     const body = $("agent-body"), kind = ctx.session.kind;
+    // Keep the searchable picker's size stable across each SSH round trip.
+    if (ctx.menu?.combined && ["moving","confirm"].includes(ctx.phase) && body.querySelector(".agent-option")) {
+      for (const control of body.querySelectorAll("input,button")) control.disabled = true;
+      body.setAttribute("aria-busy","true");
+      return;
+    }
+    body.removeAttribute?.("aria-busy");
     const info = this.info(ctx.view);
     const nodes = [];
     const note = text => nodes.push(element("p", "agent-note", text));
@@ -419,55 +907,130 @@ const AgentControls = {
     };
     $("agent-heading").textContent = ctx.tab === "model" ? uiText("模型 / 思考强度") :
       ctx.tab === "usage" ? uiText("额度与上下文") : uiText("更多操作");
-    note(kindName[kind] + " · " + hostLabel(ctx.host));
+    if (ctx.tab === "usage") note(kindName[kind] + " · " + hostLabel(ctx.host));
     if (ctx.tab === "more") {
-      action(uiText("操作当前提示"), () => { this.close(); Approval.toggleControls(true); });
-      for (const id of ["open-anchors","shortcut-goal","shortcut-agy-fork","fork-current","interrupt-session"]) shortcut(id);
+      if (kind !== "shell") action(uiText("操作当前提示"), () => { this.close(); Approval.toggleControls(true); });
+      for (const id of ["shortcut-agy-fork","fork-current"]) shortcut(id);
+      if (this.canInterrupt(ctx)) {
+        action(uiText("中断当前任务（Ctrl+C）"), () => {
+          if (!this.canInterrupt(ctx)) return;
+          this.close();
+          interruptSession();
+        }, "quiet agent-interrupt");
+      }
     } else if (ctx.tab === "model") {
-      if (ctx.view.agentModel) nodes.push(element("strong", "", ctx.view.agentModel));
-      if (info?.model) note(uiText("上次对话使用 {0}", [info.model, info.effort].filter(Boolean).join(" · ")));
       if (!ctx.command) {
-        note(uiText("操作当前会话，生效范围以 CLI 确认为准。"));
+        if (ctx.view.agentModel) nodes.push(element("strong", "", ctx.view.agentModel));
         action(uiText("选择模型"), () => this.start(ctx, "model"), "primary");
         if (kind !== "agy") action(uiText("切换 Fast 模式"), () => this.start(ctx, "fast"));
         if (kind !== "codex") action(uiText("思考强度"), () => this.start(ctx, "effort"));
       } else if (ctx.phase === "menu") {
         const menu = ctx.menu;
-        nodes.push(element("strong", "", menu.heading));
-        menu.options.forEach((option, i) => {
-          const row = button(option.label, "agent-option secondary", () => this.choose(ctx, menu, i));
-          row.setAttribute("aria-pressed", option.selected);
-          nodes.push(row);
+        if (menu.sessionOnly) note(uiText("模型选择仅对当前会话生效。"));
+        if (menu.horizontal) note(uiText("确认后可能同时更改 CLI 的默认思考强度。"));
+        const levels = menu.effort ? menu.effort.levels.map(name => ({name})) : menu.options.filter(o => !o.more && !o.back);
+        const selected = levels.indexOf(menu.options[menu.selected]);
+        const current = levels.findIndex(o => /\(current\)/i.test(o.label));
+        const initial = menu.effort?.selected ?? (selected < 0 ? current : selected);
+        const slider = !!menu.effort || (menu.type === "effort" && !menu.advanced && levels.length > 1 && initial >= 0);
+        if (menu.combined) {
+          for (const [index,option] of menu.options.entries()) {
+            const row = button(option.name, "agent-option quiet", () => {
+              if (!this.deferChoice(ctx,menu,() => this.choose(ctx,menu,index))) this.choose(ctx,menu,index);
+            });
+            row.setAttribute("aria-pressed", option.selected);
+            nodes.push(row);
+          }
+          if (!menu.effort) action(uiText("确认选择"), () => this.applyChoice(ctx,menu,menu.selected), "primary");
+        }
+        if (ctx.parents?.length) {
+          $("agent-heading").textContent = menu.type === "effort" ? uiText("思考强度") : uiText("更多模型");
+          action("‹ " + uiText("返回上一级"), () => this.back(ctx), "quiet agent-back");
+        }
+        if (menu.advanced) {
+          $("agent-heading").textContent = uiText("高级思考");
+          note(uiText("这些档位会更快消耗额度。"));
+        }
+        if (slider) {
+          const level = element("strong", "agent-level");
+          const range = element("input", "agent-range");
+          range.type = "range";
+          range.min = 0;
+          range.max = levels.length - 1;
+          range.step = 1;
+          range.value = initial;
+          range.setAttribute("aria-label", uiText("思考强度"));
+          const update = () => {
+            const value = levels[Number(range.value)].name;
+            level.textContent = ({low:uiText("低"),medium:uiText("中"),high:uiText("高"),
+              xhigh:uiText("极高"),"extra high":uiText("极高")})[value.toLowerCase()] || value;
+            range.setAttribute("aria-valuetext", level.textContent);
+            range.style.setProperty("--progress", (100 * range.value / range.max) + "%");
+            range.style.setProperty("--steps", range.max);
+          };
+          update();
+          range.addEventListener("input", update);
+          nodes.push(level);
+          const model = menu.heading.split(/ for /i)[1];
+          if (model) nodes.push(element("span", "agent-model-name", model));
+          nodes.push(range);
+          action(uiText("确认选择"), () => menu.effort ? this.adjust(ctx,menu,Number(range.value)) :
+            this.applyChoice(ctx, menu, menu.options.indexOf(levels[Number(range.value)])), "primary");
+        }
+        if (!menu.combined) menu.options.forEach((option, i) => {
+          if (option.back && ctx.parents?.length) return;
+          if (option.more) {
+            const text = menu.type === "effort" ? uiText("更多思考强度") : uiText("更多模型");
+            action(text + " ›", () => this.applyChoice(ctx, menu, i), "secondary agent-submenu");
+          } else if (!slider || option.back) {
+            const row = button(menu.advanced ? option.label.replace(/\s{2,}/g, " · ") : option.name,
+              "agent-option quiet", () => this.applyChoice(ctx, menu, i));
+            row.title = option.label;
+            row.setAttribute("aria-pressed", option.selected);
+            nodes.push(row);
+          }
         });
-        action(uiText("确认选择"), () => this.confirm(ctx, menu), "primary");
       } else if (ctx.phase === "result") note(ctx.feedback || uiText("已读取当前会话状态。"));
     } else {
+      if (ctx.cost) note(uiText("当前会话费用 {0}", ctx.cost));
       if (info?.windows?.length) {
         for (const w of info.windows) {
-          const label = w.name || (w.minutes ? (w.minutes % 60 === 0 ? uiText("{0} 小时", w.minutes / 60) :
-            uiText("{0} 分钟", w.minutes)) : uiText("账号额度"));
+          const label = quotaLabel(w, kind, info.windows.length);
           const expired = w.reset && w.reset * 1000 <= Date.now();
-          nodes.push(element("strong", "", label + " · " + (expired ? uiText("已过期") : uiText("剩余 {0}%", w.remaining))));
-          if (!expired) {
+          const left = w.count != null ? uiText("剩余 {0} 次", w.count) : uiText("剩余 {0}%", w.remaining);
+          nodes.push(element("strong", "", [label, expired ? uiText("已过期") : left].filter(Boolean).join(" · ")));
+          if (!expired && w.count == null) {
             const meter = element("progress");
-            meter.max = 100; meter.value = w.remaining; meter.setAttribute("aria-label", label);
+            meter.max = 100; meter.value = w.remaining; meter.setAttribute("aria-label", label || uiText("账号额度"));
             nodes.push(meter);
           }
-          if (w.resetText) note(w.resetText);
-          else if (w.reset) note(uiText("重置时间 {0}", new Date(w.reset * 1000).toLocaleString()));
+          if (w.reset) note(uiText("重置时间 {0}", quotaBeijingTime(w.reset)));
+          else if (w.resetText) note(w.resetText);
         }
-        if (info.updated) note(uiText("数据时间 {0}", new Date(info.updated).toLocaleString()));
-        if (!info.live) note(uiText("来自最近一次会话记录，实际余量可能已变化。"));
-      } else if (!ctx.loading) note(uiText("暂无可用的账号额度数据。"));
+        if (kind !== "codex" && info.updated) note(uiText("数据时间 {0}", new Date(info.updated).toLocaleString()));
+        if (!info.live) note(ctx.loading && !ctx.command ? uiText("正在刷新实时额度，当前显示上次记录。") :
+          uiText("来自最近一次会话记录，实际余量可能已变化。"));
+      } else if (!ctx.loading && !ctx.error && !ctx.cost && !ctx.quota) note(ctx.refreshNote || uiText("暂无可用的账号额度数据。"));
+      if (ctx.quota) {
+        const page = ctx.quota;
+        if (page.last < page.total) {
+          if (page.pending) note(uiText("正在读取下一页…"));
+          else action(uiText("读取下一页（{0}/{1} 行）", page.last, page.total), () => this.nextQuota(ctx,page));
+        }
+        if (!ctx.error && (!page.canClose || !info?.windows?.length)) action(uiText("在终端操作"), () => { this.close(); displayMode("terminal"); }, "quiet");
+      }
       if (info?.context) note(uiText("上次上下文用量 {0} / {1} tokens", info.context.tokens, info.context.size));
-      if (!ctx.command && !ctx.loading) {
-        if (ctx.id && kind !== "agy") action(uiText("刷新"), () => this.load(ctx, true));
+      if (!ctx.command && !ctx.quota) {
+        if (!ctx.loading && (ctx.id || kind === "agy")) action(uiText("刷新"), () => this.load(ctx, true));
         action(uiText("向 CLI 查询 /{0}", usageCommands.get(kind)), () => this.start(ctx, usageCommands.get(kind)));
       }
     }
-    if ((ctx.loading && !ctx.command) || ["echo","response","moving","confirm"].includes(ctx.phase)) note(uiText("正在读取会话状态…"));
+    if (!ctx.error && !ctx.quota && ((ctx.loading && !ctx.command && !info?.windows?.length) ||
+        ["echo","response","moving","confirm","back"].includes(ctx.phase))) note(uiText("正在读取会话状态…"));
     if (ctx.error) nodes.push(element("p", "error", ctx.error));
-    if (ctx.tab !== "more") action(uiText("在终端操作"), () => { this.close(); displayMode("terminal"); }, "quiet");
+    if (ctx.phase === "unknown" && ctx.stalled !== "echo") action(uiText("重新识别"), () => this.rescan(ctx));
+    if (ctx.error || ctx.phase === "menu") action(uiText("在终端操作"), () => { this.close(); displayMode("terminal"); }, "quiet");
     body.replaceChildren(...nodes);
+    positionActionPanel();
   },
 };

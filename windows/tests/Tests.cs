@@ -187,7 +187,8 @@ internal static class Tests {
     }
     static void TestUpdates() {
         Assert(FileVersionInfo.GetVersionInfo(Application.ExecutablePath).ProductVersion==ClientUpdates.Version,"Windows package and client use the same release version");
-        Assert(Workspace.LocalAsset("0.2.0-beta.24","/") && !Workspace.LocalAsset("0.2.0-beta.26","/static/app.js") &&
+        Assert(Workspace.LocalAsset("0.2.0-beta.24","/") && Workspace.LocalAsset("0.2.0-beta.24","/static/side-chat.js") &&
+            !Workspace.LocalAsset("0.2.0-beta.26","/static/app.js") &&
             !Workspace.LocalAsset("0.2.0-beta.27","/") && !Workspace.LocalAsset("0.2.0-beta.26","/api/sessions"),"local assets limited to compatible workspaces");
         var latest=ClientUpdates.Latest(new[]{
             new ClientUpdates.Release{tag_name="v0.2.0-beta.9"},new ClientUpdates.Release{tag_name="v0.2.0-beta.25"},
@@ -355,8 +356,8 @@ internal static class Tests {
         }
         Assert(Remote.Frame().Length>1000000,"verified Linux bootstrap frame");
         Assert(Remote.CanUpgrade("0.2.0-beta.23") && Remote.CanUpgrade("0.2.0-beta.24") && Remote.CanUpgrade("0.2.0-beta.25") &&
-            !Remote.CanUpgrade(Remote.Release) && Remote.CanUpgrade("0.2.0-beta.27") && !Remote.CanUpgrade("0.2.1-beta.1"),"optional upgrades never downgrade a current or newer release");
-        Assert(Remote.CanUpgrade("0.1.9") && !Remote.CanUpgrade("0.2.0") && !Remote.CanUpgrade("0.2.0-beta.023")
+            !Remote.CanUpgrade(Remote.Release) && Remote.CanUpgrade("0.2.0-beta.27") && !Remote.CanUpgrade("0.2.1-beta.8","0.2.1-beta.7"),"optional upgrades never downgrade a current or newer release");
+        Assert(Remote.CanUpgrade("0.1.9") && Remote.CanUpgrade("0.2.0") && !Remote.CanUpgrade("0.2.0-beta.023")
             && Remote.CanUpgrade("0.2.0-beta.100") && !Remote.CanUpgrade("0.2.0-beta.100","0.2.0-beta.26") && !Remote.CanUpgrade("unknown"),"compare release and beta versions numerically");
         var status=new Remote.Status{protocol=1,installed=true,healthy=true,canInstall=true,port=23456,version="0.2.0-beta.24"};
         Assert(Remote.Offer(status,true) && !Remote.Offer(status,false),"prompt on interactive connect only");

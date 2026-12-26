@@ -110,21 +110,23 @@ const TerminalHistory = {
         ? {x: first.clientX, y: first.clientY, time: performance.now(), axis: null, speed: 0} : null;
     }, {passive: true, capture: true});
     view.addEventListener("touchmove", (event) => {
-      if (!touch || event.touches.length !== 1) return;
+      if (!touch || event.touches.length !== 1) { touch = null; return; }
+      // xterm has a second, line-based touch handler. Own the gesture from
+      // the first movement, including the short axis-detection interval.
+      event.stopPropagation();
       const finger = event.touches[0];
       const dx = touch.x - finger.clientX, dy = touch.y - finger.clientY;
       if (!touch.axis) {
-        if (Math.max(Math.abs(dx), Math.abs(dy)) < 6) return;
-        touch.axis = Math.abs(dx) > Math.abs(dy) ? "x" : "y";
+        if (Math.max(Math.abs(dx), Math.abs(dy)) < 2) return;
+        touch.axis = this.current?.layout?.maxPan && Math.abs(dx) > Math.abs(dy) * 1.25 ? "x" : "y";
       }
-      event.preventDefault();
-      event.stopPropagation();
       const now = performance.now();
       const speed = (touch.axis === "x" ? dx : dy) / Math.max(8, now - touch.time);
       touch.speed = touch.speed * .35 + Math.max(-2.6, Math.min(2.6, speed)) * .65;
       Object.assign(touch, {x: finger.clientX, y: finger.clientY, time: now});
+      this.fingerScroll = true;
       this.queue(touch.axis === "x" ? dx : 0, touch.axis === "y" ? dy : 0);
-    }, {passive: false, capture: true});
+    }, {passive: true, capture: true});
     view.addEventListener("touchend", () => {
       if (touch?.axis && performance.now() - touch.time < 80) {
         this.velocity = touch.speed;
@@ -133,8 +135,8 @@ const TerminalHistory = {
         this.queue(0, 0);
       }
       touch = null;
-    }, {passive: true});
-    view.addEventListener("touchcancel", () => { touch = null; }, {passive: true});
+    }, {passive: true, capture: true});
+    view.addEventListener("touchcancel", () => { touch = null; this.stopMotion(); }, {passive: true, capture: true});
     view.addEventListener("wheel", (event) => {
       if (!terminal || event.ctrlKey || (!event.deltaY && !event.deltaX)) return;
       const horizontal = Math.abs(event.deltaX) > Math.abs(event.deltaY);
@@ -142,6 +144,9 @@ const TerminalHistory = {
       event.preventDefault();
       event.stopPropagation();
       this.velocity = 0;
+      this.cancelRowPaint();
+      this.fingerScroll = false;
+      this.shiftLive(0);
       const unit = event.deltaMode === 2 ? this.rowHeight * terminal.rows : event.deltaMode === 1 ? this.rowHeight : 1;
       this.queue(horizontal ? event.deltaX * unit : 0, horizontal ? 0 : event.deltaY * unit);
     }, {passive: false, capture: true});
@@ -162,7 +167,7 @@ const TerminalHistory = {
     if (Math.abs(this.velocity) > .035) {
       const elapsed = Math.max(0, Math.min(32, now - this.lastFrame));
       const momentum = this.velocity * elapsed;
-      this.velocity *= Math.exp(-elapsed / 145);
+      this.velocity *= Math.exp(-elapsed / 220);
       this.lastFrame = now;
       if (this.movingAxis === "x") dx += momentum;
       else dy += momentum;
@@ -183,7 +188,7 @@ const TerminalHistory = {
 
   preload() {
     if (!terminal || !state.current?.attached || !state.current?.token || $("terminal-wrap").hidden) return;
-    const height = $("terminal").querySelector(".xterm-screen")?.clientHeight;
+    const height = terminal.element?.querySelector(".xterm-screen")?.clientHeight;
     if (height) this.rowHeight = height / terminal.rows;
     this.read().catch(() => {});
   },
@@ -250,6 +255,39 @@ const TerminalHistory = {
     return this.rendered = {ansi: snapshot.ansi, cols, rows, rowHeight, maxPan};
   },
 
+  shiftLive(offset) {
+    if (!offset && !this.liveLayer) return;
+    if (!this.liveLayer) this.liveLayer = terminal?.element?.querySelector(".xterm-screen");
+    if (!this.liveLayer) return;
+    this.liveLayer.style.transform = offset ? "translate3d(0," + -offset + "px,0)" : "";
+    if (!offset) this.liveLayer = null;
+  },
+
+  // xterm updates viewportY immediately but paints its rows on the next frame.
+  // Apply the fractional offset against the rows actually on screen until then.
+  alignRows(term, delta, height, offset, shift) {
+    if (delta && term.onRender && !this.rowPaint) {
+      const paint = this.rowPaint = {rows: 0};
+      paint.listener = term.onRender(() => {
+        this.cancelRowPaint();
+        paint.shift(paint.offset);
+      });
+    }
+    const paint = this.rowPaint;
+    if (!paint) return shift(offset);
+    paint.rows += delta;
+    paint.offset = offset;
+    paint.shift = shift;
+    const pending = offset + paint.rows * height;
+    // Avoid exposing a blank band during fast flings.
+    if (Math.abs(pending) <= height) shift(pending);
+  },
+
+  cancelRowPaint() {
+    this.rowPaint?.listener.dispose();
+    this.rowPaint = null;
+  },
+
   move(pixels) {
     const current = this.current;
     if (current?.ready) {
@@ -270,21 +308,37 @@ const TerminalHistory = {
     }
     const before = terminal.buffer.active.viewportY;
     const offset = pixels + this.liveRemainder;
-    const lines = Math.trunc(offset / this.rowHeight);
+    const lines = this.fingerScroll ? Math.round(offset / this.rowHeight) : Math.trunc(offset / this.rowHeight);
     this.liveRemainder = offset - lines * this.rowHeight;
     if (offset < -before * this.rowHeight) {
+      this.cancelRowPaint();
+      this.shiftLive(0);
       terminal.scrollToTop();
       this.liveRemainder = 0;
       this.open(offset + before * this.rowHeight);
-    } else if (lines) terminal.scrollLines(lines);
+    } else if (offset >= (terminal.buffer.active.baseY - before) * this.rowHeight) {
+      this.cancelRowPaint();
+      if (before !== terminal.buffer.active.baseY) terminal.scrollToBottom();
+      this.liveRemainder = 0;
+      this.shiftLive(0);
+      if (this.velocity > 0) this.velocity = 0;
+    } else {
+      if (lines) terminal.scrollLines(lines);
+      if (this.fingerScroll) this.alignRows(terminal, lines, this.rowHeight, this.liveRemainder, y => this.shiftLive(y));
+    }
   },
 
   paint(current) {
     const height = current.layout.rowHeight;
     const row = Math.floor(current.position / height);
-    if (row !== this.archive.buffer.active.viewportY) this.archive.scrollToLine(row);
-    $("terminal-archive-screen").style.transform = "translate3d(" + -current.left + "px," +
-      -(current.position - row * height) + "px,0)";
+    const delta = row - this.archive.buffer.active.viewportY;
+    if (delta) this.archive.scrollToLine(row);
+    const shift = y => {
+      $("terminal-archive-screen").style.transform = "translate3d(" + -current.left + "px," + -y + "px,0)";
+    };
+    const offset = current.position - row * height;
+    if (this.fingerScroll) this.alignRows(this.archive, delta, height, offset, shift);
+    else shift(offset);
   },
 
   boundary(live, saved, rows) {
@@ -325,16 +379,15 @@ const TerminalHistory = {
   },
 
   dismiss(jump) {
-    const open = this.current;
+    this.cancelRowPaint();
     this.current = null;
     const overlay = $("terminal-scrollback");
     overlay.style.visibility = "hidden";
     $("terminal").style.visibility = "";
-    if (jump) {
-      this.stopMotion();
-      this.liveRemainder = 0;
-      if (open) terminal.scrollToBottom();
-    }
+    this.shiftLive(0);
+    this.liveRemainder = 0;
+    if (jump || $("terminal-wrap").hidden) this.stopMotion();
+    if (jump) terminal?.scrollToBottom();
   },
 
   reset() {

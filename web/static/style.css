@@ -132,6 +132,17 @@ select { appearance: none; padding-right: 1.55rem; background: linear-gradient(4
 .placeholder p { color: var(--muted); max-width: 30rem; line-height: 1.6; }
 .terminal-view { display: flex; flex-direction: column; min-height: 0; min-width: 0; padding: .8rem; }
 .session-tabs { display: flex; flex: 0 1 auto; min-width: 0; gap: .25rem; overflow-x: auto; scrollbar-width: thin; padding: .2rem .22rem; }
+/* A sized WebKit scrollbar gets its own track below the tabs. The native
+   thin overlay otherwise covers their bottom edge on macOS. */
+@supports selector(::-webkit-scrollbar) {
+  .mac-layout .session-tabs { scrollbar-width: auto; overflow-y: hidden; }
+  .mac-layout .session-tabs::-webkit-scrollbar { height: 8px; }
+  .mac-layout .session-tabs::-webkit-scrollbar-thumb {
+    background: #8996aa; border-radius: 8px;
+    border-block: 2px solid transparent; background-clip: padding-box;
+  }
+  .mac-layout .session-tabs::-webkit-scrollbar-thumb:hover { background-color: #536584; }
+}
 .session-tab { position: relative; flex: 0 0 auto; display: flex; align-items: center; min-width: 0; max-width: min(14rem, 100%); border: 1px solid var(--line); border-radius: 8px; background: var(--paper); }
 .session-tab.active { background: #e8efff; border-color: #a8bdf9; }
 .session-tabs .session-tab-label, .session-tabs .session-tab-close, .session-tabs .session-tab-pin { min-height: 1.85rem; border: 0; background: transparent; color: inherit; }
@@ -176,7 +187,6 @@ select { appearance: none; padding-right: 1.55rem; background: linear-gradient(4
 .terminal-controls { margin-top: .45rem; }
 .session-shortcuts { display: flex; flex-wrap: wrap; align-items: center; gap: .15rem .3rem; margin-bottom: .24rem; }
 .session-shortcuts button { min-height: 2rem; padding: .28rem .57rem; }
-.session-shortcuts #interrupt-session { color: var(--ink); font-family: monospace; }
 .session-queue-status { flex: none; color: var(--muted); font-size: .81rem; white-space: nowrap; }
 .keys { display: flex; max-width: 100%; gap: .27rem; overflow-x: auto; padding: .1rem .08rem .36rem; }
 .keys button { flex: none; color: var(--ink); min-width: 2rem; min-height: 2.05rem; border: 1px solid #cfdaeb; background: white; border-radius: 6px; font-size: .79rem; padding: .3rem .48rem; touch-action: manipulation; user-select: none; }
@@ -184,6 +194,9 @@ select { appearance: none; padding-right: 1.55rem; background: linear-gradient(4
 .keys button[data-key="Enter"] { padding-inline: .85rem; }
 .keys button[aria-pressed="true"] { color: white; background: var(--accent); border-color: var(--accent); }
 .composer { display: flex; gap: .45rem; align-items: flex-end; }
+#receipt-original { color: var(--muted); font-size: .86rem; }
+#receipt-original summary { cursor: pointer; padding: .3rem; }
+#receipt-text { max-height: 18vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 .composer textarea { resize: none; min-height: 2.4rem; font-size: var(--composer-size, 1rem); line-height: 1.45; overflow-y: auto; }
 .notice { position: fixed; bottom: calc(1rem + env(safe-area-inset-bottom)); right: 1rem; max-width: min(38rem, calc(100% - 2rem)); max-height: 35vh; overflow: auto; color: white; background: #263754; border-radius: var(--radius); padding: .7rem .9rem; white-space: pre-wrap; overflow-wrap: anywhere; box-shadow: 0 5px 22px #10244e2b; }
 .notice.is-error { background: #8b2932; }
@@ -269,8 +282,7 @@ dialog::backdrop { background: #14243e50; }
   .terminal-actions { gap: .2rem; }
   .terminal-actions .icon-button { width: 2.18rem; }
   .keys button { min-height: 2.4rem; min-width: 2.45rem; }
-  #keys { display: grid; grid-template-columns: repeat(2, 1fr) repeat(4, .72fr) repeat(2, .95fr) 1.15fr; }
-  #keys button { min-height: 2.6rem; min-width: 0; padding-inline: 0; }
+  #keys button { flex: 1 0 auto; min-height: 2.6rem; min-width: 0; padding-inline: 0; }
 }
 
 .viewbar { display: flex; align-items: center; gap: .4rem; margin-bottom: .55rem; }
@@ -284,6 +296,18 @@ dialog::backdrop { background: #14243e50; }
 .view-tools button { min-height: 2rem; }
 #terminal-attention { background: #fff0d6; color: #694704; }
 .chat-pane { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+#codex-activity {
+  display: flex; align-items: center; gap: .55rem; flex: none; min-width: 0;
+  padding: .28rem .7rem .05rem; color: #65748c; font-size: .82rem; line-height: 1.5;
+}
+#activity-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#activity-time { flex: none; font-variant-numeric: tabular-nums; }
+.activity-pulse { flex: none; width: .48rem; height: .48rem; border-radius: 50%; background: currentColor; }
+@media (prefers-reduced-motion: no-preference) {
+  .activity-pulse { animation: activity-pulse 1.4s ease-in-out infinite; }
+  @keyframes activity-pulse { 50% { opacity: .36; transform: scale(.74); } }
+}
+.chat-pane:has(#codex-activity:not([hidden])) ~ .terminal-controls #agent-running { display: none; }
 .chat-scrollbox { position: relative; display: flex; flex: 1 1 auto; overflow: hidden; min-height: 0; background: var(--paper); border: 1px solid var(--line); border-radius: 11px; }
 .chat-scroll { flex: 1 1 auto; min-width: 0; min-height: 0; overflow-y: auto; overflow-x: hidden; scrollbar-width: none; overscroll-behavior: contain; overflow-anchor: none; }
 .chat-scroll::-webkit-scrollbar { display: none; }
@@ -437,10 +461,9 @@ dialog::backdrop { background: #14243e50; }
 .anchor-star[aria-pressed=true], #anchor-favorites[aria-pressed=true] { color: #855100; background: #fff4cf; }
 .anchor-star[aria-pressed=true] svg, #anchor-favorites[aria-pressed=true] svg { fill: #f4bf46; }
 @media (max-width: 740px), (pointer: coarse) {
-  .workspace:not(.mac-layout) .conversation-controls { flex-flow: row-reverse wrap-reverse; justify-content: space-between; gap: .2rem .4rem; }
-  .workspace:not(.mac-layout) .history-navigation { flex: 1 0 max-content; max-width: 100%; padding-inline: 0; gap: .125rem .2rem; }
+  .workspace:not(.mac-layout) .conversation-controls { gap: .2rem .4rem; }
+  .workspace:not(.mac-layout) .history-navigation { flex: 0 1 auto; flex-wrap: nowrap; overflow-x: auto; padding-inline: 0; gap: .125rem .2rem; }
   .workspace:not(.mac-layout) #view-terminal svg { display: none; }
-  .workspace:not(.mac-layout) #conversation-controls:not([hidden]) + #keys { margin-top: .5rem; }
 }
 @media (max-width: 740px) {
   #chat-heading:not(:empty) { padding: .45rem .5rem .1rem; border-bottom: 1px solid var(--line); background: var(--canvas); }
@@ -782,7 +805,6 @@ dialog::backdrop { background: #14243e50; }
   .android-shell #open-anchors { color: var(--accent-dark); }
   .android-shell .session-shortcuts { gap: 2px; margin: 0 -5px 4px; }
   .android-shell .session-shortcuts button { font-size: 13px; font-weight: 500; padding-inline: 8px; }
-  .android-shell .session-shortcuts #interrupt-session { font-family: inherit; color: var(--muted); }
   .android-shell .composer { align-items: flex-end; gap: 8px; }
   .android-shell .composer textarea { background: #f5f7fb; border-color: #e3e8f0; border-radius: 12px; min-height: 42px; }
   .android-shell #send-message { min-height: 42px; border-radius: 12px; padding-inline: 15px; }
@@ -810,7 +832,6 @@ dialog::backdrop { background: #14243e50; }
 
 @media (max-width: 360px) {
   .workspace.android-shell .history-navigation { margin-right: 0; gap: 2px; }
-  .android-shell #open-anchors svg { display: none; }
   .android-shell .history-navigation button { font-size: 12px; padding-inline: 1px; }
   .android-shell .view-tabs button { font-size: 12px; padding-inline: 6px; }
 }
@@ -952,8 +973,57 @@ dialog::backdrop { background: #14243e50; }
 .preview-image-stage:active { cursor: grabbing; }
 .preview-image-file { position: absolute; inset: 0 auto auto 0; max-width: none; max-height: none; transform-origin: top left; pointer-events: none; user-select: none; box-shadow: 0 1px 8px #182c4e2e; background: #fff; }
 
-/* Shared agent actions. The full terminal retains its original shortcuts. */
-#agent-dialog[open] { display: flex; flex-direction: column; width: min(25rem, 96vw); overflow: hidden; }
+/* Measure localized controls without changing the final flex layout. */
+.footer-actions.measuring > * { width: max-content !important; max-width: none !important; flex: none !important; }
+.footer-actions.icons-only .adaptive-action span { display: none; }
+.footer-actions.icons-only .adaptive-action { min-width: 2rem; padding-inline: .35rem; }
+.adaptive-action svg { width: 1.2em; height: 1.2em; }
+#shortcut-fast.enabled svg { fill: currentColor; color: var(--accent); }
+.footer-actions [aria-expanded=true] { color: var(--accent-dark); background: var(--accent-light); }
+#terminal-wrap, #terminal-wrap .xterm-viewport { overscroll-behavior: contain; touch-action: none; }
+dialog.action-panel[open] {
+  position: fixed; inset: auto; z-index: 45; margin: 0; border-radius: 18px;
+  box-shadow: 0 8px 32px #15234224, 0 1px 5px #15234212;
+}
+#goal-dialog.action-panel { overflow-y: auto; }
+#goal-heading { margin-right: auto; }
+#goal-form { grid-template-columns: minmax(0, 1fr); }
+#goal-form .dialog-footer, .goal-info { flex-wrap: wrap; gap: .45rem; }
+#goal-form .error:empty { display: none; }
+.goal-info { display: flex; justify-content: space-between; font-variant-numeric: tabular-nums; }
+#goal-status { color: var(--accent-dark); }
+#goal-created, #goal-replace-note, #goal-loading { color: var(--muted); font-size: .86rem; }
+#goal-created { margin-top: .3rem; }
+#goal-objective { margin-top: .7rem; padding: .7rem; border-radius: .5rem; background: var(--canvas);
+  white-space: pre-wrap; overflow-wrap: anywhere; overflow-y: auto; max-height: min(34dvh, 20rem); line-height: 1.55; }
+#goal-editor { display: grid; gap: .5rem; }
+#goal-management button { flex: 1 1 auto; padding-inline: .45rem; }
+#goal-clear { color: #a32738; }
+dialog.action-panel.bottom-sheet[open] {
+  width: calc(100vw - 16px); max-width: 34rem; border-radius: 18px 18px 0 0;
+  padding-bottom: env(safe-area-inset-bottom);
+}
+.action-panel .dialog-heading { padding: .32rem .45rem .32rem .85rem; }
+.action-panel .dialog-heading h2 { font-size: .92rem; }
+.action-panel .dialog-heading button { min-height: 2rem; }
+#agent-body { padding: .65rem .75rem; }
+#agent-body:has(.agent-option) { gap: .16rem; }
+#agent-body .agent-level, #agent-body .agent-model-name { text-align: center; }
+.agent-level { color: var(--accent-dark); font-size: 1.08rem; }
+.agent-model-name { color: var(--muted); font-size: .9rem; }
+#agent-body .agent-back { justify-self: start; min-height: 2rem; padding: .25rem .5rem; }
+#agent-body .agent-submenu { color: var(--accent-dark); }
+#agent-body .agent-range {
+  appearance: none; -webkit-appearance: none; width: 100%; height: 1.65rem;
+  min-height: 0; margin: .38rem 0; padding: 0; cursor: pointer; border: 0; border-radius: 1rem;
+  background: radial-gradient(circle at .94rem, #54638266 2px, transparent 2.6px) left / calc((100% - 1.88rem) / var(--steps)) 100%,
+    linear-gradient(to right, #1683f7 var(--progress), #e7ebf1 var(--progress));
+}
+.agent-range::-webkit-slider-thumb {
+  appearance: none; width: 1.88rem; height: 1.88rem; background: white;
+  border-radius: 50%; box-shadow: 0 1px 6px #20396844;
+}
+#agent-dialog[open] { display: flex; flex-direction: column; width: min(20rem, 96vw); overflow: hidden; }
 #agent-dialog .dialog-heading { flex: none; }
 #agent-body { display: grid; overflow-y: auto; grid-template-columns: minmax(0, 1fr); gap: .65rem; overflow-wrap: anywhere; }
 #agent-body .agent-note { font-size: .84rem; color: var(--muted); line-height: 1.5; }
@@ -961,22 +1031,58 @@ dialog::backdrop { background: #14243e50; }
 #agent-body .agent-option { text-align: left; justify-content: flex-start; white-space: normal; }
 #agent-body .agent-option[aria-pressed=true] { color: var(--accent-dark); border-color: #91a9ed; background: var(--accent-light); }
 #agent-body .agent-option[aria-pressed=true]::before { content: "✓"; }
-#agent-more { letter-spacing: .08em; }
-.compact-agent :is(#open-anchors, #shortcut-effort, #shortcut-fast, #shortcut-goal, #shortcut-agy-fork) { display: none; }
+#agent-more { min-width: 2.35rem; padding-inline: .4rem; }
+#agent-more svg { width: 1.4rem; height: 1.4rem; fill: currentColor; stroke: none; }
+.compact-agent :is(#shortcut-effort, #shortcut-agy-fork) { display: none; }
 .compact-agent #shortcut-model { display: block; max-width: min(17rem, 30vw); overflow: hidden; text-overflow: ellipsis; color: var(--accent-dark); }
-.compact-agent #interrupt-session { color: #ae3626; font-family: inherit; }
+#agent-body .agent-interrupt { color: #ae3626; }
+#side-chat { background: var(--accent-light); border: 1px solid var(--line); border-radius: .7rem; padding: .32rem .45rem; }
+#side-content { max-height: min(32dvh, 20rem); overflow: auto; overscroll-behavior: contain;
+  padding: .3rem .45rem; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.55; user-select: text; -webkit-user-select: text; }
+#side-prompt:not(:empty) { font-size: .9rem; font-weight: 600; color: var(--accent-dark); margin-bottom: .25rem; }
+#side-history:not(:empty) { color: var(--muted); border-bottom: 1px solid var(--line); padding-bottom: .5rem; margin-bottom: .5rem; }
+.side-heading { display: flex; align-items: center; flex-wrap: wrap; gap: .25rem; font-size: .84rem; }
+.side-heading strong { color: var(--accent-dark); margin-right: auto; }
+.side-heading button { min-height: 2rem; padding: .25rem .46rem; font-size: inherit; }
+#side-form { margin-top: .3rem; align-items: stretch; }
+#side-question { flex: 1; min-width: 0; font-size: max(16px, var(--composer-size, 1rem)); }
+#side-send { flex: none; }
 .compact-agent .session-shortcuts { flex-wrap: wrap; min-width: 0; max-width: 100%; }
 .compact-agent .session-queue-status { white-space: normal; }
 .compact-agent .history-navigation { min-height: 0; }
-.compact-agent .history-navigation:not(:has(button:not(#open-anchors):not([hidden]))) { display: none; }
+#footer-actions .history-navigation { display: flex; }
+#footer-actions .session-shortcuts { max-width: 100%; flex-wrap: wrap; }
+#footer-actions #shortcut-model { max-width: min(17rem, 35vw); overflow: hidden; text-overflow: ellipsis; }
+#agent-dialog.action-panel.bottom-sheet { width: calc(100vw - 16px); }
 .workspace .footer-actions.compact-agent { display: flex; flex-wrap: wrap; align-items: center; gap: .2rem .5rem; overflow: visible; }
 .workspace .footer-actions.compact-agent .conversation-controls { margin: 0; }
 @media (max-width: 740px) {
-  #agent-dialog[open] { width: 100%; max-width: 100%; margin: auto 0 0; border-radius: 18px 18px 0 0; padding-bottom: env(safe-area-inset-bottom); }
+  .workspace .footer-actions.icons-only .adaptive-action { min-width: 2.35rem; min-height: 2.35rem; }
   #agent-body button { min-height: 2.7rem; }
   .workspace .footer-actions.compact-agent { column-gap: .25rem; justify-content: space-between; }
   .workspace .footer-actions.compact-agent .session-shortcuts { flex: 1 1 auto; flex-wrap: wrap; justify-content: flex-end; margin: 0; overflow: visible; gap: 0; }
   .workspace .footer-actions.compact-agent .session-shortcuts button { padding-inline: .35rem; min-height: 2.25rem; }
   .compact-agent #shortcut-model { max-width: 26vw; }
-  .compact-agent .session-queue-status { flex-basis: 100%; text-align: right; }
+  .compact-agent #session-queue-status { flex-basis: 100%; text-align: right; }
+  .workspace .footer-actions.compact-agent.icons-only .session-shortcuts { justify-content: space-between; }
+}
+
+/* Put extra terminal keys above the shared rows so the view switch stays put. */
+@media (max-width: 740px), (pointer: coarse) {
+  .workspace:not(.mac-layout) #footer-actions {
+    display: flex; flex-flow: column nowrap; align-items: stretch; gap: .2rem;
+  }
+  .workspace:not(.mac-layout) #keys { order: -1; }
+  .workspace:not(.mac-layout) #keys [data-key="Escape"] {
+    flex: none; min-width: 2.65rem; margin-inline-start: .65rem;
+    color: var(--muted); background: var(--canvas);
+  }
+  .workspace:not(.mac-layout) #conversation-controls { flex-wrap: nowrap; justify-content: flex-start; }
+  .workspace:not(.mac-layout) #session-shortcuts {
+    flex: none; flex-wrap: nowrap; overflow-x: auto; margin: 0; gap: 0; justify-content: space-between;
+  }
+  .workspace:not(.mac-layout) #session-shortcuts button { flex: none; min-height: 2.4rem; padding-inline: .35rem; }
+  .workspace:not(.mac-layout) #session-shortcuts #shortcut-model { flex: 0 1 auto; min-width: 3.6rem; }
+  .workspace:not(.mac-layout) #session-shortcuts:has(#session-queue-status:not([hidden])) { flex-wrap: wrap; }
+  .workspace:not(.mac-layout) #session-queue-status { flex-basis: 100%; text-align: left; white-space: normal; }
 }

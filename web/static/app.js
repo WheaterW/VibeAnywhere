@@ -21,6 +21,12 @@ function installWebViewFallbacks() {
       if (predicate.call(thisArg, item, i, this)) return item;
     }
   });
+  define(Array.prototype, "findLastIndex", function (predicate, thisArg) {
+    for (let index = this.length - 1; index >= 0; index--) {
+      if (predicate.call(thisArg, this[index], index, this)) return index;
+    }
+    return -1;
+  });
 }
 installWebViewFallbacks();
 
@@ -994,16 +1000,31 @@ function moveFolderHighlight(event) {
   items[folderCursor].scrollIntoView({block: "nearest"});
 }
 
+// The visible terminal follows the device. In chat, leave room for Codex's
+// in-place redraws, independent of keyboard, sidebar and phone dimensions.
+function fitChatTerminal(session, view) {
+  if (session.kind !== "codex" || view.mode !== "chat") return false;
+  if (view.terminal.cols !== 112 || view.terminal.rows !== 100) view.terminal.resize(112, 100);
+  return true;
+}
+
 function dimensions() {
   // Fit the final PTY once instead of forwarding a resize for every pixel of a sidebar drag.
   if ($("workspace").classList.contains("resizing-width")) return;
   cancelAnimationFrame(resizeFrame);
   resizeFrame = requestAnimationFrame(() => {
-    if (!terminal || $("terminal").clientWidth < 10 || $("terminal").clientHeight < 10) return;
-    fit.fit();
-    if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({
-      type: "resize", cols: terminal.cols, rows: terminal.rows,
-    }));
+    if (!terminal || !state.current) return;
+    const {cols, rows} = terminal;
+    if (!fitChatTerminal(state.current, activeView)) {
+      if ($("terminal").clientWidth < 10 || $("terminal").clientHeight < 10) return;
+      fit.fit();
+    }
+    if (socket?.readyState !== WebSocket.OPEN) return;
+    if (cols === terminal.cols && rows === terminal.rows &&
+        activeView.sentCols === cols && activeView.sentRows === rows) return;
+    socket.send(JSON.stringify({type: "resize", cols: terminal.cols, rows: terminal.rows}));
+    activeView.sentCols = terminal.cols;
+    activeView.sentRows = terminal.rows;
   });
 }
 
@@ -1015,10 +1036,6 @@ function terminalStatus(text, online = false) {
 }
 
 function setAttention() {
-  const sideButton = $("terminal-side-return");
-  const sideKey = sideAction();
-  sideButton.hidden = !sideKey;
-  sideButton.textContent = sideKey === keys.Escape ? uiText("取消等待") : uiText("BTW 侧聊 · 返回主会话");
   activeView.terminalAttention = activeView.terminalTitleAttention || activeView.screenAttention;
   $("terminal-attention").hidden = !activeView.terminalAttention || Boolean(Approval.current) || !$("terminal-wrap").hidden;
 }
@@ -1092,9 +1109,13 @@ function updateConnectionControls() {
   const queueLabel = [queued ? uiText("待提交 {0} 条", queued) : "", progress].filter(Boolean).join(" · ");
   if (queueStatus.textContent !== queueLabel) queueStatus.textContent = queueLabel;
   $("end-submission-wait").hidden = !awaiting || !activeView.submission.waiting;
-  $("interrupt-session").disabled = !connected;
-  $("interrupt-session").hidden = false;
-  $("interrupt-session").textContent = "Ctrl+C";
+  const recovery = $("receipt-original");
+  const original = activeView.unconfirmed || (awaiting?.waiting && awaiting.detached && awaiting.text);
+  if (recovery.dataset.token !== current?.token || !original) recovery.open = false;
+  recovery.dataset.token = current?.token || "";
+  recovery.hidden = !attached || !original;
+  if ($("receipt-text").textContent !== (original || "")) $("receipt-text").textContent = original || "";
+  $("receipt-dismiss").hidden = !activeView.unconfirmed;
   $("shortcut-model").textContent = current?.kind === "codex" ? uiText("模型 / 思考强度") : uiText("模型");
   $("shortcut-model").hidden = shell;
   $("shortcut-effort").hidden = !["claude", "agy"].includes(current?.kind);
@@ -1104,8 +1125,8 @@ function updateConnectionControls() {
   $("shortcut-fast").hidden = shell || current?.kind === "agy";
   $("shortcut-agy-fork").hidden = current?.kind !== "agy";
   $("shortcut-goal").hidden = !["codex", "claude"].includes(current?.kind);
-  $("shortcut-goal").title = current?.kind === "claude" ? uiText("设置 Claude 目标") : uiText("设置 Codex 目标");
-  for (const id of ["shortcut-model", "shortcut-effort", "shortcut-usage", "shortcut-fast", "shortcut-agy-fork", "shortcut-goal", "goal-submit"]) $(id).disabled = !ready;
+  $("shortcut-goal").title = current?.kind === "claude" ? uiText("设置 Claude 目标") : uiText("Codex 目标");
+  for (const id of ["shortcut-model", "shortcut-effort", "shortcut-usage", "shortcut-fast", "shortcut-agy-fork", "shortcut-goal"]) $(id).disabled = !ready;
   $("history-actions").hidden = shell || attached;
   $("view-terminal").disabled = !attached;
   $("resume-current").textContent = current?.opening ? uiText("终端启动中…") : current?.token ? uiText("连接终端") : uiText("恢复并继续");
@@ -1119,6 +1140,7 @@ function updateConnectionControls() {
   $("message").setAttribute("aria-label", shell ? uiText("Shell 命令") : uiText("消息"));
   $("send-message").title = (displayClient === "mac" || displayClient === "windows") && current?.kind === "agy" ? uiText("发送（↵）") : "";
   $("session-lock").hidden = !attached || !activeView.nativeLocked;
+  SideChat.render();
 }
 
 function setNativeLock(locked) {
@@ -1141,6 +1163,8 @@ function terminalScreen(term = terminal) {
   for (let row = buffer.baseY; row < bottom; row++) {
     lines.push(buffer.getLine(row)?.translateToString(true) || "");
   }
+  // Keep cursor-relative indices but discard the unused area below the TUI.
+  while (lines.length > buffer.cursorY + 1 && !lines.at(-1).trim()) lines.pop();
   return lines;
 }
 
@@ -1189,7 +1213,6 @@ function inspectScreen() {
   if (state.current?.kind === "codex") {
     setCodexUpdate(codexUpdateNow);
     const side = codexSideState(footer);
-    const justOpened = side === "active" && activeView.codexSide !== side;
     activeView.codexSide = side;
     if (state.current.status_id) {
       const match = footer.findLast((line) =>
@@ -1207,10 +1230,13 @@ function inspectScreen() {
         }
       }
     }
-    if (!side && !codexUpdateNow && !activeView.nativeLocked) inspectCodexSubmission(activeView, lines);
-    if (justOpened && activeView.mode === "chat") displayMode("terminal", false);
+    if (!side && !codexUpdateNow && !activeView.nativeLocked) {
+      inspectCodexSubmission(activeView, lines);
+      if (activeView.submission?.stage === "pasted") Delivery.pasteEcho(activeView, lines);
+    }
   } else if (state.current?.kind === "agy") inspectAgySubmission(activeView, lines);
-  Conversation.observeTerminal?.(state.current, activeView);
+  SideChat.observe(lines);
+  Conversation.observeTerminal?.(state.current, activeView, lines);
 }
 
 function historyNeedsTerminal(session) {
@@ -1221,26 +1247,76 @@ function historyNeedsTerminal(session) {
 
 function bindTerminalTextInput(term) {
   const field = term.textarea;
+  const desktop = displayClient === "mac" || displayClient === "windows";
   let composing = false;
   let compositionTimer;
   let keypressText;
   let deferredInput;
   const committedText = (event) => !composing && !event.isComposing &&
-    event.inputType === "insertText" && /[^\u0000-\u007f]/u.test(event.data || "");
+    event.inputType === "insertText" && event.data && (desktop || /[^\u0000-\u007f]/u.test(event.data));
 
-  field.addEventListener("compositionstart", () => {
-    clearTimeout(compositionTimer);
-    composing = true;
-  });
-  field.addEventListener("compositionend", () => {
-    // WebKit can dispatch the final text event after compositionend.
-    compositionTimer = setTimeout(() => { composing = false; }, 0);
-  });
+  if (desktop) {
+    // xterm 5.5 diffs the textarea on a timer. A following Enter can clear it
+    // first, and overlapping 229 keydowns can replay or delete the same text.
+    // Keep the preedit local and forward each committed string synchronously.
+    const preview = term.element.querySelector(".composition-view");
+    let lastCommit;
+    term.element.addEventListener("keydown", event => {
+      lastCommit = undefined;
+      if (event.target === field && (event.isComposing || event.keyCode === 229 || composing)) {
+        event.stopPropagation();
+      }
+    }, true);
+    term.element.addEventListener("keypress", event => {
+      if (event.target === field && (composing || event.isComposing)) event.stopPropagation();
+    }, true);
+    for (const type of ["compositionstart", "compositionupdate", "compositionend"]) {
+      term.element.addEventListener(type, event => {
+        if (event.target !== field) return;
+        event.stopPropagation();
+        deferredInput = undefined;
+        composing = type !== "compositionend";
+        if (preview) {
+          preview.classList.toggle("active", composing);
+          preview.textContent = composing ? event.data || "" : "";
+          if (composing) Object.assign(preview.style, {
+            top: field.style.top, left: field.style.left, lineHeight: field.style.lineHeight,
+            fontFamily: term.options.fontFamily, fontSize: term.options.fontSize + "px",
+          });
+        }
+        if (composing) return;
+        field.value = "";
+        lastCommit = event.data;
+        if (lastCommit) term.input(lastCommit);
+        clearTimeout(compositionTimer);
+        compositionTimer = setTimeout(() => { lastCommit = undefined; }, 0);
+      }, true);
+    }
+    term.element.addEventListener("beforeinput", event => {
+      if (event.target !== field || !lastCommit || event.inputType !== "insertText" || event.data !== lastCommit) return;
+      if (event.cancelable) event.preventDefault();
+      event.stopPropagation();
+    }, true);
+    term.element.addEventListener("input", event => {
+      if (event.target === field && (composing || event.isComposing || (lastCommit && lastCommit === event.data))) {
+        event.stopImmediatePropagation();
+      }
+    }, true);
+  } else {
+    field.addEventListener("compositionstart", () => {
+      clearTimeout(compositionTimer);
+      composing = true;
+    });
+    field.addEventListener("compositionend", () => {
+      // WebKit can dispatch the final text event after compositionend.
+      compositionTimer = setTimeout(() => { composing = false; }, 0);
+    });
+  }
   term.onKey(({key, domEvent}) => {
-    if (domEvent.type === "keypress") keypressText = key;
+    if (domEvent.type === "keypress" || desktop) keypressText = key;
   });
   for (const type of ["keydown", "keyup"]) {
-    field.addEventListener(type, () => { keypressText = undefined; }, true);
+    term.element.addEventListener(type, () => { keypressText = undefined; }, true);
   }
   const send = (text) => {
     if (text !== keypressText) term.input(text);
@@ -1260,7 +1336,15 @@ function bindTerminalTextInput(term) {
     send(event.data);
   });
   term.element.addEventListener("input", (event) => {
-    if (event.target !== field || !deferredInput) return;
+    if (event.target !== field) return;
+    if (!deferredInput) {
+      if (desktop && committedText(event)) {
+        event.stopPropagation();
+        field.value = "";
+        send(event.data);
+      }
+      return;
+    }
     const {text, value, start, end} = deferredInput;
     deferredInput = undefined;
     if (!committedText(event) || event.data !== text) return;
@@ -1331,17 +1415,28 @@ function footerSecondRow(available, widths, gap) {
 }
 
 function initMacFooter() {
-  if (displayClient !== "mac" && displayClient !== "windows") return;
+  const desktop = displayClient === "mac" || displayClient === "windows";
   const footer = $("footer-actions");
   const groups = Array.from(footer.children);
-  enableHorizontalWheel(footer);
+  if (desktop) enableHorizontalWheel(footer);
   let frame = 0;
   function arrange() {
     frame = 0;
     if (!footer.clientWidth) return;
     const visible = groups.filter(group => !group.hidden);
+    // Measure the actual localized labels before wrapping whole groups.
+    const gap = parseFloat(getComputedStyle(footer).columnGap) || 0;
+    const width = footer.clientWidth;
+    footer.classList.remove("icons-only");
+    footer.classList.add("measuring");
+    const full = visible.map(group => group.getBoundingClientRect().width);
+    const crowded = footerSecondRow(width, full, gap) >= 0;
+    footer.classList.toggle("icons-only", crowded && (full.length !== 3 || full[0] + gap + full[2] > width));
+    footer.classList.remove("measuring");
+    positionActionPanel();
+    if (!desktop) return;
     const widths = visible.map(group => group.getBoundingClientRect().width);
-    const index = footerSecondRow(footer.clientWidth, widths, parseFloat(getComputedStyle(footer).columnGap));
+    const index = footerSecondRow(width, widths, gap);
     const second = visible[index];
     if (footer.querySelector(".second-row") === (second || null)) return;
     const follow = Conversation.nearBottom();
@@ -1357,6 +1452,7 @@ function initMacFooter() {
   });
   observer.observe(footer);
   for (const group of groups) observer.observe(group);
+  for (const button of footer.querySelectorAll("button")) observer.observe(button);
 }
 
 function initSessionTabControls() {
@@ -1806,6 +1902,7 @@ function activateSession(session, anchor = null, {show = true} = {}) {
   $("placeholder").hidden = true;
   if (session !== previous) {
     if (previous) {
+      SideChat.suspend(activeView);
       activeView.draft = $("message").value;
       if (activeView.screen) activeView.screen.hidden = true;
     }
@@ -1922,7 +2019,7 @@ function displayMode(mode, focus = true) {
   $("terminal-wrap").hidden = !(full || panel);
   $("terminal-wrap").classList.toggle("command-panel", panel);
   $("terminal-panel-controls").hidden = !panel;
-  $("keys").hidden = !canAttach || !(full || panel);
+  $("keys").hidden = !canAttach || !(full || panel) || displayClient === "mac" || displayClient === "windows";
   $("terminal-copy").hidden = !(full || panel);
   $("conversation-controls").hidden = shell;
   if (!(full || panel)) {
@@ -1935,11 +2032,12 @@ function displayMode(mode, focus = true) {
   $("view-conversation").setAttribute("aria-pressed", !full);
   $("view-terminal").setAttribute("aria-pressed", full);
   AgentControls.toolbar();
+  SideChat.render();
   placeChatHeader();
   setAttention();
   usableHeight();
+  dimensions();
   if (full || panel) {
-    dimensions();
     requestAnimationFrame(() => TerminalHistory.preload());
     if (focus && !matchMedia("(max-width: 740px)").matches) terminal?.focus();
   }
@@ -1949,13 +2047,6 @@ function displayMode(mode, focus = true) {
     Conversation.renderLiveReply?.();
     if (focus && Conversation.session === state.current) void Conversation.readCodexTail();
   }
-}
-
-function placeUsageShortcut() {
-  const useFooter = (displayClient === "mac" || displayClient === "windows") || displayClient === "android" || displayClient === "ios" || mobileWorkspace.matches;
-  const next = $(useFooter ? "shortcut-agy-fork" : "terminal-copy");
-  const shortcut = $("shortcut-usage");
-  if (shortcut.nextElementSibling !== next) next.before(shortcut);
 }
 
 function placeChatHeader() {
@@ -2100,7 +2191,7 @@ function pendingReceipt(view, draft) {
   if (!pending?.committed && !pending?.requestId) return;
   if (!pending.requestId && (pending.text !== draft || pending.draftRevision !== view.draftRevision)) return;
   return {token: pending.token, id: pending.id, started: pending.started, committed: pending.committed,
-    edited: pending.draftRevision !== view.draftRevision,
+    edited: pending.draftRevision !== view.draftRevision, detached: pending.detached,
     requestId: pending.requestId, stage: pending.stage, original: pending.text === draft ? undefined : pending.text,
     known: [...pending.known].slice(-128)};
 }
@@ -2118,6 +2209,7 @@ window.workspaceSnapshot = (limit) => {
       bookmark: session === Conversation.session ? Conversation.bookmark?.() :
         view.bookmark || Conversation.bookmark?.(session, view.reading),
       receipt: pendingReceipt(view, session === state.current ? $("message").value : view.draft),
+      unconfirmed: view.unconfirmed,
       mode: view.mode,
     })).filter(({session}) => session.id || session.token),
     draft: $("message").value, mode: $("terminal-wrap").hidden ? "chat" :
@@ -2153,11 +2245,12 @@ window.workspaceRestore = async (snapshot) => {
     }
   }
   if (state.hosts.includes(snapshot.host)) await selectHost(snapshot.host, snapshot);
-  for (const {session, draft, mode, receipt, bookmark} of snapshot.tabs || []) {
+  for (const {session, draft, mode, receipt, bookmark, unconfirmed} of snapshot.tabs || []) {
     if (!state.hosts.includes(session.host)) continue;
     const restored = openTerminal(session, session.host, session.attached);
     $("message").value = draft || "";
     const view = openSessions.get(restored);
+    view.unconfirmed = unconfirmed;
     view.mode = mode || "chat";
     if (bookmark && bookmark.key === JSON.stringify([restored.host, restored.kind, restored.id])) {
       view.bookmark = bookmark;
@@ -2168,7 +2261,7 @@ window.workspaceRestore = async (snapshot) => {
       view.submission = {...receipt, session: restored, text: receipt.original || draft, waiting: true,
         known: new Set(receipt.known), draftRevision: receipt.edited ? -1 : view.draftRevision};
       if (view === activeView) updateConnectionControls();
-    }
+    } else if (receipt?.detached && receipt.original) view.unconfirmed = receipt.original;
     trackTerminalRecovery(restored, restoreStarted);
   }
   if ((snapshot.current?.id || snapshot.current?.token) && state.hosts.includes(snapshot.current.host)) {
@@ -2207,25 +2300,46 @@ window.workspaceRestore = async (snapshot) => {
     }
   }
 };
-window.workspaceReconnected = async () => {
-  const status = await api("/api/status");
-  if (!status.authenticated) return false;
+let resumeRequest;
+window.workspaceReconnected = (newTransport = false) => {
+  if (!newTransport && resumeRequest) return resumeRequest;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 4500);
+  const job = resumeWorkspace(newTransport, controller.signal).finally(() => {
+    clearTimeout(timeout);
+    if (resumeRequest === job) resumeRequest = null;
+  });
+  resumeRequest = job;
+  return job;
+};
+
+async function resumeWorkspace(newTransport, signal) {
+  const status = await api("/api/status", {signal});
+  if (signal.aborted || !status.authenticated) return false;
   if ($("workspace").hidden || !state.host) await workspace();
   else {
     for (const [session, view] of openSessions) {
-      if (session.attached && (!view.socket || view.socket.readyState >= WebSocket.CLOSING)) {
+      if (!session.attached) continue;
+      if (newTransport && view.socket) stopSocket(session);
+      if (!view.socket || view.socket.readyState >= WebSocket.CLOSING) {
         view.retries = 0;
         trackTerminalRecovery(session, Date.now());
         connectInBackground(session);
+      } else if (view.socket.readyState === WebSocket.OPEN && !view.firstFrameTimer) {
+        Delivery.wake(view, () => {
+          if (openSessions.get(session) === view && session.attached) connect(session);
+        });
       }
     }
-    if (Conversation.session) Conversation.readLatest();
-    loadCatalog(true, true);
+    if (Conversation.session) {
+      void Conversation.readCodexTail();
+      void Conversation.readLatest();
+    }
+    loadCatalog(false, true);
     loadFavorites();
-    restoreDisplaySizes();
   }
   return true;
-};
+}
 function showSessionList() {
   const workspace = $("workspace");
   if (!workspace.classList.contains("show-terminal")) return false;
@@ -2288,6 +2402,7 @@ window.workspaceOpenFileFromNative = async (message) => {
 function stopSocket(session = state.current) {
   const view = openSessions.get(session);
   if (!view) return;
+  SideChat.reset(view);
   if (typeof AgentControls !== "undefined" && AgentControls.current?.view === view) AgentControls.close();
   if (typeof AgentControls !== "undefined" && AgentControls.exiting?.view === view) AgentControls.finishExit();
   view.agentModel = "";
@@ -2301,9 +2416,13 @@ function stopSocket(session = state.current) {
   clearTimeout(view.draftTimer);
   clearTimeout(view.receiptTimer);
   clearInterval(view.pulse);
+  clearTimeout(view.wakeTimer);
   view.probe = null;
   if ((view.submission?.committed || view.submission?.requestId) && view.submission.token === session.token) view.submission.waiting = true;
-  else view.submission = null;
+  else {
+    if (view.submission?.detached) view.unconfirmed = view.submission.text;
+    view.submission = null;
+  }
   Object.assign(view, {slashInFlight: false, codexPromptReady: false,
     codexUpdate: false, codexSide: "", codexQueuedCount: 0, observedCodexId: null, terminalWrites: 0});
   const old = view.socket;
@@ -2326,13 +2445,15 @@ function connect(session = state.current) {
   view.agyPromptReady = false;
   view.terminalTitleAttention = view.screenAttention = false;
   const term = view.terminal;
-  if (view.screen.clientWidth && view.screen.clientHeight) view.fit.fit();
+  if (!fitChatTerminal(session, view) && view.screen.clientWidth && view.screen.clientHeight) view.fit.fit();
   showConnectionStatus(session, view.nativeLocked ? uiText("会话占用") : uiText("连接中"));
   const url = new URL("/api/pty/" + session.token, location.href);
   url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
   url.search = new URLSearchParams({host: session.host, cols: term.cols, rows: term.rows});
   const opening = Delivery.sample(Delivery.connections);
   const connection = new WebSocket(url);
+  view.sentCols = term.cols;
+  view.sentRows = term.rows;
   view.socket = connection;
   let firstOutput = null;
   // A stale tunnel can accept the upgrade but never forward a PTY frame.
@@ -2460,7 +2581,16 @@ function disconnectSession(exited = false, session = state.current) {
   render();
 }
 
-function clearSubmission(view) {
+function clearSubmission(view, confirmed = false) {
+  const pending = view.submission;
+  if (!confirmed && pending?.detached) {
+    // Keep both inputs if the user has already begun a new message.
+    if (view === activeView ? $("message").value : view.draft) view.unconfirmed = pending.text;
+    else if (view === activeView) {
+      $("message").value = pending.text;
+      resizeDraft();
+    } else view.draft = pending.text;
+  }
   clearTimeout(view.reconcileTimer);
   clearTimeout(view.draftTimer);
   clearTimeout(view.receiptTimer);
@@ -2478,9 +2608,9 @@ function failSubmission(reason, view = activeView) {
 
 function settleSubmission(view, pending, queued = false) {
   if (pending.requestId) Delivery.confirmed(view, pending, queued);
-  clearSubmission(view);
+  clearSubmission(view, true);
   view.sendNotice = null;
-  const sameDraft = pending.draftRevision === view.draftRevision;
+  const sameDraft = !pending.detached && pending.draftRevision === view.draftRevision;
   if (view !== activeView) {
     if (sameDraft && view.draft === pending.text) view.draft = "";
     return;
@@ -2755,15 +2885,6 @@ function submitCodexModel(finished) {
   });
 }
 
-function goalAtPrompt(term) {
-  const buffer = term.buffer.active;
-  for (let row = buffer.cursorY; row >= 0; row--) {
-    const line = buffer.getLine(buffer.baseY + row)?.translateToString(true);
-    if (line && /^\s*[›»❯]/.test(line)) return /^\s*[›»❯]\s+\/goal(?=\s|$)/.test(line);
-  }
-  return false;
-}
-
 function codexGoalThreadId(session = state.current) {
   const view = openSessions.get(session) || (session === state.current ? activeView : null);
   return session?.id || view?.observedCodexId || (Conversation.session === session ? Conversation.page?.id : "") || "";
@@ -2773,7 +2894,7 @@ function parseCodexGoal(text) {
   const value = text.trim();
   if (!/^\/goal(?=\s|$)/.test(value)) return null;
   const rest = value.slice("/goal".length).trim();
-  if (!rest) return {action: "terminal"};
+  if (!rest) return {action: "panel"};
   const command = /^(clear|pause|resume|edit)(?=\s|$)/.exec(rest);
   const args = command ? rest.slice(command[1].length).trim() : "";
   if (command && command[1] === "edit") {
@@ -2783,29 +2904,21 @@ function parseCodexGoal(text) {
   return {action: "set", objective: rest};
 }
 
-function submitCodexGoal(action, objective, finished) {
+function submitCodexGoal(action, objective, finished, expected) {
   const session = state.current;
   const id = codexGoalThreadId(session);
   if (!id) return finished(uiText("当前会话还没有可用的会话 ID，请等 Codex 就绪后重试。"));
   const payload = {id, action};
   if (action === "set" || action === "edit") payload.objective = objective;
-  api("/api/codex-goal", {host: session.host || state.host, data: payload}).then(() => {
-    notice({
+  if (expected !== undefined) payload.expected = expected;
+  api("/api/codex-goal", {host: session.host || state.host, data: payload}).then(result => {
+    notice(result.replaced ? uiText("已替换 Codex 目标并重新计时。") : {
       set: uiText("已设置 Codex 目标。"), edit: uiText("已更新 Codex 目标。"), pause: uiText("已暂停 Codex 目标。"),
       resume: uiText("已恢复 Codex 目标。"), clear: uiText("已清除 Codex 目标。"),
     }[action] || uiText("已更新 Codex 目标。"));
     if (Conversation.session === session) Conversation.readLatest(true);
-    finished("");
+    finished("", result);
   }, (error) => finished(error?.message || uiText("目标操作失败。")));
-}
-
-function submitCodexTerminalGoal(command, finished) {
-  const view = activeView;
-  if (/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(command)) return finished(uiText("目标含有控制字符，请检查粘贴内容。"));
-  submitCodexCommand(command, () => goalAtPrompt(view.terminal), (error) => {
-    if (!error) notice(uiText("已向 Codex 终端提交 /goal。"));
-    finished(error);
-  });
 }
 
 function submitClaudeGoalCommand(command, finished) {
@@ -2985,17 +3098,6 @@ function codexSideState(lines) {
   return "";
 }
 
-function sideAction() {
-  if (state.current?.kind !== "codex" || socket?.readyState !== WebSocket.OPEN || !terminal) return "";
-  const lines = terminalScreen().join("\n").trimEnd().split("\n").slice(-16);
-  const side = codexSideState(lines);
-  if (side === "starting") return keys.Escape;
-  if (side === "active" && /\bctrl\s*\+\s*c\s+to\s+(?:return|close|archive)\b/i.test(lines.join(" "))) {
-    return keys.CtrlC;
-  }
-  return "";
-}
-
 function showTerminalShift() {
   $("terminal-shift").setAttribute("aria-pressed", Boolean(shiftHeld || shiftLatched));
 }
@@ -3153,25 +3255,198 @@ $("resume-current").addEventListener("click", () => {
 $("fork-current").addEventListener("click", () => {
   if (state.current?.id) start(state.current.kind, "fork", state.current);
 });
-$("interrupt-session").addEventListener("click", interruptSession);
+// These panels stay attached to the action that opened them, even when
+// switching between a compact keyboard and a full desktop layout.
+let actionPanel;
+function positionActionPanel() {
+  if (!actionPanel?.dialog.open) return;
+  const {dialog, anchor} = actionPanel;
+  const rect = anchor.getBoundingClientRect();
+  const viewport = window.visualViewport;
+  const height = viewport?.height || innerHeight;
+  const top = viewport?.offsetTop || 0;
+  const room = rect.top - top - 14;
+  const sheet = innerWidth <= 740 || room < 160;
+  dialog.classList.toggle("bottom-sheet", sheet);
+  dialog.style.left = Math.max(8, Math.min(innerWidth - dialog.offsetWidth - 8,
+    (sheet ? innerWidth : rect.left + rect.right) / 2 - dialog.offsetWidth / 2)) + "px";
+  dialog.style.bottom = Math.max(0, innerHeight - (sheet ? top + height : rect.top - 7)) + "px";
+  dialog.style.maxHeight = Math.min(height * .8, sheet ? height : room) + "px";
+}
+
+function showActionPanel(dialog, anchor, dismiss) {
+  if (actionPanel?.dialog.open && actionPanel.dialog !== dialog) actionPanel.dismiss();
+  actionPanel = {dialog, anchor, dismiss};
+  dialog.classList.add("action-panel");
+  anchor.setAttribute("aria-expanded", "true");
+  dialog.show();
+  positionActionPanel();
+  dialog.addEventListener("close", () => {
+    if (dialog.open) return;
+    anchor.setAttribute("aria-expanded", "false");
+    if (actionPanel?.dialog === dialog) actionPanel = null;
+  }, {once: true});
+}
+
+document.addEventListener("pointerdown", event => {
+  if (actionPanel?.dialog.open && !actionPanel.dialog.contains(event.target) &&
+      !actionPanel.anchor.contains(event.target)) actionPanel.dismiss();
+}, true);
+document.addEventListener("keydown", event => {
+  if (event.key !== "Escape" || !actionPanel?.dialog.open || event.isComposing) return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  actionPanel.dismiss();
+}, true);
+window.addEventListener("resize", positionActionPanel);
+window.visualViewport?.addEventListener("resize", positionActionPanel);
+$("footer-actions").addEventListener("scroll", positionActionPanel);
 $("agent-more").addEventListener("click", () => AgentControls.open("more"));
 $("agent-close").addEventListener("click", () => AgentControls.close(true));
 $("agent-dialog").addEventListener("cancel", event => { event.preventDefault(); AgentControls.close(true); });
 $("agent-dialog").addEventListener("close", () => { if (!$("agent-dialog").open) AgentControls.close(); });
 $("shortcut-model").addEventListener("click", () => AgentControls.open("model"));
-$("shortcut-effort").addEventListener("click", () => AgentControls.open("model"));
+$("shortcut-effort").addEventListener("click", () => AgentControls.open("effort"));
 $("shortcut-usage").addEventListener("click", () => AgentControls.open("usage"));
 $("shortcut-agy-fork").addEventListener("click", () => runSessionShortcut("fork"));
-$("shortcut-fast").addEventListener("click", () => runSessionShortcut("fast"));
-$("shortcut-goal").addEventListener("click", () => {
+$("shortcut-fast").addEventListener("click", () => AgentControls.open("fast"));
+let goalPanel = null;
+
+function goalDuration(seconds) {
+  if (!Number.isFinite(seconds) || seconds < 0) return "—";
+  const total = Math.floor(seconds);
+  return [Math.floor(total / 3600), Math.floor(total / 60) % 60, total % 60]
+    .map(n => String(n).padStart(2, "0")).join(":");
+}
+
+function goalPanelCurrent(panel) {
+  return panel === goalPanel && $("goal-dialog").open && panel.session === state.current &&
+    (panel.claude || panel.id === codexGoalThreadId(panel.session));
+}
+
+function renderGoalPanel(panel, mode, error = "") {
+  if (!goalPanelCurrent(panel)) return;
+  panel.mode = mode;
+  const {goal, claude, busy} = panel;
+  const compose = mode === "compose";
+  const summary = mode === "summary";
+  const clearing = mode === "clear";
+  const paused = goal?.status === "paused";
+  $("goal-heading").textContent = claude ? uiText("设置 Claude 目标") : uiText("Codex 目标");
+  $("goal-error").textContent = error;
+  $("goal-loading").hidden = mode !== "loading";
+  $("goal-refresh").hidden = claude || compose || clearing || mode === "loading";
+  $("goal-current").hidden = !goal || compose || mode === "loading";
+  $("goal-management").hidden = !summary;
+  $("goal-confirm").hidden = !clearing;
+  $("goal-editor").hidden = !compose;
+  $("goal-input").disabled = !compose || busy;
+  $("goal-input-label").textContent = goal ? uiText("新目标") : uiText("目标内容");
+  $("goal-replace-note").hidden = !goal;
+  $("goal-submit").textContent = goal ? uiText("替换并重新计时") : uiText("发送目标");
+  $("goal-back").textContent = goal ? uiText("返回") : uiText("取消");
+  if (goal) {
+    const statuses = {active: "进行中", paused: "已暂停", complete: "已完成", blocked: "受阻",
+      usage_limited: "用量受限", budget_limited: "预算受限", failed: "无法完成"};
+    $("goal-status").textContent = uiText(statuses[goal.status] || goal.status);
+    $("goal-elapsed").textContent = uiText("累计运行 {0}", goalDuration(goal.timeUsedSeconds));
+    const created = Number(goal.createdAt);
+    $("goal-created").textContent = created > 0
+      ? uiText("创建于 {0}", new Date(created < 1e11 ? created * 1000 : created).toLocaleString(uiLanguage.locale)) : "";
+    if ($("goal-objective").textContent !== goal.objective) {
+      $("goal-objective").textContent = goal.objective;
+      $("goal-objective").scrollTop = 0;
+    }
+    $("goal-toggle").hidden = !paused && goal.status !== "active";
+    $("goal-toggle").textContent = paused ? uiText("恢复目标") : uiText("暂停目标");
+  }
+  for (const control of $("goal-form").querySelectorAll("button")) control.disabled = busy;
+  $("goal-submit").disabled = !compose || busy;
+  $("goal-refresh").disabled = busy;
+  positionActionPanel();
+}
+
+async function readGoalPanel(panel) {
+  if (!goalPanelCurrent(panel) || panel.busy) return;
+  panel.busy = true;
+  renderGoalPanel(panel, "loading");
+  try {
+    if (!panel.id) throw new Error(uiText("当前会话还没有可用的会话 ID，请等 Codex 就绪后重试。"));
+    const result = await api("/api/codex-goal", {host: panel.session.host || state.host, data: {id: panel.id, action: "get"}});
+    if (!goalPanelCurrent(panel)) return;
+    if (result?.goal !== null && (result?.goal?.threadId !== panel.id || !result.goal.revision)) {
+      throw new Error(uiText("请升级远程工作台后再管理目标。"));
+    }
+    panel.busy = false;
+    panel.goal = result.goal;
+    renderGoalPanel(panel, panel.goal ? "summary" : "compose");
+  } catch (error) {
+    panel.busy = false;
+    panel.goal = null;
+    renderGoalPanel(panel, "error", error.message);
+  }
+}
+
+function openGoalPanel() {
+  const dialog = $("goal-dialog");
+  if (dialog.open) return dialog.close();
   if (goalTarget !== state.current) $("goal-input").value = "";
   goalTarget = state.current;
-  $("goal-heading").textContent = state.current?.kind === "claude" ? uiText("设置 Claude 目标") : uiText("设置 Codex 目标");
-  $("goal-error").textContent = "";
-  $("goal-dialog").showModal();
-});
+  const claude = goalTarget.kind === "claude";
+  const panel = goalPanel = {session: goalTarget, claude, busy: false, id: claude ? null : codexGoalThreadId(goalTarget)};
+  $("goal-editor").hidden = !claude;
+  $("goal-objective").textContent = "";
+  showActionPanel(dialog, $("shortcut-goal"), () => dialog.close());
+  if (claude) renderGoalPanel(panel, "compose");
+  else void readGoalPanel(panel);
+}
+
+function changeGoal(action, objective) {
+  const panel = goalPanel;
+  if (!panel || panel.busy || !goalPanelCurrent(panel) || $("shortcut-goal").disabled) return;
+  panel.busy = true;
+  renderGoalPanel(panel, panel.mode);
+  const finished = (error, result) => {
+    if (!goalPanelCurrent(panel)) {
+      if (error) notice(error, true);
+      return;
+    }
+    panel.busy = false;
+    if (error) {
+      renderGoalPanel(panel, panel.mode, error);
+      $("goal-refresh").hidden = panel.claude;
+      return;
+    }
+    if (action === "pause" || action === "resume") {
+      panel.goal = result.goal;
+      renderGoalPanel(panel, "summary");
+    } else {
+      if (action === "set" && $("goal-input").value.trim() === objective) $("goal-input").value = "";
+      $("goal-dialog").close();
+    }
+  };
+  if (panel.claude) submitClaudeGoalCommand(`/goal ${objective}`, finished);
+  else submitCodexGoal(action, objective, finished, panel.goal?.revision || "none");
+}
+
+$("shortcut-goal").addEventListener("click", openGoalPanel);
 $("goal-dialog").addEventListener("close", () => {
+  if ($("goal-dialog").open) return;
+  goalPanel = null;
   openSessions.get(goalTarget)?.cancelGoal?.();
+});
+$("goal-refresh").addEventListener("click", () => readGoalPanel(goalPanel));
+$("goal-toggle").addEventListener("click", () => changeGoal(goalPanel.goal.status === "paused" ? "resume" : "pause"));
+$("goal-clear").addEventListener("click", () => renderGoalPanel(goalPanel, "clear"));
+$("goal-clear-confirm").addEventListener("click", () => changeGoal("clear"));
+$("goal-clear-cancel").addEventListener("click", () => renderGoalPanel(goalPanel, "summary"));
+$("goal-replace").addEventListener("click", () => {
+  renderGoalPanel(goalPanel, "compose");
+  $("goal-input").focus();
+});
+$("goal-back").addEventListener("click", () => {
+  if (goalPanel.goal) renderGoalPanel(goalPanel, "summary");
+  else $("goal-dialog").close();
 });
 $("goal-form").addEventListener("submit", (event) => {
   event.preventDefault();
@@ -3195,18 +3470,7 @@ $("goal-form").addEventListener("submit", (event) => {
     return;
   }
   $("goal-error").textContent = "";
-  const target = goalTarget;
-  $("goal-submit").disabled = true;
-  const finished = (error) => {
-    if (goalTarget !== target) return;
-    updateConnectionControls();
-    $("goal-error").textContent = error;
-    if (error) return;
-    if (input.value.trim() === objective) input.value = "";
-    $("goal-dialog").close();
-  };
-  if (claude) submitClaudeGoalCommand(`/goal ${objective}`, finished);
-  else submitCodexGoal("set", objective, finished);
+  changeGoal("set", objective);
 });
 
 $("terminal-ctrl").addEventListener("click", () => {
@@ -3215,13 +3479,7 @@ $("terminal-ctrl").addEventListener("click", () => {
   if (active) terminal?.focus();
 });
 $("terminal-ctrl-slash").addEventListener("click", () => sendControlCharacter("/"));
-$("terminal-side-return").addEventListener("click", () => {
-  const key = sideAction();
-  if (key) {
-    setTerminalControl(false);
-    inputBytes(key);
-  }
-});
+SideChat.init();
 $("terminal").addEventListener("keydown", (event) => {
   if (!event.isComposing && !event.metaKey && !event.altKey && !event.ctrlKey &&
       sendControlCharacter(event.key)) {
@@ -3277,6 +3535,7 @@ $("composer").addEventListener("submit", (event) => {
     return;
   }
   const text = message.value;
+  if (activeView.sideChat) return;
   if (state.current?.kind === "shell") {
     terminal.paste(text);
     if (inputBytes("\r")) {
@@ -3304,6 +3563,10 @@ $("composer").addEventListener("submit", (event) => {
   }
   const fromChat = $("terminal-wrap").hidden;
   const view = activeView;
+  if (/^\/btw(?:\s|$)/i.test(text.trim())) {
+    SideChat.open(text.trim().slice(4).trim(), text);
+    return;
+  }
   const codexGoal = state.current?.kind === "codex" ? parseCodexGoal(text) : null;
   const codexModel = text.trim() === "/model";
   if (state.current?.kind === "codex" && (codexGoal || codexModel)) {
@@ -3317,8 +3580,14 @@ $("composer").addEventListener("submit", (event) => {
     };
     if (codexModel) submitCodexModel(finished);
     else if (codexGoal.error) finished(codexGoal.error);
-    else if (codexGoal.action === "terminal") submitCodexTerminalGoal(text, finished);
-    else submitCodexGoal(codexGoal.action, codexGoal.objective, finished);
+    else if (codexGoal.action === "panel") { openGoalPanel(); finished(""); }
+    else if (!view.goalSubmitting) {
+      view.goalSubmitting = true;
+      submitCodexGoal(codexGoal.action, codexGoal.objective, error => {
+        view.goalSubmitting = false;
+        finished(error);
+      });
+    }
     return;
   }
   if (state.current?.kind === "claude" && /^\/goal(?=\s|$)/.test(text.trim())) {
@@ -3338,7 +3607,7 @@ $("composer").addEventListener("submit", (event) => {
     return;
   }
   const slash = text.trimStart().startsWith("/") && !text.includes("\n");
-  if (fromChat && (activeView.terminalAttention || Approval.current || Approval.controlsOpen || agentMenu(terminalScreen()))) {
+  if (fromChat && (activeView.terminalAttention || Approval.current || Approval.controlsOpen || agentMenu(terminalScreen(),state.current.kind))) {
     if (!Approval.current && !Approval.controlsOpen) Approval.toggleControls(true);
     notice(uiText("请先处理当前请求，输入已保留。"));
     return;
@@ -3367,6 +3636,11 @@ $("composer").addEventListener("submit", (event) => {
   }
   message.value = "";
   resizeDraft();
+});
+$("receipt-dismiss").addEventListener("click", () => {
+  activeView.unconfirmed = null;
+  updateConnectionControls();
+  Delivery.changed();
 });
 $("end-submission-wait").addEventListener("click", () => {
   if (!activeView.submission?.waiting) return;
@@ -3987,7 +4261,6 @@ for (const query of Object.values(compactWindows)) query.addEventListener("chang
 if (singleWindowsBar) singleWindowsBar.addEventListener("change", updateConnectionControls);
 mobileWorkspace.addEventListener("change", () => {
   $("size-terminal").options[0].textContent = displayDefaultLabel("terminal");
-  placeUsageShortcut();
   placeChatHeader();
   updateConnectionControls();
   render();
@@ -3997,6 +4270,15 @@ usableHeight();
 Conversation.init();
 initSessionTabControls();
 initMacFooter();
+document.addEventListener("visibilitychange", () => {
+  if (!["android", "ios"].includes(displayClient)) return;
+  if (document.hidden) {
+    for (const view of openSessions.values()) {
+      clearTimeout(view.wakeTimer);
+      view.probe = null;
+    }
+  } else if (state.host) void window.workspaceReconnected().catch(() => {});
+});
 initSessionListScroll();
 initWidthGrips();
 TerminalClipboard.init();
@@ -4010,7 +4292,6 @@ $("workspace").classList.toggle("native-shell", nativeClient && clientParams.get
 $("workspace").classList.toggle("android-shell", displayClient === "android" && clientParams.get("nativeBrand") === "1");
 $("workspace").classList.toggle("windows-shell", displayClient === "windows");
 $("workspace").classList.toggle("mac-layout", (displayClient === "mac" || displayClient === "windows"));
-placeUsageShortcut();
 if (typeof displayClient === "string" && (displayClient === "mac" || displayClient === "windows") && initialNativeDisplaySettings) applySharedWorkspaceLayout(initialNativeDisplaySettings);
 applyWorkspaceLayout();
 requestNativeDisplaySettings();

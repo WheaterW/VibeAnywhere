@@ -44,6 +44,51 @@ ditto --norsrc --noextattr --noacl -c -k --keepParent "$app" "$stage/beta/$zip"
 ditto -x -k "$stage/beta/$zip" "$stage/check"
 codesign --verify --strict --all-architectures "$stage/check/Vibe Anywhere.app"
 install -m 644 "$apk" "$stage/beta/vibe-anywhere-$version-android.apk"
-(cd "$stage/beta" && shasum -a 256 *.apk *.zip > SHA256SUMS && shasum -a 256 -c SHA256SUMS)
+if [[ "${3:-}" == --all ]]; then
+    win="vibe-anywhere-$version-windows-x64.zip"
+    ipa="vibe-anywhere-ios-$version-unsigned.ipa"
+    install -m 644 "dist/$win" "dist/ios-v$version/$ipa" "$stage/beta"
+    python3 - "$stage/beta" "$remote" "$version" "$win" "$ipa" <<'PY'
+from pathlib import Path
+import hashlib
+import plistlib
+import re
+import sys
+import tarfile
+from zipfile import ZipFile
+
+dest, remote = map(Path, sys.argv[1:3])
+version, win, ipa = sys.argv[3:]
+with ZipFile(dest / ipa) as app:
+    plist, = [name for name in app.namelist() if re.fullmatch(r"Payload/[^/]+\.app/Info.plist", name)]
+    info = plistlib.loads(app.read(plist))
+    if info["VibeClientVersion"] != version or sorted(info["UIDeviceFamily"]) != [1, 2]:
+        sys.exit("Expected a matching iPhone and iPad build")
+with ZipFile(dest / win) as desktop:
+    # Bundle.cs embeds the version and both digests as .NET string constants.
+    # Catch a stale executable even if someone replaced its remote/ directory.
+    exe = desktop.read("windows/VibeAnywhere.exe")
+    if version.encode("utf-16le") not in exe:
+        sys.exit("Windows executable does not contain the expected version")
+    for name in ("server.tar.gz", "bootstrap.py", "SHA256SUMS"):
+        data = (remote / name).read_bytes()
+        if desktop.read("windows/remote/" + name) != data:
+            sys.exit(f"Windows and Mac bundles differ at {name}")
+        if name != "SHA256SUMS" and hashlib.sha256(data).hexdigest().encode("utf-16le") not in exe:
+            sys.exit(f"Windows executable expects a different {name}")
+    with tarfile.open(remote / "server.tar.gz") as service:
+        for member in service:
+            if member.isfile() and member.name.startswith("static/") and not member.name.endswith(".gz"):
+                if desktop.read("windows/" + member.name) != service.extractfile(member).read():
+                    sys.exit(f"Windows and Linux differ at {member.name}")
+    index = desktop.read("windows/static/index.html").decode()
+    for asset in re.findall(r'(?:src|href)="/static/([^"]+)"', index):
+        desktop.getinfo("windows/static/" + asset)
+with ZipFile(dest / f"vibe-anywhere-{version}-remote.zip", "x") as bundle:
+    for name in ("server.tar.gz", "bootstrap.py", "SHA256SUMS"):
+        bundle.write(remote / name, f"remote-{version}/{name}")
+PY
+fi
+(cd "$stage/beta" && shasum -a 256 * > SHA256SUMS && shasum -a 256 -c SHA256SUMS)
 mv "$stage/beta" "$out"
 printf '%s\n' "$PWD/$out"

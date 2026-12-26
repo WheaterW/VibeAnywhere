@@ -202,8 +202,12 @@ final class WorkspaceConnection implements AutoCloseable {
 
     Health checkWorkspace(Ready ready) {
         if (!transportConnected()) return new Health(null, false);
-        if (ready.expiresAt - System.currentTimeMillis() > 120_000 && workspaceAuthenticated(ready)) {
-            return new Health(ready, true);
+        if (ready.expiresAt - System.currentTimeMillis() > 120_000) {
+            Boolean authenticated = workspaceStatus(ready, ready.cookieName);
+            // A timeout is not an expired login. Don't start another status request
+            // and a 16-second ticket exchange over the same stalled transport.
+            if (authenticated == null) return new Health(null, false);
+            if (authenticated) return new Health(ready, true);
         }
         try {
             Ready renewed = openWorkspace(ready.port, initialCookieName);
@@ -261,13 +265,6 @@ final class WorkspaceConnection implements AutoCloseable {
         return new Ready(port, cookie, cookieName, route);
     }
 
-    private boolean workspaceAuthenticated(Ready ready) {
-        if (closed.get()) return false;
-        if (Boolean.TRUE.equals(workspaceStatus(ready, ready.cookieName))) return true;
-        // Older services only read the shared cookie name.
-        return !WEB_COOKIE.equals(ready.cookieName) && Boolean.TRUE.equals(workspaceStatus(ready, WEB_COOKIE));
-    }
-
     // True/false when the service answered; null when the probe failed.
     private Boolean workspaceStatus(Ready ready, String cookieName) {
         if (closed.get()) return null;
@@ -275,11 +272,13 @@ final class WorkspaceConnection implements AutoCloseable {
         try {
             request = (HttpURLConnection) new URL(ready.origin + "/api/status")
                     .openConnection(java.net.Proxy.NO_PROXY);
-            request.setConnectTimeout(5000);
-            request.setReadTimeout(5000);
+            request.setConnectTimeout(2000);
+            request.setReadTimeout(2800);
             request.setInstanceFollowRedirects(false);
             request.setRequestProperty("Cookie", cookieName + "=" + ready.cookie);
-            if (request.getResponseCode() != 200) return null;
+            int statusCode = request.getResponseCode();
+            if (statusCode == 401) return false;
+            if (statusCode != 200) return null;
             try (InputStream body = request.getInputStream()) {
                 // Status is a bounded, small JSON reply; reject a non-workspace response.
                 java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();

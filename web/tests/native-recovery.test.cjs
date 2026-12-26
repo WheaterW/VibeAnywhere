@@ -25,7 +25,7 @@ function fixture(authenticated = true, extra = {}) {
     return session;
   }
   const sandbox = {
-    window, state, openSessions, openTerminal,
+    window, state, openSessions, openTerminal, AbortController, setTimeout, clearTimeout,
     $: id => ({message, "file-dialog": {open: false}, workspace: {hidden: false},
       descendants: {checked: true}, "terminal-wrap": {hidden: true}}[id]),
     workspaceLayout: {}, focusLayout: false, FileBrowser: {opened: () => false},
@@ -209,6 +209,20 @@ test("recovery restores only committed input for the same token and never sends 
   assert.equal(replaced.openSessions.get(replaced.state.current).submission, undefined);
 });
 
+test("a detached written input survives reload independently of the next draft", async () => {
+  const before = fixture();
+  const session = before.openTerminal({id: "1", kind: "codex", token: "one"}, "local", true);
+  before.message.value = "下一条";
+  before.openSessions.get(session).submission = {session, text: "原文", token: "one", id: "1",
+    requestId: "a".repeat(32), stage: "written", committed: 100, detached: true, known: new Set()};
+  const after = fixture(true, {activeView: null});
+  await after.window.workspaceRestore(JSON.parse(JSON.stringify(before.window.workspaceSnapshot())));
+  const {submission} = after.openSessions.get(after.state.current);
+  assert.equal(submission.detached, true);
+  assert.equal(submission.text, "原文");
+  assert.equal(after.message.value, "下一条");
+});
+
 test("recovery keeps a paste-only request separate from an edited or retyped draft", async () => {
   for (const draft of ["next", "same", ""]) {
     const before = fixture();
@@ -227,4 +241,25 @@ test("recovery keeps a paste-only request separate from an edited or retyped dra
     assert.notEqual(restored.draftRevision, restored.submission.draftRevision);
     assert.equal(after.message.value, draft);
   }
+});
+
+test("coalesced foreground notifications probe once and replacement tunnels reattach only active tabs", async () => {
+  const probes = [], stopped = [];
+  const f = fixture(true, {
+    WebSocket: {OPEN: 1, CLOSING: 2},
+    Delivery: {wake: view => probes.push(view.draft)},
+    stopSocket(session) {stopped.push(session.id); f.openSessions.get(session).socket = null;},
+  });
+  const active = f.openTerminal({id: "active",token: "active"}, "local", true);
+  const view = f.openSessions.get(active);
+  view.socket = {readyState:1};
+  f.message.value = "unsent";
+  f.openTerminal({id: "detached",token: "closed"}, "local", false);
+  await Promise.all([f.window.workspaceReconnected(), f.window.workspaceReconnected()]);
+  assert.deepEqual(probes, ["unsent"]);
+  assert.deepEqual(f.reconnects, []);
+  await f.window.workspaceReconnected(true);
+  assert.deepEqual(stopped, ["active"]);
+  assert.deepEqual(f.reconnects, ["active"]);
+  assert.equal(view.draft, "unsent");
 });

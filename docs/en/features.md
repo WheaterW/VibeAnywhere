@@ -33,14 +33,25 @@ Direct access over the internet requires SSH login through the server’s public
 
 **Chat toolbar in development builds** (unreleased)
 
-- Click the model name and choose **Choose model**. Select an option from the running CLI and click **Confirm selection**. If a second menu appears, confirm the reasoning level too. Check the returned session state. Use **Open terminal** for approvals, unknown menus or timeouts.
-- **Usage** shows available account limits, reset times and recent context usage separately. Codex checks the service that owns the session and labels historical values. Only **Query CLI** sends a usage command. Available fields vary by agent.
-- The model panel includes Fast when supported. **•••** contains My inputs, Goal and Fork. Rich text appears as the CLI prints it. The saved transcript supplies the final formatting.
-- Viewing model and usage information sends no keystrokes. After you explicitly open a CLI menu, closing the panel dismisses only recognized menus opened by that panel. Choose **Open terminal** to keep the menu open.
+- Codex activity and elapsed time stay below the conversation while text streams. The status clears when the task ends and stays out of copied replies and forks.
+
+- Click the model name to see the available choices. In Codex, adjust the reasoning slider and confirm. Open **More models** or **More reasoning levels** when available and use **Back** to return one level. Codex accepts model and Fast changes during a task when supported. The CLI determines when they take effect.
+- If confirmation is delayed, **Read terminal again** checks the current screen without resending your selection. Check Terminal for pending approvals, drafts and unknown menus.
+- When Codex offers advanced reasoning, open **More reasoning levels** to see Max and Ultra. Claude Code uses the session-only model selection when available.
+- **Usage** shows available account limits, reset times and recent context usage separately. Codex reads recent records while checking the service that owns the session. The panel labels historical values. AGY first runs `agy usage --json` outside your terminal. If unavailable, use **Query CLI** to send `/usage` in the session.
+- If AGY already shows quota, **Usage** reads the visible group's weekly and five-hour balances and refresh times. Choose **Read next page** to collect more groups. To switch models, select a model, adjust the available effort level and confirm the selection.
+- Open **Side chat** or type `/btw` followed by your question. Codex, Claude Code and AGY show a separate side panel below the conversation and preserve the main draft. Codex supports follow-ups. AGY can expand and switch between questions when the CLI offers these keys. **Return to main chat** uses the exit key shown by the CLI. The panel mirrors visible terminal content. Check Terminal for longer replies.
+- In Chat and Terminal, choose **••• → Interrupt current task (Ctrl+C)** to send Ctrl+C to the active session. **Respond to prompt** shows a terminal preview and keys for selecting, confirming or canceling a choice. Mac and Windows clients hide the virtual key row by default. Phones and tablets keep it visible.
+- My inputs, Fast, Goal and Usage stay in the toolbar when available. Labels collapse to icons on smaller screens. Controls open above the button or at the bottom of a phone. Find Fork under **•••**. Codex chat uses independent terminal dimensions and joins table rows across redraws until the transcript arrives.
+- Viewing usage information sends no keystrokes. After you explicitly open a CLI menu, closing the panel dismisses only recognized menus opened by that panel. Choose **Open terminal** to keep the menu open.
 - For a queued Codex question, click **Answer questions**, select an option and confirm. Claude Code supports single choice, multiple choice and answer review. When offered, **Edit queued messages** recalls the queue into the CLI. Edit the text, insert it, check the prompt and press Enter to send. Claude Code may combine several messages. Use **Prompt controls** if the full text cannot be verified.
 - Chat shows readable Codex question replies and inert automation placeholders. Terminal retains the original output.
 
 Availability depends on the remote CLI version, login state, and account. **Display & input → Visible agents** lets you hide individual launch and filter buttons. Existing sessions remain available under **All**.
+
+In Codex Chat, open **Goal** or send `/goal` alone in the workspace composer to see the full objective, status, creation time and cumulative run time. Refresh to read the latest timer. Pausing and resuming preserve elapsed time. Submitting a replacement or sending `/goal new objective` clears any existing goal, checks that it is gone, then creates the new goal and verifies the timer. Clearing from the panel requires confirmation. If the old goal was cleared but the replacement could not be verified, refresh before resubmitting the saved draft.
+
+**Usage** shows the remaining percentage and reset time in Beijing time (UTC+8). Simultaneous limits have separate labels. Relative reset times reported by the CLI retain their original wording.
 
 For example, select Goal and enter “Fix the pagination test, run it, and explain the result.” In Claude Code, resolve pending approvals and clear the terminal input first. The workspace checks the full command echo before sending Enter. If confirmation fails, inspect the terminal input. The goal text is retained. Check the CLI response to confirm activation.
 
@@ -91,7 +102,7 @@ If you already have a wrapper, enter its name and choose **Use server environmen
 | Submitted | The input appears in conversation history | Follow the reply |
 | Unconfirmed. Check Terminal | The workspace cannot verify receipt yet | Check Terminal and history before retrying |
 
-**Stop waiting** keeps your draft. Reconnecting does not resend it. Two intentional submissions can have identical text.
+After the server writes Enter, you can start drafting the next message. Send stays disabled while the previous submission is pending. **Stop waiting** restores the original to an empty composer or keeps it under **View unconfirmed input** alongside your new draft. Reconnecting does not resend it.
 
 Development builds also distinguish server receipt, paste and Enter for ordinary messages. The workspace checks terminal echoes or history before marking them queued or submitted. The service retains request IDs per session in memory for up to 15 minutes. Reconnecting only checks status. Check for text already in the CLI input before pasting again.
 

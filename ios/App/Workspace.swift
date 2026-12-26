@@ -20,6 +20,7 @@ private final class PageHandler: NSObject, WKScriptMessageHandler {
     private(set) var page: WKWebView?
     private(set) var issue: ClientIssue?
     private(set) var ready = false
+    private(set) var recovering = false
     private(set) var retry = 0
     private(set) var reconnects = 0
     private(set) var latency: Int?
@@ -36,6 +37,7 @@ private final class PageHandler: NSObject, WKScriptMessageHandler {
 
     @ObservationIgnored private weak var desk: Desk?
     @ObservationIgnored private var tunnel: WorkspaceTunnel?
+    @ObservationIgnored private var pageTunnel: WorkspaceTunnel?
     @ObservationIgnored private var generation = UUID()
     @ObservationIgnored private var active = false
     @ObservationIgnored private var closed = false
@@ -82,8 +84,8 @@ private final class PageHandler: NSObject, WKScriptMessageHandler {
         }
         if ready {
             monitor(immediate: true)
-        } else if RecoveryPolicy.canResume(issue) && work == nil && page == nil {
-            start()
+        } else if RecoveryPolicy.canResume(issue) && work == nil && (page == nil || recovering) {
+            start(keepPage: recovering)
         }
     }
 
@@ -133,7 +135,7 @@ private final class PageHandler: NSObject, WKScriptMessageHandler {
         }
     }
 
-    private func invalidate() {
+    private func invalidate(keepPage: Bool = false) {
         generation = UUID()
         work?.cancel()
         work = nil
@@ -142,20 +144,27 @@ private final class PageHandler: NSObject, WKScriptMessageHandler {
         watchdog?.cancel()
         watchdog = nil
         stopTransfer()
-        page?.navigationDelegate = nil
-        page?.stopLoading()
-        page = nil
+        recovering = keepPage && page != nil && pageTunnel != nil && (ready || recovering)
         ready = false
-        tabs = []
-        desk?.broadcastTabs()
-        tunnel?.close()
+        if recovering {
+            pageTunnel?.suspendTransport()
+        } else {
+            page?.navigationDelegate = nil
+            page?.stopLoading()
+            page = nil
+            tabs = []
+            desk?.broadcastTabs()
+            pageTunnel?.close()
+        }
+        if tunnel !== pageTunnel { tunnel?.close() }
+        if !recovering { pageTunnel = nil }
         tunnel = nil
     }
 
-    private func start(attempt: Int = 0, delay: Int = 0) {
+    private func start(attempt: Int = 0, delay: Int = 0, keepPage: Bool = false) {
         guard !closed else { return }
-        let previous = ready ? page : nil
-        invalidate()
+        let previous = ready && !keepPage ? page : nil
+        invalidate(keepPage: keepPage)
         let token = generation
         issue = nil
         retry = attempt
@@ -186,7 +195,7 @@ private final class PageHandler: NSObject, WKScriptMessageHandler {
     private func failed(_ reason: ClientIssue, token: UUID) {
         guard token == generation, !closed else { return }
         if let delay = RecoveryPolicy.retryDelay(for: reason, attempt: retry) {
-            start(attempt: retry + 1, delay: active ? delay : 0)
+            start(attempt: retry + 1, delay: active && !(ready && retry == 0) ? delay : 0, keepPage: true)
         } else {
             invalidate()
             issue = reason
@@ -206,7 +215,7 @@ private final class PageHandler: NSObject, WKScriptMessageHandler {
                 do {
                     try await Task.sleep(for: .seconds(wait))
                     let start = Date()
-                    try await tunnel.check()
+                    try await tunnel.check(timeout: immediate && refreshing && (wait == 0 || missed) ? 2.5 : 6)
                     guard let self, self.generation == token, !Task.isCancelled else { return }
                     self.checkedAt = Date()
                     self.latency = max(0, Int(-start.timeIntervalSinceNow * 1000))
@@ -228,7 +237,7 @@ private final class PageHandler: NSObject, WKScriptMessageHandler {
                         return
                     }
                     missed = true
-                    wait = 2
+                    wait = immediate && refreshing ? 0 : 2
                 }
             }
         }
@@ -247,6 +256,27 @@ private final class PageHandler: NSObject, WKScriptMessageHandler {
             .name: WorkspaceLogin.name, .value: connection.login.cookie, .domain: "127.0.0.1",
             .path: "/", .expires: connection.login.expiration, .init("HttpOnly"): "TRUE"
         ]) else { throw ClientIssue.incompatible }
+        if recovering, let page, let pageTunnel {
+            await page.configuration.websiteDataStore.httpCookieStore.setCookie(cookie)
+            guard generation == token else { return }
+            if pageTunnel.route(to: connection) {
+                watchdog = Task { [weak self] in
+                    do { try await Task.sleep(for: .seconds(9)) } catch { return }
+                    self?.reloadPage(token)
+                }
+                let result = try? await page.callAsyncJavaScript("return await window.workspaceReconnected?.(true)",
+                    arguments: [:], in: nil, contentWorld: .page)
+                guard generation == token else { return }
+                if result as? Bool == true { connected(); return }
+                watchdog?.cancel()
+            }
+            page.navigationDelegate = nil
+            page.stopLoading()
+            self.page = nil
+            self.pageTunnel = nil
+            pageTunnel.close()
+            recovering = false
+        }
         await config.websiteDataStore.httpCookieStore.setCookie(cookie)
         guard generation == token else { return }
         let browser = WKWebView(frame: .zero, configuration: config)
@@ -265,6 +295,7 @@ private final class PageHandler: NSObject, WKScriptMessageHandler {
             .init(name: "uiLang", value: ClientSettings.language),
             .init(name: "systemLang", value: Bundle.main.preferredLocalizations.first)
         ]
+        pageTunnel = connection
         page = browser
         browser.load(URLRequest(url: url.url!, timeoutInterval: 30))
         watchdog = Task { [weak self] in
@@ -274,14 +305,14 @@ private final class PageHandler: NSObject, WKScriptMessageHandler {
     }
 
     private func local(_ url: URL) -> Bool {
-        guard let origin = tunnel?.origin else { return false }
+        guard let origin = pageTunnel?.origin else { return false }
         return url.scheme == origin.scheme && url.host == origin.host && url.port == origin.port &&
             url.user == nil && url.password == nil
     }
 
     fileprivate func receive(_ message: WKScriptMessage) {
         guard let page, message.webView === page, message.frameInfo.isMainFrame,
-              let origin = tunnel?.origin, message.frameInfo.securityOrigin.protocol == origin.scheme,
+              let origin = pageTunnel?.origin, message.frameInfo.securityOrigin.protocol == origin.scheme,
               message.frameInfo.securityOrigin.host == origin.host, message.frameInfo.securityOrigin.port == origin.port,
               let body = message.body as? String else { return }
         switch message.name {
@@ -352,23 +383,35 @@ private final class PageHandler: NSObject, WKScriptMessageHandler {
                                                                    in: nil, contentWorld: .page)
                 guard generation == token else { return }
                 guard result as? Bool == true else { failed(.unavailable, token: token); return }
-                watchdog?.cancel()
-                if connectedAt != nil { reconnects += 1 }
-                connectedAt = Date()
-                connectionTime = max(0, Int(-began.timeIntervalSinceNow * 1000))
-                ready = true
-                desk?.broadcastTabs()
-                retry = 0
-                updateChoices()
-                deliverFile()
-                resumeDownload()
-                monitor(immediate: true, refreshing: false)
+                connected()
             } catch { failed(.connection, token: token) }
         }
     }
 
+    private func connected() {
+        recovering = false
+        watchdog?.cancel()
+        if connectedAt != nil { reconnects += 1 }
+        connectedAt = Date()
+        connectionTime = max(0, Int(-began.timeIntervalSinceNow * 1000))
+        ready = true
+        desk?.broadcastTabs()
+        retry = 0
+        updateChoices()
+        deliverFile()
+        resumeDownload()
+        monitor(immediate: true, refreshing: false)
+    }
+
+    private func reloadPage(_ token: UUID) {
+        guard generation == token else { return }
+        ready = false
+        recovering = false
+        failed(.connection, token: token)
+    }
+
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        if webView === page { failed(.connection, token: generation) }
+        if webView === page { reloadPage(generation) }
     }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         if webView === page { failed(.connection, token: generation) }

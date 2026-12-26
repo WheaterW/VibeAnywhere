@@ -212,7 +212,7 @@ struct Home: View {
             }
             ZStack {
                 if let page = session.page {
-                    Browser(page: page).id(ObjectIdentifier(page)).opacity(session.ready ? 1 : 0)
+                    Browser(page: page).id(ObjectIdentifier(page)).opacity(session.ready || session.recovering ? 1 : 0)
                         .allowsHitTesting(session.ready)
                 }
                 if let issue = session.issue {
@@ -224,6 +224,12 @@ struct Home: View {
                         Button(l("Reconnect")) { session.restart() }.buttonStyle(.borderedProminent)
                         Button(l("Device keys")) { panel = .keys }
                     }
+                } else if session.recovering {
+                    HStack {
+                        ProgressView().controlSize(.small)
+                        Text(l("Reconnecting…")).font(.footnote)
+                    }.padding(10).background(.regularMaterial, in: Capsule())
+                        .frame(maxHeight: .infinity, alignment: .top).padding(.top, 8)
                 } else if !session.ready {
                     VStack(spacing: 14) {
                         ProgressView()

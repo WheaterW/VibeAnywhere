@@ -33,6 +33,7 @@ const Delivery = {
     view.capturePaste = data => { value += data; };
     try { view.terminal.paste(pending.text); }
     finally { view.capturePaste = null; }
+    pending.bracketed = value.startsWith("\x1b[200~") && value.endsWith("\x1b[201~");
     const frame = JSON.stringify({type: "submit", phase: "paste", id, value});
     if (!value || encoder.encode(frame).length > 500 * 1024) {
       return failSubmission(uiText("输入过长或无法粘贴，未发送。"), view);
@@ -55,6 +56,24 @@ const Delivery = {
     this.changed();
     if (view === activeView) updateConnectionControls();
   },
+  pasteEcho(view, lines) {
+    const pending = view.submission;
+    if (!pending?.bracketed || pending.stage !== "pasted" || pending.committed || pending.waiting ||
+        view.terminalWrites || view.codexSide || view.codexUpdate || view.nativeLocked ||
+        pending.session.kind !== "codex" || pending.socket !== view.socket) return;
+    const bounds = codexComposerBounds(view.terminal, lines);
+    if (!bounds) return;
+    const {input, bottom} = bounds;
+    const cursor = view.terminal.buffer.active.cursorY;
+    if (!(cursor >= input && cursor < bottom)) return;
+    const echo = lines.slice(input, bottom).join("\n").replace(/^\s*[›»]\s*/u, "");
+    // Only shortcut the paste debounce for an exact, fully drawn editor.
+    // Folding, wrapping or truncation can still use the ordinary timer.
+    if (!echo.trim() || echo.trim() !== pending.text.trim()) return;
+    this.mark(pending, "pasteEcho");
+    clearTimeout(view.draftTimer);
+    this.enter(view, pending);
+  },
   enter(view, pending) {
     if (view.submission !== pending || pending.committed || pending.waiting) return;
     const {session, socket: channel, requestId: id} = pending;
@@ -76,12 +95,35 @@ const Delivery = {
     Conversation.trackInput(pending.text, session);
     if (view === activeView) updateConnectionControls();
     clearTimeout(view.receiptTimer);
-    view.draftTimer = setTimeout(() => {
-      if (view.submission !== pending || view !== activeView || Conversation.session !== session) return;
-      if (session.kind === "codex") void Conversation.readCodexTail();
-      else void Conversation.readLatest();
-    }, 400);
+    this.probeReceipt(view, pending, 400);
     view.receiptTimer = setTimeout(() => waitForSubmission(view, pending), 8000);
+  },
+  probeReceipt(view, pending, delay) {
+    clearTimeout(view.draftTimer);
+    const {session} = pending;
+    const delays = [300, 900];
+    const current = () => view.submission === pending && !pending.waiting && view === activeView &&
+      Conversation.session === session && session.token === pending.token && view.socket === pending.socket &&
+      (!pending.id || session.id === pending.id);
+    const check = async () => {
+      if (!current()) return;
+      this.mark(pending, "historyCheck");
+      if (session.kind === "codex" && session.id && Conversation.page && !Conversation.page.pending_full) {
+        await Conversation.readCodexTail();
+      } else await Conversation.readLatest();
+      if (current() && delays.length) view.draftTimer = setTimeout(check, delays.shift());
+    };
+    view.draftTimer = setTimeout(check, delay);
+  },
+  releaseDraft(view, pending) {
+    const active = view === activeView;
+    if (view.unconfirmed || pending.detached || pending.draftRevision !== view.draftRevision ||
+        (active ? $("message").value : view.draft) !== pending.text) return;
+    pending.detached = true;
+    if (active) {
+      $("message").value = "";
+      resizeDraft();
+    } else view.draft = "";
   },
   receive(view, data) {
     let frame;
@@ -101,10 +143,16 @@ const Delivery = {
     }
     // A WebView can disappear after Enter reached the server but before the
     // updated checkpoint. Only a matching server write can recover this fact.
-    if (stage === "written" && pending.waiting && !pending.committed &&
-        Number.isSafeInteger(frame.enteredAt) && frame.enteredAt > 0) {
-      pending.committed = frame.enteredAt;
-      this.reconcile(view, pending);
+    if (stage === "written") {
+      // The log and PTY share a server clock. A browser clock estimate
+      // ahead by even a few milliseconds can exclude the matching input.
+      if (Number.isSafeInteger(frame.enteredAt) && frame.enteredAt > 0) pending.committed = frame.enteredAt;
+      if (pending.waiting) {
+        if (pending.committed) this.reconcile(view, pending);
+      } else if (pending.committed && view.socket === pending.socket) {
+        this.releaseDraft(view, pending);
+        this.probeReceipt(view, pending, 80);
+      }
     }
     pending.stage = stage;
     this.changed();
@@ -153,13 +201,27 @@ const Delivery = {
       return "";
     }
     if (pending.waiting) return uiText("回执未确认，请核对终端");
-    if (pending.stage === "written") return uiText("已写入终端，等待回执");
+    if (pending.stage === "written") return uiText("待 CLI 确认");
     if (pending.stage === "pasted") return uiText("已粘贴，待提交");
     if (pending.stage === "received") return uiText("服务器已接收");
     return uiText("发送中");
   },
   // A quiet connection can survive a network change as an open but unusable
   // socket. Check liveness without sending bytes to the running CLI.
+  wake(view, reconnect) {
+    const channel = view.socket;
+    clearTimeout(view.wakeTimer);
+    if (document.hidden || channel?.readyState !== WebSocket.OPEN) return;
+    // A resumed clock may have jumped past a pending heartbeat. Only count
+    // time spent waiting in the foreground. Any new frame clears this probe.
+    const probe = view.probe = performance.now();
+    try { channel.send(JSON.stringify({type: "ping"})); }
+    catch { reconnect(); return; }
+    view.wakeTimer = setTimeout(() => {
+      if (!document.hidden && view.socket === channel && view.probe === probe &&
+          channel.readyState === WebSocket.OPEN) reconnect();
+    }, 2500);
+  },
   monitor(view, channel, onTimeout) {
     view.lastFrame = performance.now();
     clearInterval(view.pulse);

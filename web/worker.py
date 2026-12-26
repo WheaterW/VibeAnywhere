@@ -24,7 +24,7 @@ import unicodedata
 import uuid
 import zipfile
 from collections import OrderedDict
-from contextlib import ExitStack, contextmanager, nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext, suppress
 from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
@@ -1618,7 +1618,7 @@ def limit_windows(data):
         used = window.get("used_percent", window.get("usedPercent"))
         if type(used) not in (float, int) or not 0 <= used <= 100:
             continue
-        minutes = window.get("window_minutes", window.get("windowDurationMins"))
+        minutes = window.get("window_minutes", window.get("windowDurationMins", window.get("window_duration_mins")))
         reset = window.get("resets_at", window.get("resetsAt"))
         windows.append({"remaining": round(100 - used, 2),
                         "minutes": minutes if type(minutes) is int and 0 < minutes < 10**7 else None,
@@ -1626,14 +1626,81 @@ def limit_windows(data):
     return windows
 
 
+def agy_limit_windows(reply):
+    """Only expose quota fields, never account details or command output."""
+    if not isinstance(reply, dict) or reply.get("status", "SUCCESS") != "SUCCESS":
+        return []
+    command = reply.get("command", reply)
+    if not isinstance(command, dict) or command.get("name", "usage") != "usage":
+        return []
+    data = command.get("data", command)
+    if not isinstance(data, dict) or not isinstance(data.get("groups"), list):
+        return []
+    windows = []
+    for group in data["groups"][:24]:
+        if not isinstance(group, dict) or not isinstance(group.get("buckets"), list):
+            continue
+        name = group.get("name")
+        if not isinstance(name, str) or not name.isprintable() or not 0 < len(name) <= 100:
+            continue
+        for bucket in group["buckets"][:12]:
+            if not isinstance(bucket, dict):
+                continue
+            window = bucket.get("window", "")
+            if not isinstance(window, str) or not window.isprintable() or len(window) > 48:
+                continue
+            item = {"name": name, "window": window}
+            fraction = bucket.get("remaining_fraction", bucket.get("remainingFraction"))
+            count = bucket.get("remaining_count", bucket.get("remainingCount"))
+            if type(fraction) in (float, int) and 0 <= fraction <= 1:
+                item["remaining"] = round(fraction * 100, 2)
+            elif type(count) is int and 0 <= count < 2**53:
+                item["count"] = count
+            else:
+                continue
+            reset = bucket.get("reset_time", bucket.get("resetTime"))
+            if isinstance(reset, str):
+                with suppress(ValueError, OverflowError, OSError):
+                    date = datetime.fromisoformat(reset.replace("Z", "+00:00"))
+                    if date.tzinfo:
+                        item["reset"] = int(date.timestamp())
+            windows.append(item)
+    return windows
+
+
+def agy_usage():
+    if not cli_available("agy", AGY_CLI):
+        return []
+    command = agent_settings.shell_prefix(agent_settings.read(STATE)) + shlex.join([AGY_CLI, "usage", "--json"])
+    # Use the configured shell and proxy without touching the session's PTY.
+    with subprocess.Popen(["bash", "-ic", command], cwd=HOME, stdin=subprocess.DEVNULL,
+                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True) as proc:
+        try:
+            output, _ = proc.communicate(timeout=8)
+        except subprocess.TimeoutExpired:
+            with suppress(ProcessLookupError):
+                os.killpg(proc.pid, signal.SIGKILL)
+            proc.communicate()
+            raise
+        return [] if proc.returncode else agy_limit_windows(json.loads(output))
+
+
 def agent_session_info(args):
     sid, kind = args.get("id"), args.get("kind")
-    if kind not in KINDS or not isinstance(sid, str) or not re.fullmatch(UUID, sid):
+    if kind not in KINDS or not isinstance(sid, str) or not (re.fullmatch(UUID, sid) or kind == "agy" and not sid):
         raise ValueError("会话参数无效")
     result = {"id": sid, "kind": kind, "windows": []}
     if kind == "agy":
+        if args.get("refresh"):
+            with suppress(OSError, ValueError, subprocess.TimeoutExpired):
+                windows = agy_usage()
+                if windows:
+                    result.update(windows=windows, updated=int(time.time()*1000), live=True)
         return result
-    path = conversation.codex_log(CODEX, sid) if kind == "codex" else conversation.claude_log(CLAUDE, sid)
+    # New clients request the log snapshot separately from the live RPC.
+    path = None
+    if not (kind == "codex" and args.get("refresh") and args.get("live_only")):
+        path = conversation.codex_log(CODEX, sid) if kind == "codex" else conversation.claude_log(CLAUDE, sid)
     def label(key, value):
         if isinstance(value, str) and 0 < len(value) <= 120 and value.isprintable():
             result[key] = value
@@ -1673,9 +1740,13 @@ def agent_session_info(args):
                 response = codex_app_rpc(Path(writer.removeprefix("unix://")),
                                          "account/rateLimits/read", {}, timeout=4)
                 windows = limit_windows(response.get("rateLimits")) if isinstance(response, dict) else []
+                if not windows and isinstance(response, dict):
+                    by_id = response.get("rateLimitsByLimitId")
+                    if isinstance(by_id, dict):
+                        windows = limit_windows(by_id.get("codex"))
                 if windows:
                     result.update(windows=windows, updated=int(time.time()*1000), live=True)
-        except (ValueError, OSError, subprocess.TimeoutExpired):
+        except (ValueError, OSError, RuntimeError, EOFError, subprocess.TimeoutExpired):
             pass
     return result
 
@@ -1951,15 +2022,11 @@ class UnixWebSocket:
                 return json.loads(payload.decode())
 
 
-def codex_app_rpc(path, method, params, timeout=6):
+@contextmanager
+def codex_app_connection(path, timeout=6):
     deadline = time.monotonic() + timeout
     with UnixWebSocket(path, timeout=timeout) as channel:
-        requests = [(1, "initialize", {"clientInfo": {"name": "vibe-anywhere", "version": "1"},
-                                       "capabilities": {"experimentalApi": True}}),
-                    (None, "initialized", None),
-                    (2, method, params)]
-        result = {}
-        for ident, name, value in requests:
+        def send(name, value=None, ident=None):
             message = {"method": name}
             if value is not None:
                 message["params"] = value
@@ -1967,7 +2034,7 @@ def codex_app_rpc(path, method, params, timeout=6):
                 message["id"] = ident
             channel.send(message)
             if ident is None:
-                continue
+                return
             while True:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
@@ -1985,9 +2052,15 @@ def codex_app_rpc(path, method, params, timeout=6):
                             raise ValueError("当前 Codex 版本不支持 Goal 接口，请升级到 0.179 或更高版本。")
                         message = error.get("message") if isinstance(error, dict) else error
                         raise ValueError(message or "Codex 拒绝目标请求")
-                    result = reply.get("result") or {}
-                    break
-        return result
+                    return reply.get("result") or {}
+
+        initialize_codex_rpc(send)
+        yield send
+
+
+def codex_app_rpc(path, method, params, timeout=6):
+    with codex_app_connection(path, timeout) as send:
+        return send(method, params, 2)
 
 
 def codex_goal_endpoints(sid):
@@ -2017,18 +2090,85 @@ def codex_goal_failure(message):
     return message
 
 
+def goal_revision(goal):
+    if goal is None:
+        return "none"
+    # Usage and updatedAt change during normal execution.
+    fields = [goal.get(key) for key in ("threadId", "createdAt", "objective", "status")]
+    return hashlib.sha256(json.dumps(fields).encode()).hexdigest()
+
+
+def manage_codex_goal(send, sid, action, objective, expected):
+    request = 1
+    thread = {"threadId": sid}
+
+    def call(name, **params):
+        nonlocal request
+        request += 1
+        return send("thread/goal/" + name, {**thread, **params}, request)
+
+    def read():
+        result = call("get")
+        if not isinstance(result, dict) or "goal" not in result:
+            raise ValueError("无法核对当前目标，请刷新。")
+        goal = result["goal"]
+        if goal is not None and (not isinstance(goal, dict) or goal.get("threadId") != sid
+                                 or not isinstance(goal.get("objective"), str)):
+            raise ValueError("无法核对当前目标，请刷新。")
+        return goal
+
+    current = read()
+    if action == "get":
+        return {"goal": dict(current, revision=goal_revision(current)) if current else None}
+    if expected is not None and expected != goal_revision(current):
+        raise ValueError("目标已变更，请刷新后再操作。")
+    replacing = action in ("set", "edit") and current is not None
+    if current is None and action not in ("set", "edit"):
+        raise ValueError("当前会话没有可操作的目标。")
+    # Never retry mutations on another endpoint after a dropped connection.
+    cleared = False
+    try:
+        if replacing or action == "clear":
+            call("clear", origin="user")
+            if read() is not None:
+                raise ValueError("未确认目标已清除，操作已停止。")
+            if action == "clear":
+                return {"cleared": True}
+            cleared = True
+        status = "paused" if action == "pause" else "active"
+        params = {"origin": "user", "status": status}
+        if action in ("set", "edit"):
+            params["objective"] = objective
+        started = time.monotonic()
+        call("set", **params)
+        saved = read()
+        wanted = objective if "objective" in params else current["objective"]
+        if not saved or saved.get("status") != status or saved["objective"] != wanted:
+            raise ValueError("未确认目标更新，请刷新核对。")
+    except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+        if cleared:
+            raise ValueError("旧目标已清除，新目标尚未确认。请刷新核对后再提交。") from exc
+        if isinstance(exc, ValueError):
+            raise
+        raise ValueError("未确认目标更新，请刷新核对。") from exc
+
+    if replacing:
+        # A freshly created goal can tick while the readback is in flight.
+        used = saved.get("timeUsedSeconds")
+        if type(used) is not int or not 0 <= used <= time.monotonic() - started + 1:
+            raise ValueError("未确认新目标已重新计时，请刷新核对。")
+    return {"goal": dict(saved, revision=goal_revision(saved)), "replaced": replacing}
+
+
 def codex_goal(args):
     sid = args.get("id")
     if not isinstance(sid, str) or not re.fullmatch(UUID, sid):
         raise ValueError("会话 ID 无效")
     action = args.get("action")
-    params = {"threadId": sid}
-    if action == "get":
-        method = "thread/goal/get"
-    elif action == "clear":
-        method = "thread/goal/clear"
-        params["origin"] = "user"
-    elif action in ("set", "edit"):
+    if action not in ("get", "clear", "pause", "resume", "set", "edit"):
+        raise ValueError("目标操作无效")
+    objective = None
+    if action in ("set", "edit"):
         objective = args.get("objective")
         if not isinstance(objective, str) or not objective.strip():
             raise ValueError("请输入目标内容")
@@ -2037,34 +2177,32 @@ def codex_goal(args):
             raise ValueError("目标内容不能超过 4000 个字符")
         if re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", objective):
             raise ValueError("目标含有控制字符，请检查粘贴内容")
-        method = "thread/goal/set"
-        params.update(objective=objective, origin="user")
-        if action == "set":
-            params["status"] = "active"
-    elif action in ("pause", "resume"):
-        method = "thread/goal/set"
-        params.update(status="paused" if action == "pause" else "active", origin="user")
-    else:
-        raise ValueError("目标操作无效")
-    failures = []
-    for path in codex_goal_endpoints(sid):
+    # Serialize workbench clients across worker processes for this thread only.
+    with ExitStack() as stack:
+        if action != "get":
+            locks = STATE / "goal-locks"
+            locks.mkdir(mode=0o700, parents=True, exist_ok=True)
+            lock = stack.enter_context((locks / sid).open("a"))
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        def run_goal(send):
+            return manage_codex_goal(send, sid, action, objective, args.get("expected"))
+
+        for path in codex_goal_endpoints(sid):
+            try:
+                with codex_app_connection(path, timeout=12) as send:
+                    return run_goal(send)
+            except ValueError as exc:
+                raise ValueError(codex_goal_failure(str(exc))) from exc
+            except OSError:
+                continue
+        # A short-lived app-server reads and writes the same local Codex state.
         try:
-            return codex_app_rpc(path, method, params)
+            with agent_rpc(shlex.join([CODEX_CLI, "app-server", "--listen", "stdio://"]), str(HOME),
+                           "Codex 目标助手", timeout=12) as send:
+                initialize_codex_rpc(send)
+                return run_goal(send)
         except ValueError as exc:
             raise ValueError(codex_goal_failure(str(exc))) from exc
-        except OSError as exc:
-            failures.append(str(exc))
-    # A short-lived app-server reads and writes the same local Codex state.
-    try:
-        with agent_rpc(shlex.join([CODEX_CLI, "app-server", "--listen", "stdio://"]), str(HOME),
-                       "Codex 目标助手", timeout=12) as send:
-            initialize_codex_rpc(send)
-            return send(method, params, 2)
-    except ValueError as exc:
-        raise ValueError(codex_goal_failure(str(exc))) from exc
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        failures.append(str(exc))
-    raise OSError(failures[-1] if failures else "无法连接 Codex 本地控制接口")
 
 
 @lru_cache(maxsize=12)
@@ -2374,7 +2512,11 @@ def main():
         read_stream(read_files, "BRIDGE-DIRECTORIES")
         return
     if operation == "history-stream":
-        read_stream(history, "BRIDGE-HISTORY")
+        def read_history(args):
+            if args.get("agent_info"):
+                return agent_session_info({"kind": args["kind"], "id": args["id"]})
+            return history(args)
+        read_stream(read_history, "BRIDGE-HISTORY")
         return
     if operation == "launch-stream":
         read_stream(launch, "BRIDGE-LAUNCH")

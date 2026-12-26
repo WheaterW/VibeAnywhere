@@ -17,7 +17,7 @@ function inspect(lines) {
   const kind = "codex";
   const Approval = {controlsOpen: false, update(menu) { this.current = menu; }};
   const context = {
-    terminal, activeView, Approval, AgentControls: {observe() {return false;}}, state: {current: {kind}},
+    terminal, activeView, Approval, SideChat: {observe() {}}, AgentControls: {observe() {return false;}}, state: {current: {kind}},
     kindName: {codex: "Codex"}, Conversation: {},
     codexUpdatePrompt: () => false, waitingForAgy: () => false, codexSideState: () => null,
     setNativeLock() {}, setCodexUpdate() {}, inspectCodexSubmission() {},

@@ -314,6 +314,10 @@ async def work(host, operation, args):
             elif operation == "terminal-history":
                 args = {**args, "terminal_history": True}
             result = await channel.request(args)
+        elif operation == "agent-info" and not args.get("refresh"):
+            # Reuse the session's history process, including its CLI home.
+            # Never hold the streaming reader while waiting on a live RPC.
+            result = await history_channel(host, args).request({**args, "agent_info": True})
         elif operation == "history":
             result = await history_channel(host, args).request(args)
         elif operation == "launch" and args.get("kind") == "codex" and args.get("mode") in ("new", "resume"):
@@ -959,6 +963,11 @@ async def codex_goal(req):
     if objective is not None and (not isinstance(objective, str) or len(objective) > 4000):
         raise web.HTTPBadRequest(text="目标内容无效")
     data = {"id": sid, "action": action}
+    if "expected" in args:
+        expected = args["expected"]
+        if not isinstance(expected, str) or not re.fullmatch(r"none|[a-f0-9]{64}", expected):
+            raise web.HTTPBadRequest(text="目标版本无效")
+        data["expected"] = expected
     if objective is not None:
         data["objective"] = objective
     return reply(await work(host, "codex-goal", data))
@@ -1000,11 +1009,12 @@ async def launch(req):
 async def agent_info(req):
     host = get_host(req)
     kind, sid = req.query.get("kind"), req.query.get("id", "")
-    if kind not in ("codex", "claude", "agy") or not SESSION_ID.fullmatch(sid):
+    if kind not in ("codex", "claude", "agy") or not (SESSION_ID.fullmatch(sid) or kind == "agy" and not sid):
         raise web.HTTPBadRequest(text="会话参数无效")
     if (kind, sid) in trashed_sessions(host):
         raise web.HTTPNotFound(text="该会话已移入回收站")
     return reply(await work(host, "agent-info", {"kind": kind, "id": sid,
+                                                 "live_only": req.query.get("live_only") == "1",
                                                  "refresh": req.query.get("refresh") == "1"}))
 
 
@@ -1532,7 +1542,7 @@ async def assets(req):
     if name in VENDOR:
         return web.FileResponse(BASE / "node_modules" / VENDOR[name])
     if name in ("index.html", "i18n.js", "app.js", "delivery.js", "agent-controls.js", "conversation.js", "preview.js", "pdf-reader.js", "files.js", "approval.js",
-                "terminal-history.js", "trash.js", "style.css", "markdown-editor.js", "file-actions.js", "va.png"):
+                "terminal-history.js", "side-chat.js", "trash.js", "style.css", "markdown-editor.js", "file-actions.js", "va.png"):
         return web.FileResponse(BASE / "static" / name)
     raise web.HTTPNotFound()
 

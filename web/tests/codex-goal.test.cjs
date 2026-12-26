@@ -25,7 +25,7 @@ function load() {
   const functions = vm.runInNewContext(
     helper("codexGoalThreadId", "parseCodexGoal") +
     helper("parseCodexGoal", "submitCodexGoal") +
-    helper("submitCodexGoal", "submitCodexTerminalGoal") +
+    helper("submitCodexGoal", "submitClaudeGoalCommand") +
     "\n({codexGoalThreadId, parseCodexGoal, submitCodexGoal})", context);
   return {...functions, context, calls, api: {
     resolve: (value) => resolveApi(value), reject: (error) => rejectApi(error)}};
@@ -35,8 +35,8 @@ test("parseCodexGoal routes goal commands and keeps objectives intact", () => {
   const {parseCodexGoal} = load();
   assert.equal(parseCodexGoal("/model"), null);
   assert.equal(parseCodexGoal("普通消息"), null);
-  assert.deepEqual(plain(parseCodexGoal("/goal")), {action: "terminal"});
-  assert.deepEqual(plain(parseCodexGoal("  /goal  ")), {action: "terminal"});
+  assert.deepEqual(plain(parseCodexGoal("/goal")), {action: "panel"});
+  assert.deepEqual(plain(parseCodexGoal("  /goal  ")), {action: "panel"});
   assert.deepEqual(plain(parseCodexGoal("/goal 完成实验")), {action: "set", objective: "完成实验"});
   assert.deepEqual(plain(parseCodexGoal("/goal 第一行\n第二行")), {action: "set", objective: "第一行\n第二行"});
   // Only a bare management word is a command; an objective may start with the same word.
@@ -167,4 +167,12 @@ test("Claude Goal does not overwrite a draft, send a partial echo or commit to a
   f.tick();
   assert.ok(f.errors[0]);
   assert.equal(f.sent.length, 2);
+});
+
+test("Goal duration retains cumulative hours and distinguishes zero from missing time", () => {
+  const duration = vm.runInNewContext(helper("goalDuration","goalPanelCurrent") + "\ngoalDuration");
+  assert.equal(duration(346), "00:05:46");
+  assert.equal(duration(100 * 3600 + 2), "100:00:02");
+  assert.equal(duration(0), "00:00:00");
+  assert.equal(duration(null), "—");
 });

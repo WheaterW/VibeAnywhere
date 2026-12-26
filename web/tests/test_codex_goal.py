@@ -153,6 +153,9 @@ class CodexGoalWorkerTests(unittest.TestCase):
     def setUp(self):
         self.daemon = FakeGoalDaemon()
         self.addCleanup(self.daemon.close)
+        state = patch.object(worker, "STATE", Path(self.daemon.directory.name))
+        state.start()
+        self.addCleanup(state.stop)
         self.real_endpoints = worker.codex_goal_endpoints
         patcher = patch.object(worker, "codex_goal_endpoints", return_value=[self.daemon.path])
         patcher.start()
@@ -193,7 +196,7 @@ class CodexGoalWorkerTests(unittest.TestCase):
         self.daemon.requests.clear()
         self.assertEqual(self.goal("edit", "新目标")["goal"]["objective"], "新目标")
         self.assertEqual(self.request("thread/goal/set")["params"],
-                         {"threadId": SID, "objective": "新目标", "origin": "user"})
+                         {"threadId": SID, "objective": "新目标", "origin": "user", "status": "active"})
         self.daemon.requests.clear()
         self.assertEqual(self.goal("get")["goal"]["objective"], "新目标")
         self.assertEqual(self.request("thread/goal/get")["params"], {"threadId": SID})
@@ -201,6 +204,75 @@ class CodexGoalWorkerTests(unittest.TestCase):
         self.assertEqual(self.goal("clear"), {"cleared": True})
         self.assertEqual(self.request("thread/goal/clear")["params"],
                          {"threadId": SID, "origin": "user"})
+
+    def test_replacing_even_the_same_text_resets_time_on_one_connection(self):
+        for action in ("set", "edit"):
+            self.goal("set", "原目标")
+            self.daemon.goal.update(timeUsedSeconds=21549, tokensUsed=200, createdAt=0)
+            revision = self.goal("get")["goal"]["revision"]
+            self.daemon.goal.update(timeUsedSeconds=21550, updatedAt=12)
+            self.daemon.requests.clear()
+            result = worker.codex_goal({"id": SID, "action": action, "objective": "原目标", "expected": revision})
+            self.assertTrue(result["replaced"])
+            self.assertEqual(result["goal"]["timeUsedSeconds"], 0)
+            self.assertEqual(result["goal"]["createdAt"], 1)
+            self.assertEqual(self.daemon.methods(), ["initialize", "initialized"] +
+                             ["thread/goal/" + op for op in ("get", "clear", "get", "set", "get")])
+
+    def test_pause_and_resume_preserve_usage_and_stale_replacement_is_rejected(self):
+        self.goal("set", "原目标")
+        self.daemon.goal.update(timeUsedSeconds=109)
+        version = self.goal("get")["goal"]["revision"]
+        self.assertEqual(self.goal("pause")["goal"]["timeUsedSeconds"], 109)
+        for action in ("clear", "set", "resume"):
+            with self.assertRaisesRegex(ValueError, "已变更"):
+                worker.codex_goal({"id": SID, "action": action, "objective": "替换", "expected": version})
+        self.assertEqual(self.goal("resume")["goal"]["timeUsedSeconds"], 109)
+        self.assertNotIn("thread/goal/clear", self.daemon.methods())
+
+    def test_failed_clear_never_sets_and_failed_set_reports_partial_result(self):
+        self.goal("set", "原目标")
+        self.daemon.requests.clear()
+        self.daemon.fail = {"thread/goal/clear": {"message": "clear failed"}}
+        with self.assertRaisesRegex(ValueError, "clear failed"):
+            self.goal("set", "替换")
+        self.assertNotIn("thread/goal/set", self.daemon.methods())
+        self.daemon.fail = {"thread/goal/set": {"message": "set failed"}}
+        with self.assertRaisesRegex(ValueError, "旧目标已清除"):
+            self.goal("set", "替换")
+        self.assertIsNone(self.daemon.goal)
+        self.assertEqual(self.daemon.methods().count("thread/goal/set"), 1)
+
+    def test_clear_must_be_verified_and_disconnect_does_not_retry(self):
+        calls = []
+        def send(name, params, ident):
+            calls.append(name)
+            if name.endswith("clear"):
+                return {"cleared": True}
+            return {"goal": {"threadId": SID, "objective": "原目标", "status": "active"}}
+        with self.assertRaisesRegex(ValueError, "未确认目标已清除"):
+            worker.manage_codex_goal(send, SID, "set", "新目标", None)
+        self.assertNotIn("thread/goal/set", calls)
+        @contextlib.contextmanager
+        def channel(*args, **kwargs):
+            def disconnected(name, params, ident):
+                if name.endswith("clear"):
+                    raise OSError("socket closed")
+                return send(name, params, ident)
+            yield disconnected
+        with patch.object(worker, "codex_app_connection", channel), patch.object(worker, "agent_rpc") as fallback:
+            with self.assertRaisesRegex(ValueError, "未确认目标更新"):
+                self.goal("set", "新目标")
+            fallback.assert_not_called()
+
+    def test_replacement_rejects_inherited_time_even_with_new_creation_date(self):
+        before = {"threadId": SID, "status": "active", "objective": "原目标", "timeUsedSeconds": 21549, "createdAt": 1}
+        after = {**before, "objective": "新目标", "createdAt": 2}
+        reads = iter([before, None, after])
+        def send(name, params, ident):
+            return {"goal": next(reads)} if name.endswith("/get") else {}
+        with self.assertRaisesRegex(ValueError, "未确认新目标已重新计时"):
+            worker.manage_codex_goal(send, SID, "set", "新目标", None)
 
     def test_invalid_requests_are_rejected_before_connecting(self):
         cases = [
@@ -325,7 +397,7 @@ class PostRequest:
 @unittest.skipUnless(HAS_AIOHTTP, "requires server dependencies")
 class CodexGoalRouteTests(unittest.IsolatedAsyncioTestCase):
     async def test_forwards_goal_actions_to_the_worker(self):
-        payload = {"id": SID, "action": "set", "objective": "完成实验"}
+        payload = {"id": SID, "action": "set", "objective": "完成实验", "expected": "none"}
         with patch.object(server, "work", new=AsyncMock(return_value={"goal": {"status": "active"}})) as work:
             response = await server.codex_goal(PostRequest(payload))
         self.assertEqual(json.loads(response.body), {"goal": {"status": "active"}})

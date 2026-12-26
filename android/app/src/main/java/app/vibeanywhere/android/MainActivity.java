@@ -258,7 +258,10 @@ public final class MainActivity extends Activity {
         maybeAutoConnect();
         if (tunnel != null) {
             tunnel.foreground(null);
-            if (activePage != null && tunnel.isReady(activePage.ready)) requestConnectionNotification();
+            if (activePage != null && tunnel.isReady(activePage.ready)) {
+                if (activePage.web != null) resumeWorkspace(activePage, activePage.web, false);
+                requestConnectionNotification();
+            }
         }
         checkForUpdates(false);
         showUpdateOffer();

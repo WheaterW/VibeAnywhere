@@ -33,9 +33,9 @@ import java.util.concurrent.Executors;
 public final class TunnelService extends Service {
     static final String CHANNEL = "workspace-ssh";
     private static final int NOTIFICATION = 13;
-    private static final long NETWORK_SETTLE_MS = 750;
-    private static final long PROBE_RETRY_MS = 2000;
-    private static final long HEALTH_INTERVAL_MS = 60_000;
+    private static final long NETWORK_SETTLE_MS = 350;
+    private static final long PROBE_RETRY_MS = 450;
+    private static final long HEALTH_INTERVAL_MS = 35_000;
     private static final String ACTIVE_PROFILE = "active-ssh-profile";
     private static final String ACTIVE_PROFILES = "active-ssh-profiles";
     static final String STOP = "app.vibeanywhere.android.DISCONNECT";
@@ -395,7 +395,7 @@ public final class TunnelService extends Service {
                     session.status = Ui.text("SSH 已连接，等待工作台恢复…");
                     report(session);
                     scheduleVerification(session, 10_000);
-                } else if (++session.missedChecks >= 2) retryConnection(session, true);
+                } else if (!session.readyForUse || ++session.missedChecks >= 2) retryConnection(session, true);
                 else scheduleVerification(session, PROBE_RETRY_MS);
             });
         });

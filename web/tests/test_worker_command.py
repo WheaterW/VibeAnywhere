@@ -16,6 +16,20 @@ if HAS_AIOHTTP:
 
 @unittest.skipUnless(HAS_AIOHTTP, "requires server dependencies")
 class WorkerCommandTests(unittest.TestCase):
+    def test_agy_usage_uses_configured_command_without_a_model_prompt(self):
+        with tempfile.TemporaryDirectory() as home:
+            env = {"HOME": home, "PATH": os.environ["PATH"], "VIBE_ANYWHERE_AGY": "demo_agy"}
+            Path(home, ".bashrc").write_text(
+                "demo_agy() { [[ \"$*\" == 'usage --json' ]] || return 1\n"
+                "echo '{\"command\":{\"name\":\"usage\",\"data\":{\"groups\":[{\"name\":\"Gemini\","
+                "\"buckets\":[{\"window\":\"5h\",\"remaining_fraction\":0.5}]}]}}}'; }\n")
+            with patch.object(server, "STATE", Path(home)):
+                cmd = server.worker_command("agent-info", dict(kind="agy", id="", refresh=True))
+            out = subprocess.check_output(cmd, env=env, stdin=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, timeout=12)
+            data = json.loads(out.split("BRIDGE:")[-1])["result"]
+            self.assertTrue(data["live"])
+            self.assertEqual(data["windows"][0]["remaining"], 50)
+
     def test_standard_cli_names_and_explicit_overrides(self):
         with tempfile.TemporaryDirectory() as home:
             env = {"HOME": home, "PATH": os.environ["PATH"]}

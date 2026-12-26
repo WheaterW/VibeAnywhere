@@ -58,6 +58,64 @@ class AgentInfo(unittest.TestCase):
                          dict(type="assistant", message=dict(model="<synthetic>")))
         self.assertEqual(data, dict(kind="claude", id=self.sid, model="sonnet", windows=[]))
 
+    def test_agy_account_quota_only_on_usage_and_only_numeric_fields(self):
+        reply = dict(status="SUCCESS", command=dict(name="usage", data=dict(groups=[
+            dict(name="Gemini Models", private="not-for-client", buckets=[
+                dict(window="weekly", remaining_fraction=0, reset_time="2027-01-01T00:00:00Z"),
+                dict(window="5h", remaining_fraction=0.1234),
+                dict(window="invalid", remaining_fraction=True)]),
+            dict(name="Claude and GPT models", buckets=[dict(window="weekly", remaining_count=13)])])))
+        windows = worker.agy_limit_windows(reply)
+        self.assertEqual(len(windows), 3)
+        self.assertEqual(windows[0]["remaining"], 0)
+        self.assertEqual(windows[0]["reset"], 1798761600)
+        self.assertEqual(windows[1]["remaining"], 12.34)
+        self.assertEqual(windows[2]["count"], 13)
+        self.assertNotIn("not-for-client", str(windows))
+        with patch.object(worker, "agy_usage", return_value=windows) as usage:
+            worker.agent_session_info(dict(kind="agy", id=""))
+            usage.assert_not_called()
+            live = worker.agent_session_info(dict(kind="agy", id=self.sid, refresh=True))
+            self.assertTrue(live["live"])
+            self.assertEqual(live["windows"], windows)
+            usage.side_effect = TimeoutError()
+            self.assertFalse(worker.agent_session_info(dict(kind="agy", id=self.sid, refresh=True))["windows"])
+
+    def test_limit_id_and_closed_rpc(self):
+        with patch.object(worker, "codex_writer_daemon", return_value="unix:///tmp/example"), \
+                patch.object(worker, "codex_app_rpc") as rpc:
+            rpc.return_value = {"rateLimitsByLimitId": {
+                "other": {"primary": {"usedPercent": 1}},
+                "codex": {"secondary": {"usedPercent": 80, "window_duration_mins": 10080}}}}
+            data = self.info("codex", refresh=True)
+            self.assertTrue(data["live"])
+            self.assertEqual(data["windows"], [{"remaining": 20, "minutes": 10080, "reset": None}])
+            rpc.side_effect = EOFError()
+            data = self.info("codex", dict(type="event_msg", payload=dict(
+                type="token_count", rate_limits=dict(primary=dict(used_percent=25)))), refresh=True)
+            self.assertFalse(data.get("live"))
+            self.assertEqual(data["windows"][0]["remaining"], 75)
+
+    def test_live_only_skips_the_second_log_scan(self):
+        with patch.object(worker.conversation, "codex_log") as log, \
+                patch.object(worker, "codex_writer_daemon", return_value=None):
+            data = worker.agent_session_info(dict(kind="codex", id=self.sid, refresh=True, live_only=True))
+            self.assertEqual(data["windows"], [])
+            log.assert_not_called()
+
+    def test_history_reader_handles_snapshots_without_invoking_cli(self):
+        args = dict(kind="codex", id=self.sid, agent_info=True, refresh=True)
+        with patch.object(sys, "argv", ["worker.py", "history-stream"]), \
+                patch.object(worker, "read_stream") as stream, \
+                patch.object(worker, "agent_session_info") as info, patch.object(worker, "history") as history:
+            worker.main()
+            read, marker = stream.call_args.args
+            self.assertEqual(marker, "BRIDGE-HISTORY")
+            read(args)
+            info.assert_called_once_with(dict(kind="codex", id=self.sid))
+            read({"kind": "codex", "id": self.sid})
+            history.assert_called_once_with({"kind": "codex", "id": self.sid})
+
 
 @unittest.skipUnless(importlib.util.find_spec("aiohttp"), "needs aiohttp")
 class Delivery(unittest.IsolatedAsyncioTestCase):
