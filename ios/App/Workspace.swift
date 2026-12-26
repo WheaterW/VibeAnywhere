@@ -39,6 +39,7 @@ private final class PageHandler: NSObject, WKScriptMessageHandler {
     @ObservationIgnored private var generation = UUID()
     @ObservationIgnored private var active = false
     @ObservationIgnored private var closed = false
+    @ObservationIgnored private var tunnelMs = 0
     @ObservationIgnored private var began = Date()
     @ObservationIgnored private var work: Task<Void, Never>?
     @ObservationIgnored private var probe: Task<Void, Never>?
@@ -166,9 +167,11 @@ private final class PageHandler: NSObject, WKScriptMessageHandler {
                 if delay > 0 { try await Task.sleep(for: .seconds(delay)) }
                 guard active else { return }
                 began = Date()
+                let started = ProcessInfo.processInfo.systemUptime
                 let connection = try await WorkspaceTunnel.open(profile, identity: DeviceKey.workspace.load(),
                     jumpIdentity: profile.jump == nil ? nil : DeviceKey.jump.load())
                 guard generation == token else { connection.close(); return }
+                tunnelMs = Int((ProcessInfo.processInfo.systemUptime - started) * 1000)
                 tunnel = connection
                 connection.whenClosed { [weak owner = self] in
                     Task { @MainActor in owner?.failed(.connection, token: token) }
@@ -255,6 +258,7 @@ private final class PageHandler: NSObject, WKScriptMessageHandler {
         browser.allowsBackForwardNavigationGestures = false
         var url = URLComponents(url: connection.origin, resolvingAgainstBaseURL: false)!
         url.queryItems = [
+            .init(name: "tunnelMs", value: String(tunnelMs)),
             .init(name: "ios", value: "1"), .init(name: "nativeBrand", value: "1"),
             .init(name: "fileDownload", value: "1"), .init(name: "label", value: profile.label),
             .init(name: "hostKey", value: profile.id.uuidString),

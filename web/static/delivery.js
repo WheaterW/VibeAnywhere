@@ -3,7 +3,13 @@
 // Only composer messages use the receipt protocol. Shell input, interactive
 // commands and individual terminal keys stay on the byte stream.
 const Delivery = {
-  samples: [], connections: [], streams: [],
+  samples: [], connections: [], streams: [], startup: [], scroll: [],
+  ready() {
+    const ms = new URLSearchParams(location.search).get("tunnelMs");
+    const sample = {workspace: Math.round(performance.now())};
+    if (ms && /^\d{1,8}$/.test(ms)) sample.tunnel = +ms;
+    this.startup.push(sample);
+  },
   sample(list) {
     const timing = {};
     list.push(timing);
@@ -90,6 +96,16 @@ const Delivery = {
     if (!["received", "pasted", "written"].includes(stage)) return this.uncertain(view);
     if (pending.stage === "written" || (pending.stage === "pasted" && stage !== "written")) return;
     this.mark(pending, stage);
+    if (pending.timing && Number.isFinite(frame.elapsed) && !pending.waiting && stage !== "received") {
+      pending.timing[stage === "pasted" ? "serverPaste" : "serverEnter"] = frame.elapsed;
+    }
+    // A WebView can disappear after Enter reached the server but before the
+    // updated checkpoint. Only a matching server write can recover this fact.
+    if (stage === "written" && pending.waiting && !pending.committed &&
+        Number.isSafeInteger(frame.enteredAt) && frame.enteredAt > 0) {
+      pending.committed = frame.enteredAt;
+      this.reconcile(view, pending);
+    }
     pending.stage = stage;
     this.changed();
     if (stage === "pasted" && !pending.waiting && !pending.committed && view.socket === pending.socket) {
@@ -102,8 +118,23 @@ const Delivery = {
   connected(view) {
     const pending = view.submission;
     if (!pending?.waiting || pending.session.token !== pending.token) return;
-    if (pending.requestId) view.socket.send(JSON.stringify({type: "submit", phase: "check", id: pending.requestId}));
-    if (pending.committed) waitForSubmission(view, pending);
+    if (pending.requestId) {
+      try { view.socket.send(JSON.stringify({type: "submit", phase: "check", id: pending.requestId})); }
+      catch { return this.uncertain(view); }
+    }
+    if (pending.committed) this.reconcile(view, pending);
+  },
+  reconcile(view, pending) {
+    const socket = view.socket;
+    const delays = [1200, 3000, 8000];
+    clearTimeout(view.reconcileTimer);
+    const check = () => {
+      if (view.submission !== pending || view.socket !== socket || socket.readyState !== WebSocket.OPEN ||
+          pending.session.token !== pending.token || (pending.id && pending.session.id !== pending.id)) return;
+      waitForSubmission(view, pending);
+      if (view.submission === pending && delays.length) view.reconcileTimer = setTimeout(check, delays.shift());
+    };
+    check();
   },
   confirmed(view, pending, queued) {
     this.mark(pending, queued ? "queued" : "confirmed");
@@ -146,6 +177,8 @@ const Delivery = {
     }, 6000);
   },
 };
+window.workspaceStateEvents = true;
+window.workspaceStateChanged = () => window.dispatchEvent(new Event("workspace-state"));
 window.workspaceReceiptEvents = true;
 window.workspaceDeliveryStats = () => Delivery.samples.map(sample => ({...sample}));
 window.workspaceTimingStats = () => {
@@ -158,5 +191,5 @@ window.workspaceTimingStats = () => {
     }
     return result;
   }
-  return {connection: summary(Delivery.connections), submission: summary(Delivery.samples), stream: summary(Delivery.streams)};
+  return {startup: summary(Delivery.startup), scroll: summary(Delivery.scroll), connection: summary(Delivery.connections), submission: summary(Delivery.samples), stream: summary(Delivery.streams)};
 };

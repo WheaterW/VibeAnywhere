@@ -160,6 +160,7 @@ final class WorkspaceConnection implements AutoCloseable {
         final String cookieName;
         final Route route;
         final long expiresAt;
+        long tunnelMs = -1;
         Ready(int port, String cookie, String cookieName, Route route) {
             this.port = port;
             this.origin = "http://127.0.0.1:" + port;
@@ -189,8 +190,10 @@ final class WorkspaceConnection implements AutoCloseable {
     }
 
     Ready start(DeviceKey key, int port) throws Exception {
+        long started = System.nanoTime();
         authenticate(key);
         Ready ready = openWorkspace(port, initialCookieName);
+        ready.tunnelMs = (System.nanoTime() - started) / 1_000_000L;
         clock.scheduleWithFixedDelay(() -> {
             if (!transportConnected()) signalLost();
         }, 5, 5, TimeUnit.SECONDS);

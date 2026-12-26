@@ -6,6 +6,9 @@
 
 macOS build 62 · Windows x64 build 7 · Android build 40 · iOS and iPadOS build 6 · Linux service `0.2.1-beta.1`
 
+- Restore the last visible message and its offset after a workspace reload. Limit cached history in inactive tabs and checkpoint changes to iOS tabs and drafts using explicit events.
+- Recover the server's Enter timestamp when the workspace closes during a send. Recheck the original request and session without typing again.
+- Add local timing summaries for tunnel setup, workspace startup, server writes and scroll handling. About on iOS shows the full client version and build number.
 - Closing a model or usage panel also dismisses its recognized CLI menus. Manual terminal sessions and unrelated approval prompts keep their state.
 - Chat handles Codex follow-up questions and Claude Code question pages. Recall queued Claude Code messages for editing when the CLI offers it.
 - Show readable Codex question replies and automation placeholders in chat. Keep raw output in Terminal.

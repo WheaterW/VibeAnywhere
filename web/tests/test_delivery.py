@@ -92,6 +92,7 @@ class Delivery(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.frame("enter"), "written")
         self.assertEqual(await self.frame("enter"), "duplicate")
         self.assertEqual(await self.frame("check", owner=object()), "written")
+        self.assertGreater(self.socket.send_json.call_args.args[0]["enteredAt"], 0)
         self.assertEqual(await self.frame("check", token="different"), "unknown")
         self.assertEqual(await self.frame("paste", "b"), "pasted")
         self.assertEqual(await self.frame("enter", "b"), "written")

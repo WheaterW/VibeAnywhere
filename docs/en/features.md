@@ -95,6 +95,8 @@ If you already have a wrapper, enter its name and choose **Use server environmen
 
 Development builds also distinguish server receipt, paste and Enter for ordinary messages. The workspace checks terminal echoes or history before marking them queued or submitted. The service retains request IDs per session in memory for up to 15 minutes. Reconnecting only checks status. Check for text already in the CLI input before pasting again.
 
+The test build restores drafts and reading positions by host, agent and session after a workspace reload. It verifies the message ID before restoring a position in a transcript that may have changed. iOS saves checkpoints when tabs, drafts, receipts or reading positions change. Drafts stay on the original device.
+
 ## Files and reports
 
 - Open absolute or relative paths in the file panel. Check **Default file host** and the path before opening a cross-host link.

@@ -701,3 +701,36 @@ test("automation display payloads remain inert, preserve code, and never flash p
   assert.equal(render("genui {}",false),"genui {}");
   assert.equal(render(marker.replace("display_automation","literal"),false),marker.replace("display_automation","literal"));
 });
+
+test("reading checkpoints contain only a verified message position and tolerate rewritten history", async () => {
+  const {Conversation: c} = setup();
+  const session = c.session = {host:"local",kind:"claude",id:"chat"};
+  const page = {id:"chat", offset:90, end:91, total:200, messages:[{id:"m",text:"private"}]};
+  const reading = {page,scroll:{message:"m",offset:-36,latest:false}};
+  const bookmark = c.bookmark(session, reading);
+  assert.equal(bookmark.index, 90);
+  assert.equal(JSON.stringify(bookmark).includes("private"), false);
+  assert.equal(c.bookmark({...session,id:"other"}, reading), undefined);
+  let fallback = 0;
+  c.render = c.readCodexTail = c.updatePagingControls = () => {};
+  c.readLatest = () => fallback++;
+  c.fetch = async () => page;
+  await c.resumeReading(session, bookmark);
+  assert.equal(c.savedScroll.offset,-36);
+  assert.equal(c.savedScroll.message,"m");
+  c.fetch = async () => ({...page, messages:[{id:"rewritten"}]});
+  await c.resumeReading(session, bookmark);
+  assert.equal(fallback,1);
+});
+
+test("history cache bounds inactive pages and keeps its most recent range", () => {
+  const {Conversation:c} = setup();
+  const session = {host:"local",kind:"claude",id:"chat"};
+  for (let offset = 0; offset < 1024; offset += 64) {
+    c.rememberPage(session,{id:"chat",offset,end:offset+64,total:1024,
+      messages:Array.from({length:64},(_,i) => ({id:String(offset+i)}))});
+  }
+  assert.equal(c.historyCache(session).entries.size,384);
+  assert.equal(c.cachedHistory(session,{after:0}),null);
+  assert.equal(c.cachedHistory(session).messages.at(-1).id,"1023");
+});

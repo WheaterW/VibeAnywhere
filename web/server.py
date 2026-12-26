@@ -1397,7 +1397,8 @@ async def submit_frame(socket, fd, token, owner, msg):
 
     async def ack(stage):
         await socket.send_json({"type": "receipt", "id": ident, "stage": stage,
-                                "elapsed": round((time.monotonic() - now) * 1000)})
+                                "elapsed": round((time.monotonic() - now) * 1000),
+                                **({"enteredAt": item["enteredAt"]} if stage == "written" else {})})
 
     phase = msg.get("phase")
     if phase == "check":
@@ -1423,6 +1424,7 @@ async def submit_frame(socket, fd, token, owner, msg):
         if not item or item["owner"] is not owner or item["stage"] != "pasted" or now - item["start"] >= 12:
             return await ack("duplicate" if item else "unknown")
         item["stage"] = "entering"
+        item["enteredAt"] = int(time.time() * 1000)
         data, final = b"\r", "written"
     else:
         return

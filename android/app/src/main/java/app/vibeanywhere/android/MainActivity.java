@@ -2006,6 +2006,7 @@ public final class MainActivity extends Activity {
         WorkspaceConnection.Ready ready = page.ready;
         if (ready == null || page.web == null) return;
         Uri.Builder url = Uri.parse(ready.origin + "/").buildUpon()
+                .appendQueryParameter("tunnelMs", Long.toString(ready.tunnelMs))
                 .appendQueryParameter("android", "1").appendQueryParameter("nativeBrand", "1")
                 .appendQueryParameter("uiLang", Ui.choice)
                 .appendQueryParameter("systemLang", Ui.system)

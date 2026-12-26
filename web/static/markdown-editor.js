@@ -23,6 +23,7 @@ const MarkdownEditor = {
       this.scrollPreview(line);
     });
     source.addEventListener("input", () => {
+      window.workspaceStateChanged?.();
       const editor = this.session;
       if (!editor) return;
       this.buttons();

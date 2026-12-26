@@ -111,3 +111,16 @@ test("receipt events checkpoint background tabs without polling DOM labels", asy
   timers.get(300)();
   assert.equal(sent.at(-1).name, "workspaceCheckpoint");
 });
+
+test("current workspaces checkpoint tabs, reading position and drafts without DOM observation", async () => {
+  const {sandbox, handlers, timers, callbacks, sent, window} = fixture();
+  window.workspaceReceiptEvents = window.workspaceStateEvents = true;
+  await sandbox.installAnywhere({});
+  assert.deepEqual(Object.keys(callbacks), []);
+  sent.length = 0;
+  handlers["workspace-state"]();
+  handlers["workspace-receipt"]();
+  timers.get(300)();
+  assert.equal(sent.length,1);
+  assert.equal(sent[0].name,"workspaceCheckpoint");
+});

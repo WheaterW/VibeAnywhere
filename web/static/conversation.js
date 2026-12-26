@@ -605,9 +605,15 @@ const Conversation = {
       this.renderAnchors();
     });
     $("chat-scroll").addEventListener("scroll", () => {
+      const sample = Delivery.sample(Delivery.scroll);
       const previous = this.scrollPosition;
       this.syncScroll();
-      if (this.scrollPosition !== previous) this.loadAtEdge(Math.sign(this.scrollPosition - previous));
+      if (this.scrollPosition !== previous) {
+        this.loadAtEdge(Math.sign(this.scrollPosition - previous));
+        clearTimeout(this.readTimer);
+        this.readTimer = setTimeout(() => window.workspaceStateChanged?.(), 180);
+      }
+      Delivery.mark(sample, "handler");
     }, {passive: true});
     const track = $("chat-scrollbar");
     track.addEventListener("pointerdown", (event) => {
@@ -644,7 +650,7 @@ const Conversation = {
     }, 1550);
   },
 
-  open(session, anchor = null, reading = null) {
+  open(session, anchor = null, reading = null, bookmark = null) {
     this.clearLiveReply(false);
     clearTimeout(this.liveRenderTimer);
     this.liveRenderTimer = null;
@@ -673,11 +679,13 @@ const Conversation = {
     this.loaded = Boolean(this.page);
     this.loadError = null;
     this.initialAnchor = anchor;
+    this.pendingBookmark = !anchor && session?.id && bookmark?.key === this.cacheKey(session) ? bookmark : null;
     this.polling = false;
     this.navigating = false;
     if ($("anchor-dialog").open) $("anchor-dialog").close();
     this.render({bottom: !saved});
     if (session && (session.id || session.token)) {
+      if (this.pendingBookmark) return void this.resumeReading(session, bookmark);
       void this.readCodexTail();
       if (anchor) this.readLatest().then(() => {
         if (this.session === session && this.initialAnchor === anchor &&
@@ -687,12 +695,65 @@ const Conversation = {
     }
   },
 
+  // A checkpoint contains a stable message ID and an offset, never the transcript.
+  bookmark(session = this.session, reading = null) {
+    if (!session?.id) return;
+    if (session === this.session && !reading) {
+      if (this.pendingBookmark) return this.pendingBookmark;
+      const saved = this.savedScroll;
+      this.saveScroll();
+      reading = {page: this.page, scroll: this.savedScroll};
+      this.savedScroll = saved;
+    }
+    const page = reading?.page, position = reading?.scroll;
+    const id = position?.message || position?.group;
+    if (!id || position.latest || page?.id !== session.id || page.pending_full) return;
+    const at = page.messages.findIndex(entry => entry.id === id);
+    if (at < 0) return;
+    return {key: this.cacheKey(session), index: page.offset + at, id, group: !!position.group, offset: position.offset};
+  },
+
+  async resumeReading(session, bookmark) {
+    const request = ++this.request;
+    this.setNavigating(true);
+    let restored = false;
+    try {
+      if (!Number.isSafeInteger(bookmark.index) || bookmark.index < 0 || !Number.isFinite(bookmark.offset)) return;
+      const after = Math.max(0, bookmark.index - 12);
+      const history = await this.fetch({after, complete: 1}, request);
+      if (!history || history.id !== session.id || history.pending_full ||
+          history.messages[bookmark.index - history.offset]?.id !== bookmark.id) return;
+      this.rememberPage(session, history);
+      this.page = history;
+      this.loaded = this.anchored = true;
+      this.savedScroll = {latest: false, top: 0, offset: bookmark.offset,
+        [bookmark.group ? "group" : "message"]: bookmark.id};
+      this.render();
+      restored = true;
+    } catch {
+      // The history may have been rewritten or removed.
+    } finally {
+      if (this.session === session && this.request === request) {
+        this.pendingBookmark = null;
+        this.setNavigating(false);
+        if (!restored) void this.readLatest(true);
+        void this.readCodexTail();
+      }
+    }
+  },
+
   saveScroll() {
     const scroll = $("chat-scroll");
     if (!this.page || !scroll.clientHeight) return;
     const edge = scroll.getBoundingClientRect().top;
-    const first = Array.from($("chat-messages").children).find((node) =>
-      (node.dataset.message || node.dataset.group) && node.getBoundingClientRect().bottom > edge);
+    const children = $("chat-messages").children;
+    let lo = 0, hi = children.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (children[mid].getBoundingClientRect().bottom <= edge) lo = mid + 1;
+      else hi = mid;
+    }
+    const first = children[lo];
     this.savedScroll = {latest: this.page.end === this.page.total && this.nearBottom(),
       top: scroll.scrollTop, message: first?.dataset.message, group: first?.dataset.group,
       offset: first ? first.getBoundingClientRect().top - edge : 0};
@@ -945,7 +1006,12 @@ const Conversation = {
     if (changed) cached.entries.clear();
     const {messages, offset, end, ...header} = page;
     cached.header = header;
-    messages.forEach((entry, i) => cached.entries.set(offset + i, entry));
+    messages.forEach((entry, i) => {
+      cached.entries.delete(offset + i);
+      cached.entries.set(offset + i, entry);
+    });
+    // Keep the active transcript intact. Older ranges can be fetched on demand.
+    while (cached.entries.size > HISTORY_BATCH * 6) cached.entries.delete(cached.entries.keys().next().value);
     this.cache.set(key, cached);
     while (this.cache.size > 8) this.cache.delete(this.cache.keys().next().value);
     return Boolean(changed);
@@ -1352,6 +1418,7 @@ const Conversation = {
   async latest() {
     void this.readCodexTail();
     if (this.navigating) {
+      this.pendingBookmark = null;
       this.request++;
       this.paging = null;
       this.setNavigating(false);

@@ -6,11 +6,11 @@ Starting from v0.2.0, we want people to handle everyday tasks in chat, then impr
 
 Keep the native clients and shared web workspace. Native code on macOS and Windows continues to manage windows, SSH and OS integration. All clients share chat rendering, Markdown, math, diagrams and the xterm.js terminal. The Linux service adapts each agent to a common set of capabilities and states.
 
-## v0.2.x starts with controls in chat
+## P0 · v0.2.x starts with controls in chat
 
 The development branch includes [chat controls](../../web/static/agent-controls.js), [message receipts](../../web/static/delivery.js) and live rich text. Local replay covers recorded Codex menus and a synthetic reply. Live Claude Code and AGY menus, network changes and device handoffs still need validation.
 
-Run `workspaceTimingStats()` in the workspace console for median and P95 milliseconds over the last 100 samples. Connection timing starts at WebSocket creation, submission timing at send, and stream rendering covers detection of new text through DOM update. Samples stay in page memory. SSH handshake and model generation are outside these measurements.
+Run `workspaceTimingStats()` in the workspace console to see median and P95 milliseconds for up to 100 recent samples per category. Native clients measure SSH tunnel setup through workspace authentication. Workspace timing begins at navigation, terminal timing at WebSocket creation and submission timing at send. The server measures paste and Enter separately. Stream rendering covers text detection through DOM update. Scroll timing covers the event handler only. Each phase uses its own monotonic clock. Samples stay in page memory.
 
 **Proposed chat toolbar** (illustrative values)
 
@@ -31,7 +31,9 @@ Prefer structured interfaces that can inspect the active session. Use the [Codex
 
 Test all three agents while idle, running, awaiting approval and recovering from disconnection. Where direct controls are supported, complete queries and changes without leaving chat. Use the [two-host fixture](../examples/workspaces.json) with identical session IDs and discard late results after a host or account switch. Test both languages and narrow screens. Canceling, timing out or tapping twice must produce no extra messages.
 
-## Reliability work alongside v0.2.x
+## P1 · Reliability work alongside v0.2.x
+
+Local test build `0.2.1-beta.1` includes P1 receipt reconciliation, per-session reading positions, iOS state events and stage timings. Automated checks cover identical submissions, lost receipts, switching connections and page reloads in four layouts. Network changes and handoff between physical devices still need validation.
 
 - [ ] **Locate delays.** Record SSH setup, workspace readiness, Send, server receipt, terminal write, CLI confirmation and the first visible running indicator. Compare median and P95 by stage. Calculate intervals on a common clock and exclude message bodies, keys and tokens from diagnostics.
 - [ ] **Improve receipts.** Give each intentional send a distinct ID. Deduplicate by ID within an account and session on the server. Distinguish pending, received by server, queued by agent, submitted, running and unknown. Require evidence for each transition. On reconnect, check receipts first. Preserve uncertain drafts without replaying them. Test identical consecutive messages, lost receipts and switching devices during submission.

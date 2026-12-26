@@ -44,7 +44,12 @@ struct SettingsPanel: View {
 }
 
 private struct AboutPanel: View {
-    static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+    static let version: String = {
+        let info = Bundle.main.infoDictionary ?? [:]
+        let name = info["VibeClientVersion"] as? String ?? info["CFBundleShortVersionString"] as? String ?? ""
+        guard let build = info["CFBundleVersion"] as? String else { return name }
+        return "\(name) (\(build))"
+    }()
     static let author = URL(string: "https://github.com/WheaterW")!
     static let project = author.appendingPathComponent("VibeAnywhere")
 

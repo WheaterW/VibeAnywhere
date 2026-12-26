@@ -115,10 +115,12 @@ internal sealed partial class Workspace : TabPage {
         else if(Demo)Script("window.workspaceReady.then(()=>{if(!state.current&&state.catalog?.sessions.length)openTerminal(state.catalog.sessions[0],'local',false)})");
         FlushFiles();Owner.Broadcast();
     }
+    long tunnelMs = -1;
     string PageUrl() {
         var pref=Owner.Pref;
         string query="/?windows=1&nativeBrand=1&fileDownload=1&filePopout=1&label="+Uri.EscapeDataString(Text)+"&hostKey="+Uri.EscapeDataString(Name)+
             "&uiLang="+pref.Language+"&systemLang="+System.Globalization.CultureInfo.CurrentUICulture.Name;
+        if(tunnelMs>=0){query+="&tunnelMs="+tunnelMs;tunnelMs=-1;}
         if(!String.IsNullOrEmpty(saved.Path))query+="&path="+Uri.EscapeDataString(saved.Path);
         var choices=pref.Hosts.Select(h=>new{key=h.Key,label=h.Value.Host}).Take(60);
         query+="&hostChoices="+Uri.EscapeDataString(Json(choices));
@@ -139,7 +141,9 @@ internal sealed partial class Workspace : TabPage {
                 if(resolved==null||interactive)resolved=sshPath==null?await Remote.Prepare(this,Target,lifetime.Token,interactive,review):Target;
                 if(closed)return;
                 tunnel=new Tunnel(sshPath);
+                var started=System.Diagnostics.Stopwatch.StartNew();
                 login=await tunnel.Open(resolved,port);
+                tunnelMs=started.ElapsedMilliseconds;
                 version=login.version;
             }else version=Remote.Release;
             if(closed)return;

@@ -215,6 +215,7 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
     private var recovery = Recovery()
     private var check: Task<Void, Never>?
     private var lastVerified: Date?
+    private var lastTunnelMs: Int?
     private var tunnelRebuilds = 0
     private var pageReloads = 0
     private var pageLoaded = false
@@ -822,6 +823,7 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         updateConnectionStatus(L("正在建立 SSH 隧道 · %@", host))
         connectButton.title = L("断开")
         do {
+            let started = ProcessInfo.processInfo.systemUptime
             let attempt = try SSHTunnel(host: host, port: port)
             tunnel = attempt
             attempt.onReady = { [weak self, weak attempt] cookie in
@@ -837,6 +839,7 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
                         self.app?.preferences.rememberEndpoint(port, for: host, version: version)
                     }
                     if cachedBundle != nil { self.finishStartup() }
+                    self.lastTunnelMs = Int((ProcessInfo.processInfo.systemUptime - started) * 1000)
                     self.loadedTunnel = attempt
                     self.openWorkspace(attempt.origin, cookie: cookie)
                 }
@@ -1068,6 +1071,10 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         }
         if let hosts = app?.hostChoicesJSON {
             query.append(URLQueryItem(name: "hostChoices", value: hosts))
+        }
+        if let lastTunnelMs {
+            query.append(URLQueryItem(name: "tunnelMs", value: String(lastTunnelMs)))
+            self.lastTunnelMs = nil
         }
         query.append(URLQueryItem(name: "uiLang", value: AppLanguage.choice))
         query.append(URLQueryItem(name: "systemLang", value: AppLanguage.system))

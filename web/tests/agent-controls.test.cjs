@@ -187,3 +187,23 @@ test("only observed model and effort changes update non-Codex labels", () => {
   assert.equal(view.agentModel, "Sonnet");
   assert.equal(agentFooter(["Model: Gemini · Effort: High"], "agy"), "Gemini · High");
 });
+
+test("restored pre-Enter snapshot can reconcile a server write without sending another key", () => {
+  const {start, sent, view, delivery, env, timers} = setup();
+  start();
+  const pending = view.submission;
+  let checked = 0;
+  env.waitForSubmission = () => checked++;
+  delivery.uncertain(view);
+  view.socket = {...view.socket};
+  delivery.connected(view);
+  delivery.receive(view, JSON.stringify({type:"receipt",id:pending.requestId,stage:"written",enteredAt:42}));
+  assert.equal(pending.committed,42);
+  assert.equal(checked,1);
+  timers.get(1200)();
+  assert.equal(checked,2);
+  view.submission = null;
+  timers.get(3000)();
+  assert.equal(checked,2);
+  assert.deepEqual(sent.map(f=>f.phase),["paste","check"]);
+});

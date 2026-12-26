@@ -1628,6 +1628,7 @@ function reportTabs() {
     pinned: pinnedTabs.length > 0, pinnedCount: pinnedTabs.length, tabs: tabSummaries()});
   if (message === lastTabReport) return;
   lastTabReport = message;
+  window.workspaceStateChanged?.();
   sendNativeTabs(message);
 }
 
@@ -1791,6 +1792,14 @@ function activateSession(session, anchor = null, {show = true} = {}) {
   const previous = state.current;
   if (previous && session !== previous && Conversation.session === previous) {
     activeView.reading = Conversation.readingState();
+    if (Conversation.pendingBookmark) activeView.bookmark = Conversation.pendingBookmark;
+    if (activeView.reading?.page?.messages?.length > 3 * HISTORY_BATCH) {
+      const mark = Conversation.bookmark(previous, activeView.reading);
+      if (mark || activeView.reading.scroll?.latest) {
+        activeView.bookmark = mark;
+        activeView.reading = null;
+      }
+    }
   }
   $("workspace").classList.toggle("show-terminal", show);
   $("terminal-view").hidden = false;
@@ -1816,7 +1825,8 @@ function activateSession(session, anchor = null, {show = true} = {}) {
     $("codex-update").hidden = !(view.codexUpdate && session.attached);
     terminalStatus(view.status, view.online);
     displayMode(view.mode, false);
-    Conversation.open(session.kind === "shell" ? null : session, anchor, view.reading);
+    Conversation.open(session.kind === "shell" ? null : session, anchor, view.reading, view.bookmark);
+    view.bookmark = null;
     view.reading = null;
     if (view.sendNotice) {
       notice(view.sendNotice, true);
@@ -2105,6 +2115,8 @@ window.workspaceSnapshot = (limit) => {
     tabs: Array.from(openSessions, ([session, view]) => ({
       session: {...session, exitRequest: undefined, opening: undefined},
       draft: session === state.current ? $("message").value : view.draft,
+      bookmark: session === Conversation.session ? Conversation.bookmark?.() :
+        view.bookmark || Conversation.bookmark?.(session, view.reading),
       receipt: pendingReceipt(view, session === state.current ? $("message").value : view.draft),
       mode: view.mode,
     })).filter(({session}) => session.id || session.token),
@@ -2141,12 +2153,15 @@ window.workspaceRestore = async (snapshot) => {
     }
   }
   if (state.hosts.includes(snapshot.host)) await selectHost(snapshot.host, snapshot);
-  for (const {session, draft, mode, receipt} of snapshot.tabs || []) {
+  for (const {session, draft, mode, receipt, bookmark} of snapshot.tabs || []) {
     if (!state.hosts.includes(session.host)) continue;
     const restored = openTerminal(session, session.host, session.attached);
     $("message").value = draft || "";
     const view = openSessions.get(restored);
     view.mode = mode || "chat";
+    if (bookmark && bookmark.key === JSON.stringify([restored.host, restored.kind, restored.id])) {
+      view.bookmark = bookmark;
+    }
     // Reconcile a pending Enter against history only. Never replay it on a fresh PTY.
     if ((receipt?.committed || receipt?.requestId) && (receipt.original || draft) && restored.attached && receipt.token === restored.token &&
         (!receipt.id || receipt.id === restored.id) && Array.isArray(receipt.known)) {
@@ -2161,6 +2176,11 @@ window.workspaceRestore = async (snapshot) => {
     $("message").value = snapshot.draft || "";
     resizeDraft();
     displayMode(snapshot.mode || "chat", false);
+    const current = openSessions.get(restored);
+    if (current?.bookmark && Conversation.session === restored) {
+      Conversation.open(restored, null, null, current.bookmark);
+      current.bookmark = null;
+    }
     if (restored) trackTerminalRecovery(restored, restoreStarted);
   }
   if (typeof displayClient !== "string" || (displayClient !== "mac" && displayClient !== "windows")) {
@@ -2441,6 +2461,7 @@ function disconnectSession(exited = false, session = state.current) {
 }
 
 function clearSubmission(view) {
+  clearTimeout(view.reconcileTimer);
   clearTimeout(view.draftTimer);
   clearTimeout(view.receiptTimer);
   view.submission = null;
@@ -3911,6 +3932,10 @@ $("input-lines").addEventListener("change", () => {
 
 function resizeDraft() {
   const draft = $("message");
+  if (activeView && activeView.draft !== draft.value) {
+    activeView.draft = draft.value;
+    window.workspaceStateChanged?.();
+  }
   if (!draft.offsetWidth) return;
   const css = getComputedStyle(draft);
   const padding = parseFloat(css.paddingTop) + parseFloat(css.paddingBottom);
@@ -4000,6 +4025,7 @@ window.workspaceReady = api("/api/status").then((response) => {
   if (FilePreview.detached) return FilePreview.startDetached(response.authenticated);
   return response.authenticated ? workspace(response) : loginView();
 }).then(() => {
+  if (!$("workspace").hidden && !FilePreview.detached) Delivery.ready();
   if (typeof displayClient === "string" && (displayClient === "mac" || displayClient === "windows")) window.workspaceSeedSharedLayout?.();
 }).catch((error) => {
   if (FilePreview.detached) return FilePreview.startDetached(false);

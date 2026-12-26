@@ -30,11 +30,16 @@ async function installAnywhere(previous) {
   // Includes background sessions and phases with an unchanged visible label.
   if (window.workspaceReceiptEvents) window.addEventListener("workspace-receipt", soon);
   else if (status) new MutationObserver(() => { save(); watchSubmissions(); }).observe(status, {childList: true, characterData: true, subtree: true});
-  const tabs = document.getElementById("session-tabs");
-  if (tabs) new MutationObserver(soon).observe(tabs, {childList: true, subtree: true, attributes: true,
-    attributeFilter: ["aria-pressed", "data-connection"]});
-  document.addEventListener("input", soon, true);
-  document.addEventListener("click", soon, true);
+  if (window.workspaceStateEvents) {
+    window.addEventListener("workspace-state", soon);
+  } else {
+    // Older workspaces have no explicit tab or draft events.
+    const tabs = document.getElementById("session-tabs");
+    if (tabs) new MutationObserver(soon).observe(tabs, {childList: true, subtree: true, attributes: true,
+      attributeFilter: ["aria-pressed", "data-connection"]});
+    document.addEventListener("input", soon, true);
+    document.addEventListener("click", soon, true);
+  }
   document.addEventListener("visibilitychange", save);
   window.addEventListener("pagehide", save);
   window.addEventListener("resize", () => requestAnimationFrame(() => {
@@ -43,7 +48,7 @@ async function installAnywhere(previous) {
   }));
   // Recheck pending receipts once the restored socket is open, including background tabs.
   // Never simulate Enter or paste on reconnect.
-  if (typeof openSessions !== "undefined" && typeof waitForSubmission === "function") {
+  if (!window.workspaceStateEvents && typeof openSessions !== "undefined" && typeof waitForSubmission === "function") {
     for (const view of openSessions.values()) {
       const pending = view.submission;
       if (!pending?.waiting || !pending.committed) continue;
@@ -110,6 +115,6 @@ async function installAnywhere(previous) {
   }
   document.getElementById("file-popout")?.setAttribute("hidden", "");
   save();
-  watchSubmissions();
+  if (!window.workspaceReceiptEvents) watchSubmissions();
   return true;
 }

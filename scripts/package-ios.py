@@ -120,6 +120,11 @@ def package(derived, scratch):
     stage = scratch / "artifacts"
     stage.mkdir()
     copy = shutil.copytree(app, scratch / APP, symlinks=True)
+    # Keep Apple's numeric marketing version and show the exact beta in About.
+    plist = copy / "Info.plist"
+    info = plistlib.loads(plist.read_bytes())
+    info["VibeClientVersion"] = tag.removeprefix("ios-v")
+    plist.write_bytes(plistlib.dumps(info, fmt=plistlib.FMT_BINARY))
     licenses(derived, copy, packages)
     ipa = stage / f"vibe-anywhere-{tag.replace('ios-v', 'ios-')}-unsigned.ipa"
     write_ipa(copy, ipa)
