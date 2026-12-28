@@ -77,11 +77,11 @@ private final class Bytes: ChannelDuplexHandler {
     }
 }
 
-private final class Ticket: ChannelInboundHandler {
+private final class CommandReply: ChannelInboundHandler {
     typealias InboundIn = ByteBuffer
     private var data = Data()
-    let result: EventLoopPromise<WorkspaceLogin>
-    init(_ result: EventLoopPromise<WorkspaceLogin>) { self.result = result }
+    let result: EventLoopPromise<Data>
+    init(_ result: EventLoopPromise<Data>) { self.result = result }
     func channelRead(context: ChannelHandlerContext, data: NIOAny) {
         self.data.append(contentsOf: unwrapInboundIn(data).readableBytesView)
         if self.data.count > 8192 {
@@ -94,7 +94,7 @@ private final class Ticket: ChannelInboundHandler {
         context.close(promise: nil)
     }
     func channelInactive(context: ChannelHandlerContext) {
-        result.completeWith(Result { try WorkspaceLogin(String(decoding: data, as: UTF8.self)) })
+        result.succeed(data)
         context.fireChannelInactive()
     }
 }
@@ -207,6 +207,79 @@ public final class WorkspaceTunnel: Sendable {
         return URLSession(configuration: config, delegate: NoRedirect(), delegateQueue: nil)
     }
 
+    private static func request(_ target: Channel, _ command: String, upload: Data? = nil,
+                                seconds: Int64 = 15) async throws -> Data {
+        let loop = target.eventLoop
+        let result = loop.makePromise(of: Data.self)
+        let timeout = loop.scheduleTask(in: .seconds(seconds)) { result.fail(ClientIssue.connection) }
+        defer { timeout.cancel() }
+        child(target) { channel in
+            try channel.pipeline.syncOperations.addHandler(Bytes(command: command))
+            try channel.pipeline.syncOperations.addHandler(CommandReply(result))
+        }.whenComplete { opened in
+            switch opened {
+            case .failure(let error): result.fail(error)
+            case .success(let channel):
+                result.futureResult.whenComplete { _ in channel.close(promise: nil) }
+                if let upload {
+                    var buffer = channel.allocator.buffer(capacity: upload.count)
+                    buffer.writeBytes(upload)
+                    channel.writeAndFlush(buffer).cascadeFailure(to: result)
+                }
+            }
+        }
+        return try await result.futureResult.get()
+    }
+
+    public struct ServiceInfo: Decodable, Sendable {
+        public let current: String
+        public let previous: String
+        fileprivate let token: String
+        fileprivate var legacy = false
+        private enum CodingKeys: String, CodingKey { case current, previous, token }
+
+        public func needsDesktop(for target: String) -> Bool {
+            legacy && current.hasPrefix("0.2.") && target.contains("-rc.")
+        }
+
+        public func canUpgrade(to target: String) -> Bool {
+            guard !needsDesktop(for: target), let installed = Self.order(current),
+                  let next = Self.order(target) else { return false }
+            return installed.lexicographicallyPrecedes(next)
+        }
+
+        private static func order(_ version: String) -> [Int]? {
+            guard version.range(of: #"\A[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}(-(?:beta|rc)\.[1-9][0-9]{0,8})?\z"#,
+                                options: .regularExpression) != nil else { return nil }
+            let parts = version.split(separator: "-")
+            let core = parts[0].split(separator: ".").compactMap { Int($0) }
+            guard parts.count > 1 else { return core + [2, 0] }
+            let suffix = parts[1].split(separator: ".")
+            guard let number = Int(suffix[1]) else { return nil }
+            return core + [suffix[0] == "beta" ? 0 : 1, number]
+        }
+    }
+
+    public func serviceInfo() async throws -> ServiceInfo {
+        let command = "vibe-anywhere-workspace-info"
+        var data = try await Self.request(target, command)
+        // The old forced command closes with no stdout for an unsupported query.
+        let legacy = data.isEmpty
+        if legacy { data = try await Self.request(target, command + ":0.0.0") }
+        var info = try JSONDecoder().decode(ServiceInfo.self, from: data)
+        info.legacy = legacy
+        return info
+    }
+
+    public func changeService(_ info: ServiceInfo, version: String, archive: Data?) async throws {
+        let action = archive == nil ? "rollback" : "upgrade"
+        let command = "vibe-anywhere-workspace-\(action):\(version):\(info.token)"
+        let reply = try await Self.request(target, command, upload: archive, seconds: 300)
+        guard try JSONDecoder().decode([String: Bool].self, from: reply)["ok"] == true else {
+            throw ClientIssue.unavailable
+        }
+    }
+
     public func check(timeout: TimeInterval = 6) async throws {
         guard target.isActive, listener.isActive else { throw ClientIssue.connection }
         guard login.expiration.timeIntervalSinceNow > 120 else { throw ClientIssue.expired }
@@ -264,14 +337,8 @@ public final class WorkspaceTunnel: Sendable {
                     } catch { inner.fail(error); throw error }
                 } else { target = root }
                 try Task.checkCancellation()
-                let result = loop.makePromise(of: WorkspaceLogin.self)
-                do {
-                    _ = try await child(target) { channel in
-                        try channel.pipeline.syncOperations.addHandler(Bytes(command: "vibe-anywhere-open"))
-                        try channel.pipeline.syncOperations.addHandler(Ticket(result))
-                    }.get()
-                } catch { result.fail(error); throw error }
-                let login = try await result.futureResult.get()
+                let ticket = try await request(target, "vibe-anywhere-open")
+                let login = try WorkspaceLogin(String(decoding: ticket, as: UTF8.self))
                 let forwarding = ForwardTarget(target)
                 let listener = try await listen(forwarding).get()
                 guard let port = listener.localAddress?.port else {

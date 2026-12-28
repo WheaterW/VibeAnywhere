@@ -13,6 +13,13 @@ bash qr-library.sh "$scratch"
 mkdir -p "$scratch/classes" "$scratch/dex" "$scratch/assets" "$scratch/generated" "$signing_dir" dist
 
 install -m 644 ../packaging/update.json "$scratch/assets/"
+# Only the release builder has the offline key. Ordinary source builds use GitHub.
+if [[ -n ${VIBE_ANDROID_WORKSPACE_KEY:-} ]]; then
+    : "${VIBE_REMOTE_OUTPUT:?Provide the verified remote build directory}"
+    (cd "$VIBE_REMOTE_OUTPUT" && shasum -a 256 -c SHA256SUMS)
+    "${VIBE_BUILD_PYTHON:-python3}" ../scripts/sign-update.py "$scratch/assets" \
+        --workspace-from "$VIBE_REMOTE_OUTPUT" --key "$VIBE_ANDROID_WORKSPACE_KEY"
+fi
 install -m 644 ../LICENSE ../NOTICE ../THIRD-PARTY-NOTICES.md "$scratch/assets/"
 "$tool/aapt2" compile --dir app/src/main/res -o "$scratch/resources.zip"
 "$tool/aapt2" link -I "$platform" --manifest app/src/main/AndroidManifest.xml \

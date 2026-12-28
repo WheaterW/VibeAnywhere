@@ -20,12 +20,16 @@ Start a task or resume an existing session directly from your phone, tablet, or 
 
 Choose your platform on [GitHub Releases](https://github.com/WheaterW/VibeAnywhere/releases). iPhone and iPad share one IPA that you sign locally. Use the matching Linux workspace for all four clients.
 
+**[Download 0.3.0](https://github.com/WheaterW/VibeAnywhere/releases/tag/v0.3.0)**　Choose a light or dark workspace and six accents, manage Codex goals in chat, and download or organize folders. See the [changelog](CHANGELOG.md) and [test checklist](docs/en/release-checklist.md).
+
+**Device testing**　Tested on macOS and Android devices. Windows and iOS / iPadOS have not yet been tested on physical devices. [Report any issues on GitHub](https://github.com/WheaterW/VibeAnywhere/issues).
+
 | Platform | Status | Start here |
 | --- | --- | --- |
-| macOS 14+ · Apple Silicon / Intel | 0.2.0 | [Install the universal ZIP and connect](docs/en/quickstart.md#macos) |
-| Android 9+ | 0.2.0 | [Pair by QR code or connect manually](docs/en/quickstart.md#android) |
-| iOS / iPadOS 17+ | 0.2.0 | [Download, sign and install the IPA](ios/README.en.md#ipa) |
-| Windows 10/11 x64 | 0.2.0 | [Download ZIP](https://github.com/WheaterW/VibeAnywhere/releases/download/v0.2.0/vibe-anywhere-0.2.0-windows-x64.zip) · [Install and connect](windows/README.en.md) |
+| macOS 14+ · Apple Silicon / Intel | 0.3.0 | [Install the universal ZIP and connect](docs/en/quickstart.md#macos) |
+| Android 9+ | 0.3.0 | [Pair by QR code or connect manually](docs/en/quickstart.md#android) |
+| iOS / iPadOS 17+ | 0.3.0 | [Download, sign and install the IPA](ios/README.en.md#ipa) |
+| Windows 10/11 x64 | 0.3.0 | [Download ZIP](https://github.com/WheaterW/VibeAnywhere/releases/download/v0.3.0/vibe-anywhere-0.3.0-windows-x64.zip) · [Install and connect](windows/README.en.md) |
 
 The Mac and Windows clients can install the workspace service on the server, or you can [install it manually](docs/en/quickstart.md#manual). It listens only on `127.0.0.1`. Keep the workspace port private. An authorized device can edit files and run commands as that user. See the [access model](SECURITY.md). For shell access alone, you can skip agent setup.
 

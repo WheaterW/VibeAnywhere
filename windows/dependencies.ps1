@@ -28,7 +28,7 @@ $clientVersion = (Get-Content -Raw "$root\packaging\package.json" | ConvertFrom-
 $entry = tar -xOzf "$out\remote\server.tar.gz" manifest.json
 if ($LASTEXITCODE) { throw 'Missing remote manifest' }
 $manifest = ($entry -join ' ') | ConvertFrom-Json
-if ($clientVersion -cnotmatch '^\d+\.\d+\.\d+(-beta\.\d+)?$' -or $manifest.version -cne $clientVersion -or $manifest.protocol -ne 1) {
+if ($clientVersion -cnotmatch '^\d+\.\d+\.\d+(-(?:beta|rc)\.[1-9][0-9]{0,8})?$' -or $manifest.version -cne $clientVersion -or $manifest.protocol -ne 1) {
     throw "Expected protocol 1 service $clientVersion, got $($manifest.version) (protocol $($manifest.protocol))"
 }
 # Pin both verified files in the executable so replacement after packaging fails at runtime.

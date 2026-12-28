@@ -44,7 +44,7 @@ struct ReleaseFeed: Decodable {
         let choices: [(RemoteVersion, String, Release)] = releases.compactMap { item in
             guard !item.draft, item.tag_name.hasPrefix("v") else { return nil }
             let name = String(item.tag_name.dropFirst())
-            guard name.range(of: #"^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}(-beta\.[1-9][0-9]{0,8})?$"#,
+            guard name.range(of: #"^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}(-(?:beta|rc)\.[1-9][0-9]{0,8})?$"#,
                              options: .regularExpression) != nil,
                   current.contains("-") || (!item.prerelease && !name.contains("-")),
                   let version = RemoteVersion(name) else { return nil }

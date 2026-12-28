@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
-  <meta name="color-scheme" content="light">
+  <meta name="color-scheme" content="light dark">
   <title>Vibe Anywhere</title>
   <link rel="icon" type="image/png" href="/static/va.png">
   <link rel="stylesheet" href="/static/xterm.css">
@@ -38,10 +38,11 @@
     <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m-4-4 4 4 4-4M4 16v4h16v-4"/></symbol>
     <symbol id="i-goal" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9M12 7a5 5 0 1 0 5 5M12 12l5-5m-1 1V5l4-4v3h3l-4 4z"/></symbol>
     <symbol id="i-flash" viewBox="0 0 24 24"><path d="M14 2 4 14h7l-1 8 10-12h-7z"/></symbol>
-    <symbol id="i-gauge" viewBox="0 0 24 24"><path d="M4 18a10 10 0 1 1 16 0H4zM12 13l5-5"/><circle cx="12" cy="13" r="1"/></symbol>
+    <symbol id="i-gauge" viewBox="0 0 24 24"><path d="M5.3 19.7a9.5 9.5 0 1 1 13.4 0M5.8 13h1.4M7.6 8.6l1 1M12 6.8v1.4M16.8 13h1.4M12 13l4.6-4.6"/><circle cx="12" cy="13" r="1.7" fill="currentColor" stroke="none"/></symbol>
     <symbol id="i-locate" viewBox="0 0 24 24"><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/><path d="M12 3v3m0 12v3M3 12h3m12 0h3"/></symbol>
     <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4"/></symbol>
     <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M19.5 10a8 8 0 1 0-.9 6M20 4v6h-6"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2.5"/><path d="M15.5 5V4.5A1.5 1.5 0 0 0 14 3H5a2 2 0 0 0-2 2v9a1.5 1.5 0 0 0 1.5 1.5H5"/></symbol>
     <symbol id="i-fork" viewBox="0 0 24 24"><circle cx="7" cy="5" r="2"/><circle cx="17" cy="5" r="2"/><circle cx="7" cy="19" r="2"/><path d="M7 7v10m10-10v2a3 3 0 0 1-3 3h-4a3 3 0 0 0-3 3"/></symbol>
     <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
     <symbol id="i-logout" viewBox="0 0 24 24"><path d="M10 5H5v14h5m3-11 4 4-4 4m-3-4h10"/></symbol>
@@ -51,6 +52,9 @@
     <symbol id="i-back" viewBox="0 0 24 24"><path d="m14 6-6 6 6 6"/></symbol>
     <symbol id="i-sidebar" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="2"/><path d="M9 4.5v15"/></symbol>
     <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></symbol>
+    <symbol id="i-jump-start" viewBox="0 0 24 24"><path d="M5 4h14M6 15l6-6 6 6M12 9v11"/></symbol>
+    <symbol id="i-parent" viewBox="0 0 24 24"><path d="M20 18h-8a5 5 0 0 1-5-5V4m-5 5 5-5 5 5"/></symbol>
+    <symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7"/></symbol>
     <symbol id="i-focus" viewBox="0 0 24 24"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/></symbol>
     <symbol id="i-restore" viewBox="0 0 24 24"><path d="M4 9h5V4m6 0v5h5M4 15h5v5m6 0v-5h5"/></symbol>
     <symbol id="i-popout" viewBox="0 0 24 24"><path d="M12 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-7M15 4h5v5m0-5-8 8"/></symbol>
@@ -58,6 +62,7 @@
     <symbol id="i-type" viewBox="0 0 24 24"><path d="M5 7V5h14v2M12 5v14m-3 0h6"/></symbol>
     <symbol id="i-pin" viewBox="0 0 24 24"><path d="M14 2l8 8-2 2-2-1-4 4v4l-1 1-9-9 1-1h4l4-4-1-2zM8.5 15.5 2 22"/></symbol>
     <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/></symbol>
+    <symbol id="i-note" viewBox="0 0 24 24"><path d="M5 3h14a2 2 0 0 1 2 2v10l-6 6H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM15 21v-6h6M7 8h10M7 12h6"/></symbol>
     <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 3 2.8 5.7 6.3.9-4.55 4.45 1.1 6.3L12 17.4l-5.65 2.95 1.1-6.3L2.9 9.6l6.3-.9z"/></symbol>
   </svg>
   <main id="login-view" class="login-view" hidden>
@@ -135,8 +140,6 @@
       <div class="files-heading">
         <div class="files-location"><h2 id="files-title">文件</h2><p id="files-host"></p></div>
         <button id="files-favorites" class="text-button" type="button" aria-haspopup="dialog">收藏文件</button>
-        <button id="files-new-entry" class="text-button" type="button" title="新建文件或文件夹" aria-haspopup="dialog" disabled>新建</button>
-        <button id="files-upload" class="text-button" type="button" title="上传到当前目录" disabled>上传</button>
         <input id="files-upload-input" type="file" multiple hidden>
         <input id="files-upload-folder-input" type="file" webkitdirectory multiple hidden>
         <button id="files-refresh" class="icon-button bare" type="button" title="刷新文件目录" aria-label="刷新文件目录"><svg><use href="#i-refresh"/></svg></button>
@@ -148,21 +151,27 @@
       </form>
       <p id="files-path-status" class="files-upload-status" role="status"></p>
       <nav id="files-parents" class="files-parents" aria-label="当前路径" tabindex="0"></nav>
-      <div class="files-selection" aria-label="文件选择">
-        <button id="files-select-mode" class="text-button" type="button" aria-pressed="false">多选</button>
-        <button id="files-folder-pack" class="text-button" type="button" disabled>下载文件夹</button>
-        <span id="files-selection-count" role="status"></span>
-        <a id="files-selection-download" class="text-button" hidden>下载</a>
-        <button id="files-selection-pack" class="text-button" type="button" hidden>打包下载</button>
-        <button id="files-selection-rename" class="quiet" type="button" hidden>重命名</button>
-        <button id="files-selection-delete" class="quiet files-delete" type="button" hidden>删除</button>
-      </div>
-      <p id="files-action-status" class="files-upload-status" role="status"></p>
       <div id="files-upload-destination" class="files-upload-destination" hidden>
         <p id="files-upload-target" role="status"></p>
-        <button id="files-upload-folder" class="text-button" type="button">选文件夹</button>
-        <button id="files-upload-root" class="text-button" type="button" title="改为上传到面包屑所在的目录" hidden>用当前目录</button>
+        <button id="files-upload-root" class="text-button" type="button" title="取消子目录选择，使用上方路径" hidden>取消选中</button>
+        <button id="files-folder-actions" class="icon-button bare" type="button" aria-label="文件夹操作" title="文件夹操作" aria-haspopup="true" hidden>•••</button>
       </div>
+      <div class="files-tools-wrap">
+        <div id="files-tools" class="files-selection" role="group" aria-label="文件操作">
+          <button id="files-new-entry" class="quiet" type="button" title="新建 Markdown" aria-haspopup="dialog" disabled>新建文件</button>
+          <button id="files-new-folder" class="quiet" type="button" aria-haspopup="dialog" disabled>新建文件夹</button>
+          <button id="files-upload" class="quiet" type="button" disabled>上传文件</button>
+          <button id="files-upload-folder" class="quiet" type="button" disabled>上传文件夹</button>
+          <button id="files-folder-pack" class="quiet" type="button" disabled>下载文件夹</button>
+          <button id="files-select-mode" class="text-button" type="button" aria-pressed="false">多选</button>
+          <span id="files-selection-count" role="status"></span>
+          <a id="files-selection-download" class="text-button" hidden>下载</a>
+          <button id="files-selection-pack" class="text-button" type="button" hidden>打包下载</button>
+          <button id="files-selection-rename" class="quiet" type="button" hidden>重命名</button>
+          <button id="files-selection-delete" class="quiet files-delete" type="button" hidden>删除</button>
+        </div>
+      </div>
+      <p id="files-action-status" class="files-upload-status" role="status"></p>
       <p id="files-upload-status" class="files-upload-status" role="status"></p>
       <progress id="files-upload-progress" class="files-upload-progress" aria-label="文件上传进度" hidden></progress>
       <div id="files-tree" class="files-tree"></div>
@@ -173,6 +182,10 @@
           <button id="files-context-folder-pack" class="quiet" type="button">下载文件夹</button>
         </div>
         <button id="files-context-copy" class="quiet" type="button">复制路径</button>
+        <div id="files-folder-mutations" class="files-context-actions" hidden>
+          <button id="files-folder-rename" class="quiet" type="button">重命名</button>
+          <button id="files-folder-delete" class="quiet files-delete" type="button">删除文件夹</button>
+        </div>
         <div id="files-context-actions" class="files-context-actions">
           <button id="files-context-rename" class="quiet" type="button">重命名</button>
           <a id="files-context-download" class="quiet">下载</a>
@@ -201,22 +214,26 @@
             </div>
             <p id="terminal-path"></p>
           </div>
-          <div class="terminal-actions"><span id="terminal-status" role="status"></span><button id="disconnect-session" class="quiet" type="button" hidden>断开</button><button id="reconnect" class="icon-button" type="button" aria-label="重新连接" title="重新连接"><svg><use href="#i-refresh"/></svg></button><button id="close-terminal" class="icon-button" type="button" aria-label="关闭会话视图" title="关闭会话视图"><svg><use href="#i-close"/></svg></button></div>
+          <span id="terminal-status" role="status"></span>
+          <button id="reconnect" class="icon-button bare" type="button" aria-label="刷新对话" title="刷新对话"><svg><use href="#i-refresh"/></svg></button>
         </header>
         <div id="viewbar" class="viewbar">
           <button id="session-files-toggle" class="icon-button bare" type="button" title="浏览文件" aria-label="浏览文件" aria-controls="file-sidebar" aria-expanded="false"><svg><use href="#i-folder"/></svg></button>
           <nav id="session-tabs" class="session-tabs" aria-label="已打开会话" hidden></nav>
           <div class="view-tools">
             <button id="terminal-copy" class="quiet" type="button" title="复制终端文字" hidden>复制文字</button>
-            <button id="terminal-attention" class="quiet" type="button" hidden>终端等待操作</button>
             <button id="session-info-toggle" class="icon-button bare desktop-layout-button" type="button" title="收起会话信息" aria-label="收起会话信息" aria-controls="terminal-heading" aria-expanded="true"><svg><use href="#i-chevron"/></svg></button>
-            <button id="focus-exit" class="quiet" type="button" title="退出专注" aria-label="退出专注" hidden><svg><use href="#i-focus"/></svg><span>退出专注</span></button>
+            <button id="focus-exit" class="quiet" type="button" title="退出全屏" aria-label="退出全屏" hidden><svg><use href="#i-restore"/></svg><span>退出全屏</span></button>
           </div>
         </div>
         <p id="session-lock" class="session-lock" role="status" hidden>Codex 会话正被其他客户端占用。原客户端退出后，可在「终端」中按 R 重试，或用 Fork 继续。</p>
         <p id="codex-update" class="session-lock" role="status" hidden>Codex 有可用更新，请切换到「终端」处理更新；完成后回到对话即可继续。</p>
         </div>
         <div id="chat-pane" class="chat-pane">
+          <div id="terminal-attention" class="approval approval-heading" hidden>
+            <span role="status">终端等待操作</span>
+            <button id="attention-terminal" class="text-button" type="button">在终端中处理</button>
+          </div>
           <section id="approval" class="approval" aria-label="当前交互" hidden>
             <div class="approval-actions" id="approval-hints" hidden></div>
             <div id="approval-menu" hidden>
@@ -228,31 +245,16 @@
                 <button id="approval-details" class="text-button" type="button" hidden>查看完整内容</button>
                 <button id="approval-amend" class="text-button" type="button" hidden>修改请求（Tab）</button>
                 <button id="approval-cancel" class="text-button" type="button" hidden>取消（Esc）</button>
-                <button id="approval-native-open" class="text-button" type="button">更多操作</button>
+                <button id="approval-terminal" class="text-button" type="button">在终端中处理</button>
               </div>
             </div>
-            <div id="approval-native" hidden>
-              <div class="approval-heading"><h2>操作当前提示</h2><button id="approval-native-close" class="text-button" type="button">收起</button></div>
-              <pre id="approval-native-preview" tabindex="0"></pre>
-              <div id="approval-native-keys" class="keys" aria-label="当前提示操作键">
-                <button type="button" data-approval-key="Esc">Esc</button><button type="button" data-approval-key="Tab">Tab</button>
-                <button type="button" data-approval-key="Up" aria-label="上">↑</button><button type="button" data-approval-key="Down" aria-label="下">↓</button>
-                <button type="button" data-approval-key="Left" aria-label="左">←</button><button type="button" data-approval-key="Right" aria-label="右">→</button>
-                <button type="button" data-approval-key="Backspace">⌫</button><button type="button" data-approval-key="BackTab">⇧ Tab</button>
-                <button type="button" data-approval-key="Space">空格</button><button type="button" data-approval-key="Enter">回车</button>
+            <div id="approval-edit" hidden>
+              <label for="approval-edit-text">编辑取回的内容，填入后在终端按回车发送</label>
+              <textarea id="approval-edit-text" rows="3"></textarea>
+              <div class="approval-actions">
+                <button id="approval-edit-apply" type="button" class="secondary">填入</button>
+                <button id="approval-edit-manual" type="button" class="text-button">在终端中处理</button>
               </div>
-              <div id="approval-edit" hidden>
-                <label for="approval-edit-text">编辑取回的内容，填入后按回车发送</label>
-                <textarea id="approval-edit-text" rows="3"></textarea>
-                <div class="approval-actions">
-                  <button id="approval-edit-apply" type="button" class="secondary">填入</button>
-                  <button id="approval-edit-manual" type="button" class="text-button">使用操作键</button>
-                </div>
-              </div>
-              <form id="approval-reply" class="control-row">
-                <textarea id="approval-input" rows="1" placeholder="输入给当前提示的文字" aria-label="输入给当前提示的文字"></textarea>
-                <button class="secondary" type="submit">填入</button>
-              </form>
             </div>
           </section>
           <div class="chat-scrollbox">
@@ -268,6 +270,19 @@
                 <div id="chat-messages"></div>
                 <button id="newer-messages" class="quiet history-earlier" type="button" hidden>加载更新的消息</button>
               </div>
+            </div>
+            <div class="chat-jumps">
+              <div id="message-jumps" hidden>
+                <button id="message-start" type="button" aria-label="跳到当前消息开头" aria-controls="chat-scroll">
+                  <svg aria-hidden="true"><use href="#i-jump-start"/></svg>
+                </button>
+                <button id="message-end" type="button" aria-label="跳到当前消息结尾" aria-controls="chat-scroll">
+                  <svg aria-hidden="true"><use href="#i-jump-start"/></svg>
+                </button>
+              </div>
+              <button id="latest-messages" type="button" aria-label="回到最新" aria-controls="chat-scroll" hidden>
+                <svg aria-hidden="true"><use href="#i-arrow-up"/></svg>
+              </button>
             </div>
             <div id="chat-scrollbar" class="chat-scrollbar" role="scrollbar" tabindex="0" aria-controls="chat-scroll"
                  aria-orientation="vertical" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-label="对话滚动条" hidden>
@@ -307,7 +322,6 @@
                 <button id="open-anchors" class="adaptive-action text-button" type="button" title="我的输入" aria-label="我的输入"><svg aria-hidden="true"><use href="#i-list"/></svg><span>我的输入</span></button>
                 <button id="previous-anchor" class="text-button" type="button" aria-label="上一条输入" title="上一条输入">上一条</button>
                 <button id="next-anchor" class="text-button" type="button" aria-label="下一条输入" title="下一条输入">下一条</button>
-                <button id="latest-messages" class="text-button" type="button">回到最新</button>
               </div>
               <span id="agent-running" class="session-queue-status" role="status" hidden>执行中</span>
             </div>
@@ -342,7 +356,12 @@
           </div>
           <div id="side-chat" hidden>
             <div class="side-heading">
+              <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M14 14H8l-5 4v-5a3 3 0 0 1-1-2V6a3 3 0 0 1 3-3h9a3 3 0 0 1 3 3v5a3 3 0 0 1-3 3Z"/><path d="M20 9a3 3 0 0 1 2 3v9l-4-3h-7a3 3 0 0 1-2-1"/></svg>
               <strong id="side-label" role="status">侧聊</strong>
+              <div id="side-jumps" hidden>
+                <button id="side-start" type="button" class="quiet" aria-controls="side-content" aria-label="跳到侧聊开头" title="跳到侧聊开头"><svg aria-hidden="true"><use href="#i-jump-start"/></svg></button>
+                <button id="side-end" type="button" class="quiet" aria-controls="side-content" aria-label="跳到侧聊结尾" title="跳到侧聊结尾"><svg aria-hidden="true"><use href="#i-jump-start"/></svg></button>
+              </div>
               <button id="side-Left" type="button" class="text-button" hidden>上一条</button>
               <button id="side-Right" type="button" class="text-button" hidden>下一条</button>
               <button id="side-Tab" type="button" class="text-button" hidden>展开</button>
@@ -351,8 +370,8 @@
             </div>
             <div id="side-content" tabindex="0" hidden>
               <div id="side-history"></div>
-              <div id="side-prompt"></div>
-              <div id="side-answer"></div>
+              <div id="side-prompt" class="side-prompt"></div>
+              <div id="side-answer" class="chat-body"></div>
             </div>
             <form id="side-form" class="composer">
               <input id="side-question" autocomplete="off" enterkeyhint="send" aria-label="侧聊问题" placeholder="输入侧聊问题">
@@ -383,6 +402,26 @@
           <option value="zh-CN" lang="zh-CN">简体中文</option>
           <option value="en" lang="en">English</option>
         </select>
+        <div class="theme-options">
+          <span id="theme-mode-label">外观</span>
+          <div id="theme-mode" role="group" aria-labelledby="theme-mode-label">
+            <button type="button" value="light"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg>浅色</button>
+            <button type="button" value="dark"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20.5 14A9 9 0 0 1 10 3.5 9 9 0 1 0 20.5 14Z"/></svg>深色</button>
+            <button type="button" value="system"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="14" rx="2"/><path d="M8 21h8m-4-3v3"/></svg>跟随系统</button>
+          </div>
+          <div class="theme-caption">
+            <span id="theme-accent-label">主题色</span>
+            <button id="theme-reset" type="button" class="text-button">恢复默认色</button>
+          </div>
+          <div id="theme-accent" role="group" aria-labelledby="theme-accent-label">
+            <button type="button" data-accent="classic"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 12 4 4 8-8"/></svg>经典蓝</button>
+            <button type="button" data-accent="vscode"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 12 4 4 8-8"/></svg>VS Code 蓝</button>
+            <button type="button" data-accent="teal"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 12 4 4 8-8"/></svg>青绿</button>
+            <button type="button" data-accent="violet"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 12 4 4 8-8"/></svg>紫罗兰</button>
+            <button type="button" data-accent="rose"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 12 4 4 8-8"/></svg>玫瑰</button>
+            <button type="button" data-accent="amber"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 12 4 4 8-8"/></svg>琥珀</button>
+          </div>
+        </div>
         <fieldset id="agent-visibility" data-scope="conversation terminal list">
           <legend>显示代理入口</legend>
           <div>
@@ -506,7 +545,7 @@
     <form id="file-mutation-form" class="dialog-body">
       <p id="file-mutation-location" class="new-markdown-directory"></p>
       <div id="file-mutation-name-group" hidden>
-        <label for="file-mutation-name">新文件名</label>
+        <label id="file-mutation-label" for="file-mutation-name">新文件名</label>
         <input id="file-mutation-name" maxlength="255" autocapitalize="off" autocomplete="off" spellcheck="false">
       </div>
       <ul id="file-mutation-paths" class="file-mutation-paths" hidden></ul>
@@ -524,11 +563,6 @@
     </div>
     <form id="new-entry-form" class="dialog-body">
       <p id="new-entry-directory" class="new-markdown-directory"></p>
-      <label for="new-entry-kind">类型</label>
-      <select id="new-entry-kind">
-        <option value="markdown">Markdown 文件</option>
-        <option value="folder">文件夹</option>
-      </select>
       <label id="new-entry-name-label" for="new-entry-name">文件名</label>
       <input id="new-entry-name" type="text" maxlength="255" required autofocus
              placeholder="例如 实验记录.md" autocapitalize="off" spellcheck="false" autocomplete="off">
@@ -573,21 +607,26 @@
       <p id="file-full-path"></p>
       <p id="file-copy-status" role="status"></p>
     </div>
-    <div id="file-pages" class="file-pages" role="group" aria-label="PDF 阅读" hidden>
-      <select id="pdf-mode" aria-label="PDF 翻页方式">
-        <option value="vertical">连续滚动</option>
-        <option value="horizontal">左右翻页</option>
-      </select>
-      <div class="pdf-controls">
+    <button id="preview-reveal" class="icon-button" type="button" title="展开预览工具栏" aria-label="展开预览工具栏" hidden><svg><use href="#i-chevron"/></svg></button>
+    <div id="file-pages" class="file-pages" role="group" aria-label="预览工具栏" hidden>
+      <div id="pdf-navigation" class="pdf-controls">
+        <select id="pdf-mode" aria-label="PDF 翻页方式">
+          <option value="vertical">连续滚动</option>
+          <option value="horizontal">左右翻页</option>
+        </select>
         <button id="file-prev" type="button" aria-label="上一页" title="上一页">‹</button>
         <input id="file-page-number" type="text" inputmode="numeric" enterkeyhint="go" autocomplete="off" maxlength="6" aria-label="跳转到页码">
         <span id="pdf-total"></span>
         <button id="file-next" type="button" aria-label="下一页" title="下一页">›</button>
       </div>
-      <div class="pdf-controls">
-        <button id="pdf-minus" type="button" aria-label="缩小" title="缩小">−</button>
-        <button id="pdf-scale" type="button" aria-label="恢复 100% 缩放" title="恢复 100% 缩放">100%</button>
-        <button id="pdf-plus" type="button" aria-label="放大" title="放大">+</button>
+      <div class="pdf-controls preview-zoom">
+        <button id="preview-minus" type="button" aria-label="缩小" title="缩小">−</button>
+        <input id="preview-scale" type="text" inputmode="decimal" enterkeyhint="done" autocomplete="off" maxlength="9" title="缩放百分比" aria-label="缩放百分比" value="100%">
+        <button id="preview-plus" type="button" aria-label="放大" title="放大">+</button>
+        <button id="preview-fit-width" type="button" aria-pressed="false" title="适应宽度" aria-label="适应宽度"><svg viewBox="0 0 24 24"><path d="M3 4v16M21 4v16M6 12h12m-9-3-3 3 3 3m6-6 3 3-3 3"/></svg><span>适应宽度</span></button>
+        <button id="preview-fit-height" type="button" aria-pressed="false" title="适应高度" aria-label="适应高度"><svg viewBox="0 0 24 24"><path d="M4 3h16M4 21h16M12 6v12m-3-9 3-3 3 3m-6 6 3 3 3-3"/></svg><span>适应高度</span></button>
+        <button id="preview-reset" type="button" title="恢复 100% 缩放" aria-label="恢复 100% 缩放"><svg viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 1 7M4 4v6h6"/></svg></button>
+        <button id="preview-collapse" type="button" title="收起预览工具栏" aria-label="收起预览工具栏"><svg><use href="#i-chevron"/></svg></button>
       </div>
     </div>
     <div id="markdown-toolbar" class="markdown-toolbar" hidden>
@@ -625,11 +664,21 @@
   <dialog id="anchor-dialog" aria-labelledby="anchor-title">
     <div class="dialog-heading"><h2 id="anchor-title">我的输入</h2><button class="icon-button bare" data-close="anchor-dialog" aria-label="关闭"><svg><use href="#i-close"/></svg></button></div>
     <div class="dialog-body anchor-body">
-      <div class="anchor-toolbar">
-        <div class="search"><svg><use href="#i-search"/></svg><input id="anchor-search" type="search" placeholder="搜索你的消息或命令" aria-label="搜索我的输入"></div>
+      <div class="anchor-toolbar" id="anchor-toolbar">
+        <div class="search"><svg><use href="#i-search"/></svg><input id="anchor-search" type="search" placeholder="搜索输入或批注" aria-label="搜索我的输入"></div>
         <button id="anchor-favorites" class="quiet" type="button" aria-pressed="false" disabled><svg><use href="#i-star"/></svg>收藏</button>
       </div>
       <p id="anchor-favorite-error" class="error" role="status" hidden></p>
+      <div id="anchor-note-editor" hidden>
+        <label for="anchor-note">本轮批注</label>
+        <p id="anchor-note-context"></p>
+        <textarea id="anchor-note" aria-describedby="anchor-note-hint" rows="4" maxlength="2000" placeholder="记录这一轮的讨论内容或结论"></textarea>
+        <div class="anchor-note-actions">
+          <small id="anchor-note-hint">Enter 保存，Shift + Enter 换行</small>
+          <button id="anchor-note-cancel" type="button" class="quiet">取消</button>
+          <button id="anchor-note-save" type="button" class="primary">保存</button>
+        </div>
+      </div>
       <div id="anchor-entries" class="anchor-entries"></div>
     </div>
   </dialog>
@@ -674,6 +723,10 @@
         <div class="goal-info"><strong id="goal-status"></strong><span id="goal-elapsed"></span></div>
         <div id="goal-created"></div>
         <div id="goal-objective" tabindex="0"></div>
+        <div id="goal-receipt" hidden>
+          <span>目标已生效。要通知模型，请点「拟一条提醒」，确认内容后点「发送」。</span>
+          <button id="goal-remind" type="button" class="text-button">拟一条提醒</button>
+        </div>
       </section>
       <div id="goal-management" class="dialog-footer" hidden>
         <button id="goal-toggle" class="secondary" type="button">暂停目标</button>

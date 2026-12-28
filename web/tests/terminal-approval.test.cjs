@@ -15,7 +15,7 @@ function inspect(lines) {
   }}};
   const activeView = {terminal};
   const kind = "codex";
-  const Approval = {controlsOpen: false, update(menu) { this.current = menu; }};
+  const Approval = {update(menu) { this.current = menu; }};
   const context = {
     terminal, activeView, Approval, SideChat: {observe() {}}, AgentControls: {observe() {return false;}}, state: {current: {kind}},
     kindName: {codex: "Codex"}, Conversation: {},
@@ -100,4 +100,113 @@ test("Claude queue, multi-select, and final review are distinct screens", () => 
     "Ready to submit your answers?", "❯ 1. Submit answers", "  2. Cancel"], "claude");
   assert.ok(!review.multi && !review.navigate);
   assert.match(review.body, /HTML/);
+});
+
+test("Claude footerless confirmations share controls only at the bottom of a live dialog", () => {
+  const rows = ["previous reply", "────────────", "Discard changes?", "There are unsaved edits.", "",
+    "❯ 1. Yes, discard", "  2. No, go back", ""];
+  const menu = parse.readTerminalApproval(rows, "claude");
+  assert.equal(menu.title, "Discard changes?");
+  assert.equal(menu.selected, 0);
+  assert.equal(menu.body, "There are unsaved edits.");
+  assert.equal(menu.options[1].label, "No, go back");
+  const moved = [...rows.slice(0,5), "  1. Yes, discard", "❯ 2. No, go back"];
+  assert.equal(parse.readTerminalApproval(moved, "claude").key, menu.key);
+  for (const invalid of [rows.slice(2), [...rows,"❯"], [...rows,"3. Other"],rows.slice(0,6),
+      [...rows.slice(0,6),"❯ 2. No, go back"], [...rows.slice(0,6),"  2. Maybe"]]) {
+    assert.equal(parse.readTerminalApproval(invalid, "claude"),null);
+  }
+  for (const kind of ["codex","agy"]) assert.equal(parse.readTerminalApproval(rows,kind),null);
+});
+
+test("old approval text no longer blocks chat once the CLI returns to its prompt", () => {
+  for (const prompt of [["› Ask Codex to do anything"], ["─────","› "], ["─────","❯","─────"]]) {
+    const result = inspect(["Approval request:", "Enter to confirm", ...prompt, "? for shortcuts"]);
+    assert.equal(result.active, false);
+    assert.equal(result.background, false);
+  }
+  assert.equal(inspect(["› Ask Codex to do anything", "Approval request:", "Details"]).active, true);
+});
+
+function controls(kind = "codex") {
+  const fields = {}, modes = [], sent = [];
+  const $ = id => fields[id] ??= {
+    hidden: true, children: [], addEventListener(type, fn) { this[type] = fn; },
+    replaceChildren(...nodes) { this.children = nodes; }, querySelectorAll() { return []; },
+    append(node) { this.children.push(node); },
+  };
+  const socket = {readyState:1}, activeView = {socket};
+  const context = {state:{current:{kind,attached:true}}, socket, activeView, $, WebSocket:{OPEN:1},
+    kindName:{codex:"Codex"}, clearTimeout, setTimeout() {},
+    button: (text, css, click) => ({text,click,classList:{toggle() {}}}),
+    displayMode(mode) { modes.push(mode); },
+    inputBytes(value) { sent.push(value); return true; },
+    terminal: {}, terminalScreen: () => context.rows,
+  };
+  const {panel, setAttention} = vm.runInNewContext(approval + "\n" +
+    extract(app, "function setAttention(", "function waitingForCodex(") +
+    "\n({panel:Approval, setAttention})", context);
+  panel.init();
+  return {panel, $, modes, sent, socket, activeView, setAttention,
+    screen(rows, attention) {
+      context.rows = rows;
+      panel.update(panel.liveMenu(), rows);
+      activeView.screenAttention = attention;
+      setAttention();
+    }};
+}
+
+test("inline approvals take priority, the terminal shortcut sends no keys, and idle clears both", async () => {
+  const {screen, $, modes, sent, panel} = controls();
+  const request = ["Would you like to run the following command?", "› 1. Yes", "  2. No",
+    "Press enter to confirm or esc to cancel"];
+  screen(request, true);
+  assert.equal($("approval").hidden, false);
+  assert.equal($("terminal-attention").hidden, true);
+  assert.equal($("approval-options").children.length, 2);
+  $("approval-terminal").click();
+  assert.deepEqual(modes, ["terminal"]);
+  assert.deepEqual(sent, []);
+  await panel.choose(0);
+  assert.deepEqual(sent, ["\r"]);
+  screen(["› Ask Codex to do anything"], false);
+  assert.equal($("approval").hidden, true);
+  assert.equal($("terminal-attention").hidden, true);
+  assert.equal(panel.operation, null);
+});
+
+test("unparsed prompts offer the real terminal only in Chat and disappear on resolution", () => {
+  const {screen, $, modes, sent, setAttention, panel} = controls();
+  screen(["Approval request:"], true);
+  assert.equal($("approval").hidden, true);
+  assert.equal($("terminal-attention").hidden, false);
+  $("attention-terminal").click();
+  assert.deepEqual(modes, ["terminal"]);
+  assert.deepEqual(sent, []);
+  $("terminal-wrap").hidden = false;
+  setAttention();
+  assert.equal($("terminal-attention").hidden, true);
+  $("terminal-wrap").hidden = true;
+  screen(["› Ask Codex to do anything"], false);
+  assert.equal($("terminal-attention").hidden, true);
+  screen(["Approval request:"], true);
+  panel.reset();
+  assert.equal($("terminal-attention").hidden, true);
+});
+
+test("Claude queue editing hands off to Terminal without submitting or switching a stale session", async () => {
+  const {panel, $, modes, socket, sent} = controls("claude");
+  panel.waitBuffer = async () => true;
+  panel.editBuffer = () => "draft";
+  await panel.recall(socket, "draft");
+  assert.equal($("approval-edit").hidden, false);
+  await panel.replaceQueued();
+  assert.equal(panel.edit, null);
+  assert.deepEqual(modes, ["terminal"]);
+  assert.deepEqual(sent, []);
+  await panel.recall(socket, "[Pasted text]");
+  assert.deepEqual(modes, ["terminal", "terminal"]);
+  panel.waitBuffer = async () => { panel.reset(); return false; };
+  await panel.recall(socket, "draft");
+  assert.equal(modes.length, 2);
 });

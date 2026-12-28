@@ -191,17 +191,18 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
     private var status: NSTextField!
     private var connectButton: NSButton!
     private var refreshButton: NSButton!
-    private var connectionBar: NSStackView!
-    private var connectionDivider: NSBox!
+    private let sidebarAccessory = NSTitlebarAccessoryViewController()
+    private let sidebarButton = NSButton()
+    private let connectionStrip = NSView()
+    private let connectionDot = NSImageView()
     private let downloadList = NSStackView()
-    private var downloadsBelowBar: NSLayoutConstraint!
-    private var downloadsAtTop: NSLayoutConstraint!
     private var connectionBarButton: NSButton!
     private var connectionBarCollapsed = UserDefaults.standard.bool(forKey: "connectionBarCollapsed")
     private var focusLayout = false
     private var placeholder: NSStackView!
     private var placeholderInfo: NSTextField!
     private var placeholderChoose: NSButton!
+    private let placeholderReconnect = NSButton()
     private weak var loadedTunnel: SSHTunnel?
     private var tunnel: SSHTunnel?
     private var web: WKWebView?
@@ -212,6 +213,8 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
     private var downloads: [ObjectIdentifier: DownloadTransfer] = [:]
     private var snapshot: [String: Any]?
     private var reconnect: DispatchWorkItem?
+    private var connectionFailure: String?
+    private var checkingDisconnect = false
     private var recovery = Recovery()
     private var check: Task<Void, Never>?
     private var lastVerified: Date?
@@ -250,6 +253,7 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         window.delegate = self
         window.minSize = NSSize(width: 620, height: 420)
         window.center()
+        applyWindowTheme()
         window.contentView = buildWindow()
         addConnectionBarControl()
         tabIndicator.image = NSImage(systemSymbolName: "circle.fill", accessibilityDescription: nil)
@@ -353,52 +357,26 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         let root = NSView()
         status = NSTextField(labelWithString: L("未连接"))
         status.textColor = .secondaryLabelColor
+        status.usesSingleLineMode = true
         status.lineBreakMode = .byTruncatingTail
         status.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         status.setAccessibilityIdentifier("connection-status")
-        connectButton = NSButton(title: L("连接"), target: self, action: #selector(toggleConnection))
-        refreshButton = NSButton(title: L("刷新"), target: self, action: #selector(reloadPage))
+        connectButton = NSButton(title: "", target: self, action: #selector(toggleConnection))
+        refreshButton = NSButton(title: "", target: self, action: #selector(reloadPage))
         refreshButton.isEnabled = false
-        hostButton = NSButton(title: L("SSH 主机…"), target: self, action: #selector(chooseHost))
-        phoneButton = NSButton(title: L("手机扫码"), target: self, action: #selector(showPhoneCode))
-        phoneButton.image = NSImage(systemSymbolName: "qrcode", accessibilityDescription: nil)
-        phoneButton.imagePosition = .imageLeading
-        phoneButton.toolTip = L("用手机或平板扫码添加当前 SSH 连接")
-
-        let spacer = NSView()
-        spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        let mark = appMark(size: 28)
-        let bar = NSStackView(views: [mark, status, spacer, phoneButton, hostButton, refreshButton, connectButton])
-        bar.orientation = .horizontal
-        bar.alignment = .centerY
-        bar.spacing = 8
-        bar.translatesAutoresizingMaskIntoConstraints = false
-
-        let divider = NSBox()
-        divider.boxType = .separator
-        divider.translatesAutoresizingMaskIntoConstraints = false
+        hostButton = NSButton(title: "", target: self, action: #selector(chooseHost))
+        phoneButton = NSButton(title: "", target: self, action: #selector(showPhoneCode))
         content = NSView()
         content.wantsLayer = true
         content.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
         content.translatesAutoresizingMaskIntoConstraints = false
-        connectionBar = bar
-        connectionDivider = divider
         downloadList.orientation = .vertical
         downloadList.alignment = .leading
         downloadList.spacing = 0
         downloadList.translatesAutoresizingMaskIntoConstraints = false
-        downloadsBelowBar = downloadList.topAnchor.constraint(equalTo: divider.bottomAnchor)
-        downloadsAtTop = downloadList.topAnchor.constraint(equalTo: root.topAnchor)
-        [bar, divider, downloadList, content].forEach { root.addSubview($0) }
+        [downloadList, content].forEach { root.addSubview($0) }
         NSLayoutConstraint.activate([
-            bar.topAnchor.constraint(equalTo: root.topAnchor),
-            bar.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 15),
-            bar.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -12),
-            bar.heightAnchor.constraint(equalToConstant: 40),
-            divider.topAnchor.constraint(equalTo: bar.bottomAnchor),
-            divider.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            divider.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            downloadsBelowBar,
+            downloadList.topAnchor.constraint(equalTo: root.topAnchor),
             downloadList.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             downloadList.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             content.topAnchor.constraint(equalTo: downloadList.bottomAnchor),
@@ -410,59 +388,188 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         let logo = appMark(size: 80)
         let heading = NSTextField(labelWithString: "Vibe Anywhere")
         heading.font = .systemFont(ofSize: 23, weight: .semibold)
-        let info = NSTextField(labelWithString: L("选择 SSH 主机，打开远端会话与文件。"))
+        let info = NSTextField(labelWithString: "")
         info.textColor = .secondaryLabelColor
-        let choose = NSButton(title: L("选择 SSH 主机…"), target: self, action: #selector(chooseHost))
+        let choose = NSButton(title: "", target: self, action: #selector(chooseHost))
         choose.bezelStyle = .rounded
         placeholderInfo = info
         placeholderChoose = choose
-        placeholder = NSStackView(views: [logo, heading, info, choose])
+        info.lineBreakMode = .byTruncatingMiddle
+        info.alignment = .center
+        placeholderReconnect.bezelStyle = .rounded
+        placeholderReconnect.bezelColor = .controlAccentColor
+        placeholderReconnect.target = self
+        placeholderReconnect.action = #selector(reconnectHost)
+        let actions = NSStackView(views: [choose, placeholderReconnect])
+        actions.spacing = 10
+        placeholder = NSStackView(views: [logo, heading, info, actions])
         placeholder.orientation = .vertical
         placeholder.alignment = .centerX
         placeholder.spacing = 12
         placeholder.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(placeholder)
         NSLayoutConstraint.activate([
+            placeholder.widthAnchor.constraint(lessThanOrEqualTo: content.widthAnchor, constant: -48),
             placeholder.centerXAnchor.constraint(equalTo: content.centerXAnchor),
             placeholder.centerYAnchor.constraint(equalTo: content.centerYAnchor)
         ])
         return root
     }
 
+    private func updatePlaceholder() {
+        let disconnected = assignedHost != nil && activeHost == nil
+        placeholderInfo.textColor = connectionFailure == nil ? .secondaryLabelColor : .systemRed
+        placeholderReconnect.isHidden = !disconnected
+        placeholderReconnect.title = L("重新连接")
+        placeholderChoose.title = disconnected ? L("选择其他主机…") : L("选择 SSH 主机…")
+        placeholderChoose.isHidden = activeHost != nil
+        if let host = assignedHost {
+            placeholderInfo.stringValue = connectionFailure.map { L($0) + " · " + host } ??
+                (disconnected ? L("已断开 · %@", host) : L("正在连接 · %@", host))
+            placeholderInfo.toolTip = host
+        } else {
+            placeholderInfo.stringValue = L("选择 SSH 主机，打开远端会话与文件。")
+            placeholderInfo.toolTip = nil
+        }
+    }
+
+    @objc private func reconnectHost() {
+        guard activeHost == nil, let host = assignedHost else { return }
+        app?.open(host, from: self)
+    }
+
+    private func updateSidebar(_ state: String) {
+        let index = window.titlebarAccessoryViewControllers.firstIndex { $0 === sidebarAccessory }
+        guard state == "expanded" || state == "collapsed" else {
+            if let index { window.removeTitlebarAccessoryViewController(at: index) }
+            return
+        }
+        let label = state == "expanded" ? L("收起项目栏") : L("展开项目栏")
+        sidebarButton.toolTip = label
+        sidebarButton.setAccessibilityLabel(label)
+        if index == nil { window.addTitlebarAccessoryViewController(sidebarAccessory) }
+    }
+
+    @objc private func toggleSidebar() {
+        web?.evaluateJavaScript("window.workspaceToggleSidebar?.()", completionHandler: nil)
+    }
+
+    private var connectionControls: [NSButton] {
+        [phoneButton, hostButton, refreshButton, connectButton, connectionBarButton]
+    }
+
     private func addConnectionBarControl() {
+        sidebarAccessory.layoutAttribute = .left
+        let strip = NSView(frame: NSRect(x: 0, y: 0, width: 38, height: 26))
+        sidebarButton.frame = NSRect(x: 4, y: 1, width: 30, height: 24)
+        sidebarButton.autoresizingMask = [.minYMargin, .maxYMargin]
+        sidebarButton.bezelStyle = .accessoryBarAction
+        sidebarButton.showsBorderOnlyWhileMouseInside = true
+        sidebarButton.imagePosition = .imageOnly
+        sidebarButton.image = NSImage(systemSymbolName: "sidebar.left", accessibilityDescription: nil)
+        sidebarButton.symbolConfiguration = .init(pointSize: 15, weight: .regular)
+        sidebarButton.contentTintColor = .secondaryLabelColor
+        sidebarButton.target = self
+        sidebarButton.action = #selector(toggleSidebar)
+        strip.addSubview(sidebarButton)
+        sidebarAccessory.view = strip
+
         let accessory = NSTitlebarAccessoryViewController()
         accessory.layoutAttribute = .right
-        connectionBarButton = NSButton(title: L("收起连接栏"), target: self, action: #selector(toggleConnectionBar))
-        connectionBarButton.bezelStyle = .inline
-        connectionBarButton.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-        connectionBarButton.frame = NSRect(x: 4, y: 2, width: 142, height: 22)
-        accessory.view = NSView(frame: NSRect(x: 0, y: 0, width: 154, height: 26))
-        accessory.view.addSubview(connectionBarButton)
-        window.addTitlebarAccessoryViewController(accessory)
+        connectionBarButton = NSButton(title: "", target: self, action: #selector(toggleConnectionBar))
+        connectionDot.image = NSImage(systemSymbolName: "circle.fill", accessibilityDescription: nil)
+        connectionDot.symbolConfiguration = .init(pointSize: 7, weight: .medium)
+        connectionDot.frame = NSRect(x: 0, y: 7, width: 12, height: 12)
+        status.font = .systemFont(ofSize: 12, weight: .medium)
+        connectionStrip.addSubview(connectionDot)
+        connectionStrip.addSubview(status)
+        for button in connectionControls {
+            button.wantsLayer = true
+            button.bezelStyle = .accessoryBarAction
+            button.controlSize = .mini
+            button.font = .systemFont(ofSize: 12, weight: .medium)
+            button.isBordered = true
+            button.showsBorderOnlyWhileMouseInside = true
+            connectionStrip.addSubview(button)
+        }
+        accessory.view = connectionStrip
         updateConnectionBar()
+        window.addTitlebarAccessoryViewController(accessory)
     }
 
     private func updateConnectionBar() {
+        if !placeholder.isHidden { updatePlaceholder() }
         let available = refreshButton.isEnabled
         let hidden = available && (connectionBarCollapsed || focusLayout)
-        connectionBar.isHidden = hidden
-        connectionDivider.isHidden = hidden
-        if hidden {
-            downloadsBelowBar.isActive = false
-            downloadsAtTop.isActive = true
-        } else {
-            downloadsAtTop.isActive = false
-            downloadsBelowBar.isActive = true
+        let connected = available && tunnel?.isLive == true && !recovery.offline && recovery.misses == 0 && reconnect == nil
+        let detail = status.toolTip ?? status.stringValue
+        let color: NSColor = connectionFailure != nil ? .systemRed :
+            connected ? .systemGreen : activeHost == nil ? .secondaryLabelColor : .systemOrange
+        connectionDot.contentTintColor = color
+        tabIndicator.contentTintColor = color
+        if let failure = connectionFailure { status.stringValue = L(failure) }
+        else if connected && detail.hasPrefix(L("SSH 已连接")) { status.stringValue = L("SSH 已连接") }
+        else if !connected && activeHost != nil {
+            status.stringValue = web == nil ? L("连接中") : L("自动重连中")
+        } else { status.stringValue = detail.replacingOccurrences(of: "\n", with: " · ") }
+        tabIndicator.setAccessibilityLabel(status.stringValue)
+        func action(_ button: NSButton, _ symbol: String, _ title: String, help: String? = nil, hide: Bool) {
+            button.isHidden = hide
+            button.title = title
+            button.imagePosition = title.isEmpty ? .imageOnly : .imageLeading
+            button.toolTip = help ?? title
+            button.setAccessibilityLabel(help ?? title)
+            button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+            button.symbolConfiguration = .init(pointSize: 13, weight: .medium)
+            let width = title.isEmpty ? 28 : ceil(button.fittingSize.width)
+            button.setFrameSize(NSSize(width: width, height: 24))
         }
-        connectionBarButton.title = hidden ? L("展开连接栏") : L("收起连接栏")
-        connectionBarButton.isHidden = focusLayout && available
-        connectionBarButton.isEnabled = available && !focusLayout
+        action(phoneButton, "qrcode", phoneButton.isEnabled ? L("手机扫码") : L("正在读取…"),
+               help: L("用手机或平板扫码添加当前 SSH 连接"), hide: hidden)
+        action(hostButton, "server.rack", L("主机"), help: L("选择 SSH 主机"), hide: hidden)
+        action(refreshButton, "arrow.clockwise", L("刷新"), help: L("刷新页面"), hide: hidden || !available)
+        if activeHost == nil {
+            action(connectButton, "bolt", assignedHost == nil ? L("连接") : L("重新连接"), hide: hidden)
+        } else if !available {
+            action(connectButton, "xmark", L("取消"), help: L("取消连接"), hide: hidden)
+        } else {
+            action(connectButton, "power", L("断开"), hide: hidden)
+        }
+        action(connectionBarButton, hidden ? "chevron.left.circle.fill" : "chevron.right.circle", "",
+               help: hidden ? L("展开连接栏") : L("收起连接栏"), hide: !available || focusLayout)
+        connectionBarButton.contentTintColor = hidden ? .controlAccentColor : .secondaryLabelColor
+
+        // Leave space for the window controls and sidebar even at the minimum window width.
+        let visible = connectionControls.filter { !$0.isHidden }
+        let buttonsWidth = visible.reduce(CGFloat.zero) { $0 + $1.frame.width + 2 }
+        let textWidth = ceil(status.attributedStringValue.size().width) + 8
+        let width = min(textWidth, 160, max(80, window.minSize.width - 140 - buttonsWidth))
+        // NSTextField draws from the top of its frame. Center the single line at its natural height.
+        let stripHeight: CGFloat = 26
+        let statusHeight = ceil(status.fittingSize.height)
+        let statusY = ceil((stripHeight - statusHeight) / 2)
+        status.frame = NSRect(x: 14, y: statusY, width: width, height: statusHeight)
+        var x = width + 20
+        for button in visible {
+            button.setFrameOrigin(NSPoint(x: x, y: (stripHeight - button.frame.height) / 2))
+            x += button.frame.width + 2
+        }
+        connectionStrip.setFrameSize(NSSize(width: x + 6, height: stripHeight))
     }
 
     @objc private func toggleConnectionBar() {
         connectionBarCollapsed.toggle()
         UserDefaults.standard.set(connectionBarCollapsed, forKey: "connectionBarCollapsed")
         updateConnectionBar()
+        if !connectionBarCollapsed && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            let slide = CABasicAnimation(keyPath: "transform.translation.x")
+            slide.fromValue = 12
+            slide.toValue = 0
+            slide.duration = 0.16
+            slide.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            let actions: [NSButton] = [phoneButton, hostButton, refreshButton, connectButton]
+            for button in actions { button.layer?.add(slide, forKey: "reveal") }
+        }
     }
 
     @objc func chooseHost() {
@@ -547,7 +654,7 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
 
     private func preparePhoneCode(_ alias: String) {
         phoneButton.isEnabled = false
-        phoneButton.title = L("正在读取…")
+        updateConnectionBar()
         let work = Task.detached(priority: .userInitiated) {
             let profile = try PhoneConfiguration.load(alias: alias)
             return (profile, try profile.payload())
@@ -578,16 +685,14 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
     private func finishPhoneRequest() {
         phoneRequest = nil
         phoneButton.isEnabled = true
-        phoneButton.title = L("手机扫码")
+        updateConnectionBar()
     }
 
     private func updateConnectionStatus(_ message: String) {
         status.stringValue = message.replacingOccurrences(of: "\n", with: " · ")
         status.toolTip = message
         window.tab.toolTip = message
-        let connected = !recovery.offline && recovery.misses == 0 && refreshButton.isEnabled && tunnel?.isLive == true && reconnect == nil
-        tabIndicator.contentTintColor = connected ? .systemGreen : .tertiaryLabelColor
-        tabIndicator.setAccessibilityLabel(connected ? L("SSH 已连接") : L("SSH 未连接"))
+        updateConnectionBar()
     }
 
     private func beginConnection(_ host: String, restoring: Bool) {
@@ -610,7 +715,6 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
 
     private func probeRemote(host: String, bundle: RemoteBundle) {
         let attemptID = connectionID
-        connectButton.title = L("取消连接")
         updateConnectionStatus(L("正在检查 SSH 主机 · %@", host))
         do {
             let input = try FileHandle(forReadingFrom: bundle.bootstrap)
@@ -821,7 +925,6 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         guard let host = activeHost, let port = remotePort else { return }
         if web != nil { tunnelRebuilds += 1 }
         updateConnectionStatus(L("正在建立 SSH 隧道 · %@", host))
-        connectButton.title = L("断开")
         do {
             let started = ProcessInfo.processInfo.systemUptime
             let attempt = try SSHTunnel(host: host, port: port)
@@ -870,7 +973,10 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
 
     private func connectionFailed(_ message: String) {
         let failedHost = restoringOnLaunch ? activeHost : nil
+        let retry = web != nil || restoringOnLaunch
         disconnect(message)
+        connectionFailure = retry ? "重连失败" : "连接失败"
+        updateConnectionBar()
         guard let failedHost else { return }
         // Let any installation sheet finish dismissing. A new attempt supersedes this one.
         let id = connectionID
@@ -1032,6 +1138,7 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
             let config = WKWebViewConfiguration()
             config.websiteDataStore = .nonPersistent()
             config.preferences.javaScriptCanOpenWindowsAutomatically = true
+            config.userContentController.add(self, name: "workspaceSidebar")
             config.userContentController.add(self, name: "workspaceFocus")
             config.userContentController.add(self, name: "workspaceLocation")
             config.userContentController.add(self, name: "workspaceTabs")
@@ -1094,6 +1201,8 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
     }
 
     private func disconnect(_ message: String = L("已断开")) {
+        connectionFailure = nil
+        checkingDisconnect = false
         finishStartup()
         interactivePreview.close()
         previewWindow?.close()
@@ -1140,6 +1249,8 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
             transfer.cleanup()
             transfer.meter.row.removeFromSuperview()
         }
+        updateSidebar("hidden")
+        web?.configuration.userContentController.removeScriptMessageHandler(forName: "workspaceSidebar")
         web?.configuration.userContentController.removeScriptMessageHandler(forName: "workspaceFocus")
         web?.configuration.userContentController.removeScriptMessageHandler(forName: "workspaceLocation")
         web?.configuration.userContentController.removeScriptMessageHandler(forName: "workspaceTabs")
@@ -1157,7 +1268,6 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         web?.removeFromSuperview()
         web = nil
         placeholder.isHidden = false
-        connectButton.title = L("连接")
         refreshButton.isEnabled = false
         updateConnectionStatus(message)
         focusLayout = false
@@ -1182,15 +1292,7 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
     }
 
     func updateLanguage() {
-        refreshButton.title = L("刷新")
-        hostButton.title = L("SSH 主机…")
-        phoneButton.title = phoneRequest == nil ? L("手机扫码") : L("正在读取…")
-        phoneButton.toolTip = L("用手机或平板扫码添加当前 SSH 连接")
-        placeholderInfo.stringValue = L("选择 SSH 主机，打开远端会话与文件。")
-        placeholderChoose.title = L("选择 SSH 主机…")
-        connectButton.title = activeHost == nil ? L("连接") : tunnel == nil ? L("取消连接") : L("断开")
         updateConnectionStatus(AppLanguage.connectionStatus(status.toolTip ?? status.stringValue, host: activeHost))
-        updateConnectionBar()
         sendLanguage()
     }
 
@@ -1200,16 +1302,32 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         previewWeb?.evaluateJavaScript(script, completionHandler: nil)
     }
 
+    private func applyWindowTheme() {
+        let appearance: NSAppearance?
+        switch app?.preferences.themeMode {
+        case "dark": appearance = NSAppearance(named: .darkAqua)
+        case "light": appearance = NSAppearance(named: .aqua)
+        default: appearance = nil
+        }
+        if window.appearance !== appearance { window.appearance = appearance }
+        previewWindow?.appearance = appearance
+    }
+
     func applyDisplaySettings(_ text: String, to target: WKWebView? = nil) {
+        applyWindowTheme()
         let encoded = jsString(text)
         if target == nil || target === web {
             web?.evaluateJavaScript("window.workspaceApplyDisplaySettings?.(\(encoded))", completionHandler: nil)
         }
         // Applying the main layout in a detached preview would also open its file sidebar.
         if let previewWeb, target == nil || target === previewWeb {
-            let script = "window.workspaceApplyDisplaySettings?.({sizes: JSON.parse(\(encoded)).sizes})"
+            let script = "(({sizes,theme}) => window.workspaceApplyDisplaySettings?.({sizes,theme}))(JSON.parse(\(encoded)))"
             previewWeb.evaluateJavaScript(script, completionHandler: nil)
         }
+    }
+
+    func previewTarget(in owner: NSWindow) -> WKWebView? {
+        [web, previewWeb].compactMap { $0 }.first { $0.window === owner && !$0.isHiddenOrHasHiddenAncestor }
     }
 
     func containsPage(in owner: NSWindow) -> Bool {
@@ -1259,8 +1377,41 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
     }
 
     @objc private func toggleConnection() {
-        guard activeHost == nil else { disconnect(); return }
-        if let host = assignedHost ?? app?.preferences.lastHost { app?.open(host, from: self) }
+        if let host = activeHost {
+            guard let browser = web, pageLoaded else { disconnect(); return }
+            guard !checkingDisconnect else { return }
+            checkingDisconnect = true
+            let attempt = connectionID
+            let script = """
+            (() => {
+              if (window.workspaceHasUnsavedInput) return window.workspaceHasUnsavedInput();
+              const s = window.workspaceSnapshot?.();
+              return s ? !!(s.editor || s.draft || s.tabs?.some(t => t.draft || t.receipt || t.unconfirmed)) : null;
+            })()
+            """
+            var finished = false
+            let finish: (Bool?) -> Void = { [weak self, weak browser] dirty in
+                guard !finished, let self, self.connectionID == attempt else { return }
+                finished = true
+                self.checkingDisconnect = false
+                guard self.web === browser else { return }
+                if dirty == false { self.disconnect(); return }
+                let alert = NSAlert()
+                alert.messageText = dirty == true ? L("仍有未保存的内容") : L("无法确认草稿是否已保存")
+                alert.informativeText = L("断开 %@ 会关闭该主机的工作台，未发送的消息和未保存的修改可能丢失。", host)
+                alert.addButton(withTitle: L("取消"))
+                alert.addButton(withTitle: L("仍要断开"))
+                alert.beginSheetModal(for: self.window) { [weak self] response in
+                    guard let self, self.connectionID == attempt, response == .alertSecondButtonReturn else { return }
+                    self.disconnect()
+                }
+            }
+            browser.evaluateJavaScript(script) { result, _ in finish(result as? Bool) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { finish(nil) }
+            return
+        }
+        if assignedHost != nil { reconnectHost() }
+        else if let host = app?.preferences.lastHost { app?.open(host, from: self) }
         else { chooseHost() }
     }
 
@@ -1298,7 +1449,7 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         let when = lastVerified.map { DateFormatter.localizedString(from: $0, dateStyle: .none, timeStyle: .medium) } ?? L("尚未验证")
         let route = networkRoute == "offline" ? L("离线") : (networkRoute ?? L("正在检测"))
         let version = Bundle.main.infoDictionary?["VibeClientVersion"] as? String ?? ""
-        info.informativeText = L("%@\n网络接口    %@\n上次验证    %@\n隧道重建    %@ 次\n页面重载    %@ 次\n终端恢复    %@\n客户端    %@", status.stringValue, route, when, tunnelRebuilds, pageReloads, recoverySummary(stats), version)
+        info.informativeText = L("%@\n网络接口    %@\n上次验证    %@\n隧道重建    %@ 次\n页面重载    %@ 次\n终端恢复    %@\n客户端    %@", status.toolTip ?? status.stringValue, route, when, tunnelRebuilds, pageReloads, recoverySummary(stats), version)
         info.addButton(withTitle: L("关闭"))
         if web != nil { info.addButton(withTitle: L("检查并恢复")) }
         info.beginSheetModal(for: window) { [weak self] answer in
@@ -1320,8 +1471,8 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         }
         if snapshot == nil { snapshot = backgroundSnapshot }
         guard pageRetries < 2 else {
-            updateConnectionStatus(L("工作台页面反复退出，请点击刷新"))
             refreshButton.isEnabled = true
+            updateConnectionStatus(L("工作台页面反复退出，请点击刷新"))
             return
         }
         pageRetries += 1
@@ -1351,6 +1502,7 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         popup.delegate = self
         previewWeb = browser
         previewWindow = popup
+        popup.appearance = window.appearance
         popup.center()
         popup.makeKeyAndOrderFront(nil)
         return browser
@@ -1431,7 +1583,8 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
                 }
             } else if action == "set", sender === previewWeb {
                 guard let sizes = payload["sizes"] as? [String: Int],
-                      let merged = app?.preferences.applyDisplay(WorkspaceDisplay(sizes: sizes), previewOnly: true)
+                      let merged = app?.preferences.applyDisplay(WorkspaceDisplay(sizes: sizes), previewOnly: true,
+                                                                 theme: payload["theme"] as? [String: String])
                 else { return }
                 app?.broadcastDisplaySettings(merged)
             } else if action == "set" {
@@ -1446,6 +1599,8 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         }
         guard sender === web else { return }
         switch message.name {
+        case "workspaceSidebar":
+            if let state = message.body as? String { updateSidebar(state) }
         case "workspaceFocus":
             if message.body as? String == "present", focusLayout {
                 app?.presentFocusWindow(window)
@@ -1715,6 +1870,10 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         }
     }
 
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        if webView === web { updateSidebar("hidden") }
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard web === webView, reconnect == nil, tunnel?.isLive == true, webView.url?.port == origin?.port else { return }
         if pageLoaded { pageReloads += 1 } else { pageLoaded = true }
@@ -1764,8 +1923,8 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
               failedURL?.path != "/api/file-download" else { return }
         if restoringOnLaunch { connectionFailed(L("工作台加载失败 · %@", error.localizedDescription)) }
         else if tunnel?.isLive == true, pageRetries >= 2 {
-            updateConnectionStatus(L("页面加载失败，请点击刷新"))
             refreshButton.isEnabled = true
+            updateConnectionStatus(L("页面加载失败，请点击刷新"))
             scheduleCheck(after: 60, resume: false)
         } else if tunnel?.isLive == true, !pageRecoveryNeeded {
             pageRetries += 1
@@ -1951,7 +2110,22 @@ final class WorkbenchApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
                   let key = event.charactersIgnoringModifiers,
                   let action = WorkspaceDisplay.ZoomAction.shortcut(key, shift: event.modifierFlags.contains(.shift))
             else { return event }
-            self.adjustZoom(action)
+            guard let owner = event.window,
+                  let target = self.windows.compactMap({ $0.previewTarget(in: owner) }).first else {
+                self.adjustZoom(action)
+                return nil
+            }
+            let step: Int
+            switch action {
+            case .increase: step = 1
+            case .decrease: step = -1
+            case .reset: step = 0
+            }
+            target.evaluateJavaScript("window.workspacePreviewZoom?.(\(step))") { [weak self, weak target] result, _ in
+                guard let self, let target, target.window === owner, self.zoomTarget(owner),
+                      !target.isHiddenOrHasHiddenAncestor, result as? Bool != true else { return }
+                self.adjustZoom(action)
+            }
             return nil
         }
         let first = WorkspaceWindow(app: self)

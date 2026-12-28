@@ -4,11 +4,11 @@ const {readFileSync} = require("node:fs");
 const {join} = require("node:path");
 const vm = require("./workspace-vm.cjs");
 
-const source = readFileSync(join(__dirname, "../static/preview.js"), "utf8");
+const source = ["pdf-reader.js", "preview.js"].map(name => readFileSync(join(__dirname, "../static", name), "utf8")).join("\n");
 const origin = "http://127.0.0.1:18765";
 
 function preview(globals = {}) {
-  return vm.runInNewContext(source + "\n({FilePreview, localFileLink, collectMarkdownAnchors, jumpMarkdown, markdownImageSource, readReportSource})", {
+  return vm.runInNewContext(source + "\n({FilePreview, bindPreviewScale, localFileLink, collectMarkdownAnchors, jumpMarkdown, markdownImageSource, readReportSource})", {
     URL, URLSearchParams, location: new URL(origin), clearTimeout,
     ...globals,
     window: {marked: {Marked: class { use() {} }}, focus() {}, ...globals.window},
@@ -134,7 +134,7 @@ test("image preview loads bytes through the authenticated image endpoint and han
     created.push(node);
     return node;
   };
-  const {FilePreview} = preview({$: id => nodes[id] ??= {}, element, ResizeObserver: class { observe() {} disconnect() {} }});
+  const {FilePreview} = preview({document: {}, $: id => nodes[id] ??= {setAttribute() {}, classList: {remove() {}}}, element, ResizeObserver: class { observe() {} disconnect() {} }});
   const current = FilePreview.current = {kind: "image", host: "local", cwd: "/tmp",
     path: "/tmp/图表.png", revision: "rev1"};
   let status = null;
@@ -169,6 +169,15 @@ test("image preview loads bytes through the authenticated image endpoint and han
   stage.listeners.pointercancel[0](touch(1, 80));
   stage.listeners.dblclick[0](touch(2, 240));
   assert.match(image.style.transform, /scale\(0.5\)/);
+  const viewer = FilePreview.imageViewer;
+  viewer.fit("height");
+  assert.equal(viewer.scale, 240/360);
+  viewer.fit("width");
+  assert.equal(viewer.scale, .5);
+  viewer.zoomFromCenter(3.5);
+  viewer.resize();
+  assert.equal(viewer.scale, 1.75);
+  assert.equal(nodes["preview-scale"].value, "175%");
   FilePreview.closePdf();
   assert.equal(FilePreview.imageObserver, null);
   image.listeners.error[0]();
@@ -309,4 +318,67 @@ test("dynamic HTML requires an explicit native viewer and drops superseded reque
   FilePreview.current = current;
   await FilePreview.runHtml();
   assert.match(nodes["file-action-status"].textContent, /更新 Mac 或 Android/);
+});
+
+test("preview shortcuts target the frontmost document and release workspace zoom on close", () => {
+  const nodes = {"file-dialog": {open: false}, "diagram-dialog": {open: false}, "input-dialog": {open:false}};
+  const {FilePreview} = preview({$: id => nodes[id]});
+  const changes = [];
+  FilePreview.pdf = {zoom: 1, scale(value) {changes.push(value); this.zoom = value;}};
+  assert.equal(FilePreview.zoom(1),false);
+  nodes["file-dialog"].open=true;
+  for(const step of [1,1,-1,0]) assert.equal(FilePreview.zoom(step),true);
+  assert.deepEqual(changes,[1.25,1.5,1.25,1]);
+  nodes["input-dialog"].open=true;
+  assert.equal(FilePreview.zoom(-1),false);
+  nodes["input-dialog"].open=false;
+  FilePreview.pdf=null;
+  FilePreview.imageViewer={graph:{},fit(){changes.push("fit");},zoomFromCenter(n){changes.push(n);}};
+  for(const step of [1,-1,0]) assert.equal(FilePreview.zoom(step),true);
+  assert.deepEqual(changes.slice(-3),[1.35,1/1.35,"fit"]);
+  FilePreview.imageViewer=null;
+  assert.equal(FilePreview.zoom(1),false);
+});
+
+test("mobile HTML opens only the selected document via the available native bridge", () => {
+  for (const android of [true,false]) {
+    const calls=[], listeners={}, nodes={};
+    const send=s=>calls.push(s);
+    const bridge=android?{workspaceNative:{browserHTML:send}}:{webkit:{messageHandlers:{browserHTML:{postMessage:send}}}};
+    const {FilePreview}=preview({
+      document:{body:{classList:{toggle(){}}}},clientParams:new URLSearchParams(), nativeClient:true,
+      MarkdownEditor:{init(){}},window:{...bridge,addEventListener(){}},
+      $: id => nodes[id]??={addEventListener(type,callback){listeners[id+type]=callback;}},
+    });
+    FilePreview.init();
+    assert.equal(nodes["html-browser"].hidden,false);
+    FilePreview.current={kind:"html",host:"server",path:"/private/report.html",htmlText:"<p>报告</p>"};
+    listeners["html-browserclick"]();
+    FilePreview.current={kind:"markdown"};
+    listeners["html-browserclick"]();
+    assert.deepEqual(calls,["<p>报告</p>"]);
+  }
+});
+
+test("preview percentage commits once on Enter or blur, Escape and invalid input preserve zoom", () => {
+  const {bindPreviewScale} = preview();
+  const calls = [], events = {};
+  let zoom = 1.75;
+  const field = {value: "175%", select() {}, blur: () => events.blur(),
+    addEventListener(name, fn) { events[name] = fn; }};
+  bindPreviewScale(field, () => zoom, value => calls.push(zoom = value));
+  const edit = (value, key) => {
+    events.focus();
+    field.value = value;
+    if (key) events.keydown({key, stopPropagation() {}, preventDefault() {}});
+    else field.blur();
+  };
+  edit("125%", "Escape");
+  edit("");
+  edit("175%");
+  assert.equal(field.value, "175%");
+  edit("150", "Enter");
+  edit("210％");
+  assert.deepEqual(calls, [1.5, 2.1]);
+  assert.equal(field.value, "210%");
 });

@@ -72,7 +72,7 @@ cd "dist/ios-v$(node -p "require('./packaging/package.json').version")"
 shasum -a 256 -c SHA256SUMS
 ```
 
-`MARKETING_VERSION` 使用不带 beta 后缀的版本号，每次分发同步递增 Debug 和 Release 的 `CURRENT_PROJECT_VERSION`。脚本拒绝覆盖已有目录。完成后回到仓库根目录。
+`MARKETING_VERSION` 使用不带预发布后缀的版本号，每次分发同步递增 Debug 和 Release 的 `CURRENT_PROJECT_VERSION`。脚本拒绝覆盖已有目录。完成后回到仓库根目录。
 
 1. 在已审核的提交上手动运行 [iOS 工作流](../../.github/workflows/ios.yml)，或推送匹配的 `ios-v` 标签触发。工作流只生成构件。解压下载的构件，校验 IPA，在 iPhone 和 iPad 上按[真机清单](../../ios/README.md#测试)自签测试。
 2. 将测试过的原始 `-unsigned.ipa` 与其他客户端放入同一版发布目录，统一生成 `SHA256SUMS`。个人签名包、证书和描述文件留在本机。iOS 和 iPadOS 使用手动签名与更新。
@@ -89,16 +89,19 @@ export VIBE_REMOTE_OUTPUT="$PWD/dist/remote-$version"
 export VIBE_ANYWHERE_MAC_OUTPUT="$PWD/dist/mac-$version"
 bash scripts/build-remote.sh
 bash mac/build.sh --remote-dir "$VIBE_REMOTE_OUTPUT"
+# export VIBE_ANDROID_WORKSPACE_KEY="$PWD/.signing/ota-ed25519.pem"
 bash android/build.sh
 bash scripts/package-client-beta.sh "$VIBE_ANYWHERE_MAC_OUTPUT/Vibe Anywhere.app" "$VIBE_REMOTE_OUTPUT" --all
 (cd "dist/clients-$version" && shasum -a 256 -c SHA256SUMS)
 ```
 
+在签名机上设置 `VIBE_ANDROID_WORKSPACE_KEY` 为签名密钥路径，可在 APK 中内置工作台。需要在 IPA 中内置工作台时，先生成 Linux 包，再保留 `VIBE_REMOTE_OUTPUT` 并设置 `VIBE_IOS_WORKSPACE_KEY` 为同一密钥路径，运行上节的 IPA 打包脚本。密钥留在签名机。未内置工作台的客户端会从 GitHub 下载。
+
 真机测试包括 Wi-Fi 与移动网络切换、锁屏 10 秒、5 分钟和 30 分钟，以及多会话过夜。Mac 上还要测试睡眠唤醒、切换 VPN 和多个预览窗口。记录恢复时间、隧道重建和页面重载次数，并核对草稿和终端是否回到原来的标签。
 
 ## 签名与发布
 
-在干净、已审核的同一提交上构建四端。使用 OpenSSL 3、Python 3.12 和 Android SDK。将 [Windows ZIP](../../windows/README.md) 放入 `dist/clients-<版本>/`。两个桌面客户端必须内置相同的 Linux 服务文件。发布附件 `update.json` 的签名覆盖仓库、版本及 Mac、Windows、Android 安装包的构建号、大小和 SHA-256。
+在干净、已审核的同一提交上构建四端。使用 OpenSSL 3、Python 3.12 和 Android SDK。将 [Windows ZIP](../../windows/README.md) 放入 `dist/clients-<版本>/`。两个桌面客户端必须内置相同的 Linux 服务文件。发布附件 `update.json` 的签名覆盖仓库、版本及 Mac、Windows、Android 安装包和 Linux 工作台 ZIP 的构建号、大小和 SHA-256。签名前会逐项核对工作台 ZIP 与 Mac 内置的安装器和服务包。
 
 独立分发的分支应在构建前更换仓库名和公钥。首次用 `(umask 077 && mkdir -p .signing && test ! -e .signing/ota-ed25519.pem && openssl genpkey -algorithm ED25519 -out .signing/ota-ed25519.pem)` 生成自己的密钥，将私钥保存在 `.signing/ota-ed25519.pem`，权限设为 `0600`。`publicKey` 使用 Ed25519 原始 32 字节公钥的 Base64。私钥和 Android 签名目录需离线备份。后续版本沿用原密钥并递增各端构建号。
 
@@ -118,4 +121,4 @@ bash android/tests/run-import.sh
 (cd "$folder" && shasum -a 256 *.apk *.zip *.ipa update.json > SHA256SUMS && shasum -a 256 -c SHA256SUMS)
 ```
 
-验收完成后，在对应提交上创建 GitHub Release 草稿，标签如 `v0.2.0`。上传同目录的四端安装包、Linux 服务 ZIP、源码 ZIP、`update.json` 和 `SHA256SUMS`，核验后发布。
+验收完成后，在对应提交上创建 GitHub Release 草稿，标签使用 `v` 加已验证的版本号。上传同目录的四端安装包、Linux 服务 ZIP、源码 ZIP、`update.json` 和 `SHA256SUMS`，核验后发布。

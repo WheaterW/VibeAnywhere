@@ -3,7 +3,9 @@ const assert = require("node:assert/strict");
 const {readFileSync} = require("node:fs");
 const {join} = require("node:path");
 const vm = require("./workspace-vm.cjs");
-const source = ["agent-controls", "delivery"].map(name =>
+const approval = readFileSync(join(__dirname, "../static/approval.js"),"utf8");
+const source = approval.slice(approval.indexOf("function claudeConfirmation("),approval.indexOf("// Advertise shortcuts")) +
+  ["agent-controls", "delivery"].map(name =>
   readFileSync(join(__dirname, "../static/" + name + ".js"), "utf8")).join("\n");
 
 function setup() {
@@ -812,4 +814,324 @@ test("Codex quota highlights remaining percent with a fixed UTC+8 reset, disting
   f.renderPanel(ctx);
   assert.deepEqual(nodes.filter(n => n.tag === "strong").map(n => n.text), ["5 小时额度 · 剩余 19%", "每周额度 · 剩余 42%"]);
   assert.ok(nodes.some(n => n.text === "重置时间 2026-12-27 01:05:00 (UTC+8)"));
+});
+
+const narrowClaude = [
+  "becomes the default for new sessions. For", "other/previous model names, specify with", "--model.", "",
+  "  1. Default (recommended)     Use the", "                              default model",
+  "                              (currently", "                              glm-5.4[1m])",
+  "❯ 2. glm-5.4 ✔                Custom Opus", "                              model",
+  "  3. deepseek-v4.1-flash-1214  Custom Sonnet", "                              model",
+  "  4. qwen4-max                Custom Haiku", "                              model",
+  "", "● High effort (default) ←/→ to adjust", "",
+  "Enter to set as default · s to use this", "session only · Esc to cancel"
+];
+
+test("Claude recognizes a clipped picker, reads the checked model and uses the wrapped session-only key",()=>{
+  const f=nativePanel("claude","model"), ctx=f.controls.current;
+  frame(f,narrowClaude);
+  assert.equal(ctx.phase,"menu");
+  assert.equal(ctx.menu.sessionOnly,true);
+  assert.equal(f.view.agentModel,"glm-5.4");
+  assert.deepEqual(Array.from(ctx.menu.options,x=>x.name),["Default","glm-5.4","deepseek-v4.1-flash-1214","qwen4-max"]);
+  f.controls.applyChoice(ctx,ctx.menu,2);
+  const moved=narrowClaude.map(row=>row.replace("❯ 2.","  2.").replace("  3.","❯ 3."));
+  frame(f,["Select model",...moved]);
+  assert.deepEqual(f.sent,["down","s"]);
+  assert.equal(f.view.agentModel,"glm-5.4");
+  frame(f,["⎿  Set model to deepseek-v4.1-flash-1214 for this session only","❯"]);
+  assert.equal(f.view.agentModel,"deepseek-v4.1-flash-1214");
+});
+
+test("a wrapped Claude picker requires intact scope and cancellation hints",()=>{
+  const {agentMenu}=setup();
+  assert.equal(agentMenu(narrowClaude,"codex"),null);
+  assert.equal(agentMenu(["Allow this action?",...narrowClaude],"claude"),null);
+  assert.equal(agentMenu(narrowClaude.slice(0,-1),"claude"),null);
+  assert.equal(agentMenu([...narrowClaude,"❯"],"claude"),null);
+  assert.equal(agentMenu([...narrowClaude.slice(0,-2),"Allow this action?",...narrowClaude.slice(-2)],"claude"),null);
+  assert.equal(agentMenu([...narrowClaude.slice(0,-2),"Enter to set as default · s to use this","Esc to cancel"],"claude"),null);
+});
+
+test("Claude lightning is separate from the model and effort controls even when the CLI is busy",()=>{
+  const f=setup(), nodes={};
+  const get=id=>nodes[id]??={open:true,close(){},replaceChildren(...children){this.children=children;}};
+  Object.assign(f.env,{$:get,showActionPanel(){},positionActionPanel(){},element:(tag,css,text)=>({text}),
+    button:text=>({text}),rows:["Working (esc to interrupt)"],emptyNativePrompt:()=>true,waitingForAgy:()=>false});
+  Object.assign(f.session,{kind:"claude",attached:true,id:null});
+  f.controls.render=f.renderPanel;
+  f.controls.open("model");
+  assert.deepEqual(get("agent-body").children.map(x=>x.text),["选择模型","思考强度"]);
+  f.controls.open("fast");
+  assert.equal(get("agent-heading").textContent,"快速模式");
+  assert.ok(!get("agent-body").children.some(n=>/选择模型|思考强度/.test(n.text)));
+  assert.deepEqual(f.sent,[]);
+  f.env.rows=["❯"];
+  f.controls.close();
+  f.controls.open("fast");
+  assert.deepEqual(f.sent,["/fast"]);
+  assert.equal(get("agent-heading").textContent,"快速模式");
+});
+
+test("AGY automatically collects overlapping pages once, including a reset on the next page",()=>{
+  const f=nativePanel("agy","usage"), ctx=f.controls.current;
+  const quota=(first,last,...rows)=>[agyRule,">",agyRule,...rows,"("+first+"–"+last+" of 11 lines)",...agyQuota.slice(-3)];
+  const first=quota(1,4,"└ Models & Quota","GEMINI MODELS","Weekly Limit Remaining","[░] 92.02%");
+  const second=quota(4,7,"[░] 92.02%","Refreshes in 2d","Five Hour Limit Remaining","[█] 100%");
+  frame(f,first);
+  f.timers.get(120)();
+  frame(f,first);
+  frame(f,first.map(s=>s.replace("92.02","92.01")));
+  assert.deepEqual(f.sent,["\x1b[6~"]);
+  frame(f,second);
+  f.timers.get(120)();
+  frame(f,quota(8,11,"CLAUDE AND GPT MODELS","Weekly Limit Remaining","[░] 20%","Refreshes in 3h"));
+  assert.deepEqual(f.sent,["\x1b[6~","\x1b[6~"]);
+  assert.deepEqual(Array.from(f.view.agentInfo.windows,w=>w.remaining),[92.02,100,20]);
+  assert.equal(f.view.agentInfo.windows[0].resetText,"Refreshes in 2d");
+  assert.equal(ctx.quota.last,11);
+  assert.equal(ctx.quota.history.length,10);
+});
+
+test("AGY auto paging stops when the panel closes, an approval appears, or the counter stalls",()=>{
+  for(const reason of ["close","approval","socket","stall","gap"]){
+    const f=nativePanel("agy","usage"), ctx=f.controls.current;
+    frame(f,agyQuota);
+    const advance=f.timers.get(120);
+    if(reason==="close") f.controls.close();
+    if(reason==="approval") f.env.Approval.current={};
+    if(reason==="socket") f.view.socket={readyState:1};
+    advance();
+    if(reason==="stall" || reason==="gap"){
+      if(reason==="gap") frame(f,[agyRule,">",agyRule,"ignored","(25-34 of 34 lines)",...agyQuota.slice(-3)]);
+      f.timers.get(3000)?.();
+      assert.ok(ctx.error);
+      frame(f,agyQuota);
+      assert.deepEqual(f.sent,["\x1b[6~"]);
+    } else assert.deepEqual(f.sent,[]);
+  }
+});
+
+const switchModel = ["❯ /model","  ⎿  Kept model as glm-5.4","❯ /model", "", "─".repeat(80),
+  "  Switch model?", "  Your next response will be slower and use more tokens", "",
+  "  This conversation is cached for the current model. Switching to deepseek-v4.1-flash-1214 means the full",
+  "  history gets re-read on your next message.", "",
+  "  ❯ 1. Yes, switch to deepseek-v4.1-flash-1214", "    2. No, go back", ""];
+
+function switchPanel() {
+  const f=nativePanel("claude","model"), ctx=f.controls.current;
+  const moved=narrowClaude.map(row=>row.replace("❯ 2.","  2.").replace("  3.","❯ 3."));
+  frame(f,moved);
+  f.controls.applyChoice(ctx,ctx.menu,2);
+  frame(f,switchModel);
+  assert.equal(ctx.phase,"menu");
+  assert.equal(ctx.menu.switchTarget,"deepseek-v4.1-flash-1214");
+  assert.deepEqual(f.sent,["s"]);
+  return {f,ctx,moved};
+}
+
+test("Claude cache warning requires a fresh decision and waits for a model receipt",()=>{
+  const {f,ctx}=switchPanel();
+  frame(f,switchModel);
+  const menu=ctx.menu;
+  f.controls.applyChoice(ctx,menu,0);
+  f.controls.applyChoice(ctx,menu,0);
+  frame(f,switchModel);
+  assert.deepEqual(f.sent,["s","enter"]);
+  assert.equal(f.view.agentModel,"glm-5.4");
+  frame(f,["⎿  Set model to deepseek-v4.1-flash-1214 for this session only","❯"]);
+  assert.equal(ctx.phase,"result");
+  assert.equal(f.view.agentModel,"deepseek-v4.1-flash-1214");
+});
+
+test("Claude go back rechecks the cursor before submitting and accepts the picker or a kept-model receipt",()=>{
+  for(const returns of [true,false]){
+    const {f,ctx,moved}=switchPanel();
+    f.controls.applyChoice(ctx,ctx.menu,1);
+    frame(f,switchModel);
+    assert.deepEqual(f.sent,["s","down"]);
+    frame(f,switchModel.map(s=>s.replace("❯ 1.","  1.").replace("  2.","❯ 2.")));
+    assert.deepEqual(f.sent,["s","down","enter"]);
+    frame(f,returns ? moved : ["❯ /model","⎿  Kept model as glm-5.4","❯"]);
+    assert.equal(ctx.phase,returns?"menu":"result");
+    if (returns) assert.equal(ctx.menu.switchTarget,undefined);
+    assert.equal(f.view.agentModel,"glm-5.4");
+  }
+});
+
+test("Claude model confirmation tolerates wrapping but never submits a changed prompt or sends Esc on dismissal",()=>{
+  const {f,ctx}=switchPanel();
+  const wrapped=[...switchModel.slice(0,11),"❯ 1. Yes, switch to","     deepseek-v4.1-flash-1214","  2. No, go back"];
+  assert.equal(f.agentMenu(wrapped,"claude").switchTarget,ctx.menu.switchTarget);
+  assert.equal(f.agentMenu(switchModel,"codex"),null);
+  assert.equal(f.agentMenu([...switchModel,"❯"],"claude"),null);
+  f.env.rows=switchModel.map(s=>s.replace("deepseek-v4.1-flash-1214","other"));
+  f.controls.applyChoice(ctx,ctx.menu,0);
+  assert.deepEqual(f.sent,["s"]);
+  const other=switchPanel();
+  other.f.controls.close(true);
+  assert.deepEqual(other.f.sent,["s"]);
+});
+
+function usagePanel(kind, live=false) {
+  const f=nativePanel(kind,""), requests=[], nodes={};
+  f.controls.current=null;
+  f.session.attached=true;
+  const get=id=>nodes[id]??={open:false,close(){this.open=false;},replaceChildren(){}};
+  Object.assign(f.env,{AbortController, $:get, showActionPanel(dialog){dialog.open=true;},
+    usageCommands:new Map([["codex","status"],["claude","usage"],["agy","usage"]]),
+    emptyNativePrompt:()=>true,waitingForAgy:()=>false,rows:["❯"],
+    claudeComposer:()=>({text:f.env.rows[0].slice(2)}),
+    api:async (_, {params})=>{
+      requests.push(params.refresh);
+      const fresh=live && params.refresh;
+      return {id:"same",kind,live:!!fresh,windows:fresh?[{remaining:83}]:params.refresh?[]:[{remaining:23}]};
+    }});
+  return {...f,requests,get};
+}
+
+test("Usage offers a single guarded refresh and retains the last quota when busy",async()=>{
+  const f=usagePanel("codex",true), body=f.get("agent-body");
+  body.replaceChildren=(...children)=>{body.nodes=children;};
+  Object.assign(f.env,{kindName:{codex:"Codex"},hostLabel:x=>x,positionActionPanel(){},
+    element:(tag,css,text)=>({text,setAttribute(){}}),button:(text,css,click)=>({text,click})});
+  f.controls.render=f.renderPanel;
+  const actions=()=>body.nodes.filter(n=>n.click);
+  f.controls.open("usage");
+  assert.deepEqual(actions().map(n=>n.text),["刷新中…"]);
+  assert.equal(actions()[0].disabled,true);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(actions().map(n=>n.text),["刷新"]);
+  const refresh=actions()[0];
+  refresh.click(); refresh.click();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(f.requests,[0,1,0,1]);
+  f.env.rows=["Working (esc to interrupt)"];
+  f.env.api=async()=>({id:"same",kind:"codex",windows:[]});
+  actions()[0].click();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(f.view.agentInfo.windows[0].remaining,83);
+  assert.equal(f.view.agentInfo.live,false);
+  assert.deepEqual(f.sent,[]);
+  assert.deepEqual(actions().map(n=>n.text),["刷新"]);
+});
+
+test("opening Usage queries Claude every time and waits for the exact echo",()=>{
+  const f=usagePanel("claude");
+  for(let i=0;i<2;i++){
+    f.controls.open("usage");
+    assert.deepEqual(f.sent.slice(i*3),["/usage"]);
+    frame(f,["❯ /us"]);
+    assert.deepEqual(f.sent.slice(i*3),["/usage"]);
+    frame(f,["❯ /usage"]);
+    frame(f,["Settings Status Config Usage","Current week 81% left","Esc to cancel"]);
+    assert.equal(f.view.agentInfo.windows[0].remaining,81);
+    f.controls.open("usage");
+    frame(f,["❯"]);
+    assert.deepEqual(f.sent.slice(i*3),["/usage","enter","esc"]);
+  }
+});
+
+test("Usage prefers fresh CLI data, falls back once on a stale snapshot and never queues a busy command",async()=>{
+  for (const kind of ["agy","codex"]) for (const live of [true,false]) {
+    const f=usagePanel(kind,live);
+    f.controls.open("usage");
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.deepEqual(f.requests,kind==="codex"?[0,1]:[1]);
+    assert.deepEqual(f.sent,live?[]:[kind==="codex"?"\x1b[200~/status\x1b[201~":"/usage"]);
+    if(live) {
+      assert.equal(f.view.agentInfo.windows[0].remaining,83);
+      f.controls.close();
+      f.controls.open("usage");
+      await new Promise(resolve=>setImmediate(resolve));
+      assert.equal(f.requests.filter(Boolean).length,2);
+      assert.deepEqual(f.sent,[]);
+    }
+  }
+  for(const kind of ["claude","codex","agy"]) for(const reason of ["approval","draft","busy","input","switch","expired","close"]) {
+    if(kind==="claude" && ["switch","expired","close"].includes(reason)) continue;
+    const f=usagePanel(kind);
+    if(reason==="approval") f.env.Approval.current={};
+    if(reason==="draft") f.get("message").value="unsent";
+    if(reason==="busy") f.env.rows=["Working (esc to interrupt)"];
+    if(reason==="input") f.env.emptyNativePrompt=()=>false;
+    if(reason==="expired") f.env.api=async()=>{throw {status:401};};
+    f.controls.open("usage");
+    if(reason==="close") f.controls.close();
+    if(reason==="switch") f.view.socket={readyState:1};
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.deepEqual(f.sent,[],kind+" "+reason);
+  }
+});
+
+const currentModels = ["Select Model and Effort", "› 1. GPT-6.3 Astra (current)  Our most capable model.",
+  "  2. GPT-6.2 Astra            Previous generation", "↓", "  enter select · esc back"];
+
+test("Codex returning to the same committed model parent releases chat without a second Enter", () => {
+  const f = closing("model","menu",currentModels);
+  const c = f.controls, ctx = c.current;
+  c.applyChoice(ctx, ctx.menu, 0);
+  frame(f,effort);
+  c.applyChoice(ctx, ctx.menu, 3);
+  frame(f,currentModels);
+  frame(f,currentModels);
+  frame(f,["› Ask Codex to do anything","GPT-6.3 Astra xhigh fast · /test"]);
+  assert.deepEqual(f.sent,["enter","enter","esc"]);
+  assert.equal(c.current,null);
+  assert.equal(c.exiting,null);
+  assert.equal(f.view.agentLock,false);
+});
+
+test("Codex Back, changed current choice and unrelated menus do not trigger dismissal", () => {
+  for (const action of ["back","changed","approval"]) {
+    const f = closing("model","menu",currentModels);
+    const c = f.controls, ctx = c.current;
+    c.applyChoice(ctx, ctx.menu, 0);
+    frame(f,effort);
+    if (action === "back") c.back(ctx);
+    else c.applyChoice(ctx, ctx.menu, 3);
+    frame(f,action === "back" ? currentModels : action === "approval" ? ["Approval"] :
+      currentModels.map(row => row.replace(" (current)","").replace("6.2 Astra","6.2 Astra (current)")));
+    assert.deepEqual(f.sent,["enter",action === "back" ? "esc" : "enter"]);
+  }
+});
+
+test("chat recovers a clipped Codex model list without typing or taking over an approval", () => {
+  const f = closing("model","menu",currentModels.slice(1));
+  const c = f.controls;
+  c.current = null;
+  const calls = [];
+  c.open = tab => calls.push(tab);
+  f.env.Approval = {current:{key:"approval"}};
+  assert.equal(c.resumeCodexPicker(),false);
+  f.env.Approval.current = null;
+  assert.equal(c.resumeCodexPicker(),true);
+  assert.deepEqual(calls,["model"]);
+  assert.deepEqual(f.sent,[]);
+  assert.equal(f.agentMenu(["Do you want to proceed?", ...f.env.rows],"codex"),null);
+  assert.equal(f.agentMenu(f.env.rows,"claude"),null);
+});
+
+test("dismissing Codex immediately after confirmation waits for a split parent redraw", () => {
+  for (const outcome of ["same", "idle", "approval", "another"]) {
+    const f = closing("model", "menu", currentModels);
+    const c = f.controls, ctx = c.current;
+    c.applyChoice(ctx, ctx.menu, 0);
+    frame(f, effort);
+    c.applyChoice(ctx, ctx.menu, 3);
+    c.close(true);
+    frame(f, effort);
+    frame(f, []);
+    frame(f, currentModels.slice(0,-1));
+    assert.deepEqual(f.sent, ["enter","enter"]);
+    if (outcome === "same") {
+      frame(f, currentModels);
+      frame(f, currentModels);
+    } else if (outcome === "approval") frame(f, ["Approval"]);
+    else if (outcome === "another") frame(f, picker);
+    frame(f, ["› Ask Codex to do anything", "GPT-6.3 Astra xhigh fast · /test"]);
+    assert.deepEqual(f.sent, outcome === "same" ? ["enter","enter","esc"] : ["enter","enter"], outcome);
+    assert.equal(c.exiting, null);
+    assert.equal(f.view.agentLock, false);
+  }
 });

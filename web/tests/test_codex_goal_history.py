@@ -19,6 +19,27 @@ def goal_event(created, updated, objective, status, ordinal=1):
 
 
 class CodexGoalRecognitionTest(unittest.TestCase):
+    def test_goal_blocks_keep_offsets_ordinals_and_partial_appends(self):
+        with tempfile.TemporaryDirectory() as home:
+            log = Path(home) / "rollout.jsonl"
+            event = json.dumps({"payload": {"type": "thread_goal_updated", "threadId": "one",
+                                             "goal": {"objective": "测试"}}}).encode()
+            prefix = b"{}\n" + b" " * (1024 * 1024 - 15) + b"{}\n"
+            body = prefix + event + b"\n" + event + b"\nnoise\n"
+            log.write_bytes(body + event[:35])
+
+            def positions():
+                return [(row[0], row[1]) for row in conversation.codex_goal_events(log, conversation.stat_key(log))]
+
+            first = [(2, len(prefix)), (3, len(prefix) + len(event) + 1)]
+            self.assertEqual(positions(), first)
+            with log.open("ab") as out:
+                out.write(event[35:] + b"\n")
+            self.assertEqual(positions(), first + [(5, len(body))])
+            self.assertEqual(positions(), first + [(5, len(body))])
+            log.write_bytes(event + b"\n")
+            self.assertEqual(positions(), [(0, 0)])
+
     def history(self, events, commands=(), current=None, entries=()):
         segment = ("session", Path("rollout.jsonl"), None, None, {"session"})
         with patch.object(conversation, "codex_goal_events", return_value=events):

@@ -15,8 +15,8 @@ printf '%s  %s\n' dfb7bae2f404cfe0b72b4d23944698cb716b7665171812a0a4d0f5926c0fac
 classpath="$json:$scratch/ssh-android.jar:$scratch/zxing.jar:${ANDROID_SDK_ROOT:?}/platforms/android-35/android.jar"
 src=app/src/main/java/app/vibeanywhere/android
 javac --release 8 -encoding UTF-8 -classpath "$classpath" -d "$scratch/classes" \
-    "$src"/{Ui,QrDecoder,MacPairing,ConnectionImport,WorkspaceCookie,WorkspaceConnection,ConnectionProfiles,DeviceKey,ConnectionFailure}.java tests/ImportTest.java
+    "$src"/{Ui,QrDecoder,MacPairing,ConnectionImport,WorkspaceCookie,ReleaseFeed,WorkspaceConnection,ConnectionProfiles,DeviceKey,ConnectionFailure}.java tests/ImportTest.java
 java -Djava.awt.headless=true -cp "$scratch/classes:$classpath" app.vibeanywhere.android.ImportTest "$@"
 javac --release 8 -encoding UTF-8 -classpath "$scratch/classes:$classpath" -d "$scratch/classes" \
-    "$src/ReleaseFeed.java" tests/ReleaseFeedTest.java
+    tests/ReleaseFeedTest.java
 java -cp "$scratch/classes:$classpath" app.vibeanywhere.android.ReleaseFeedTest

@@ -192,8 +192,17 @@ internal static class Tests {
             !Workspace.LocalAsset("0.2.0-beta.27","/") && !Workspace.LocalAsset("0.2.0-beta.26","/api/sessions"),"local assets limited to compatible workspaces");
         var latest=ClientUpdates.Latest(new[]{
             new ClientUpdates.Release{tag_name="v0.2.0-beta.9"},new ClientUpdates.Release{tag_name="v0.2.0-beta.25"},
-            new ClientUpdates.Release{tag_name="v1.0.0",draft=true},new ClientUpdates.Release{tag_name="v0.2.0-beta.3"}});
+            new ClientUpdates.Release{tag_name="v1.0.0",draft=true},new ClientUpdates.Release{tag_name="v0.2.0-beta.3"}},"0.2.0-beta.2");
         Assert(latest.tag_name=="v0.2.0-beta.25","release order ignores drafts");
+        var channel=new[]{new ClientUpdates.Release{tag_name="v0.2.2-beta.1"},
+            new ClientUpdates.Release{tag_name="v0.2.1"},new ClientUpdates.Release{tag_name="v0.2.3",prerelease=true}};
+        Assert(ClientUpdates.Latest(channel,"0.2.0").tag_name=="v0.2.1","stable skips both kinds of preview");
+        Assert(ClientUpdates.Latest(channel,"0.2.0-beta.4").tag_name=="v0.2.3","beta can see previews");
+        var previews=new[]{new ClientUpdates.Release{tag_name="v0.3.0-rc.10"},
+            new ClientUpdates.Release{tag_name="v0.3.0-beta.999"},new ClientUpdates.Release{tag_name="v0.4.0-rc.01"}};
+        Assert(ClientUpdates.Latest(previews,"0.3.0-rc.2").tag_name=="v0.3.0-rc.10","RC follows beta");
+        Assert(ClientUpdates.Latest(previews,"0.2.0")==null,"stable skips RC");
+        Assert(Remote.CanUpgrade("0.3.0-rc.2","0.3.0-rc.10") && Remote.CanUpgrade("0.3.0-rc.10","0.3.0"),"RC ordering");
         var key=new Org.BouncyCastle.Crypto.Parameters.Ed25519PrivateKeyParameters(new Org.BouncyCastle.Security.SecureRandom());
         var signer=new Org.BouncyCastle.Crypto.Signers.Ed25519Signer();
         string digest;
@@ -239,13 +248,22 @@ internal static class Tests {
         Assert(!window.Shortcut(Keys.Oemplus) && !window.Shortcut(Keys.Control|Keys.Alt|Keys.OemMinus),"plain and AltGr input pass through");
         window.Shortcut(Keys.Control|Keys.Subtract);
         window.Shortcut(Keys.Control|Keys.OemMinus);
+        await Until(()=>window.Pref.ZoomPercent==90,"keyboard zoom 90");
         Assert(window.Pref.ZoomPercent==90 && bar.Height<initial,"keyboard and keypad zoom out");
         window.Shortcut(Keys.Control|Keys.NumPad0);
+        await Until(()=>window.Pref.ZoomPercent==100,"keyboard zoom 100");
         Assert(window.Pref.ZoomPercent==100 && bar.Height==initial,"reset restores original DPI layout");
         window.Shortcut(Keys.Control|Keys.Add);
         window.Shortcut(Keys.Control|Keys.Oemplus);
+        await Until(()=>window.Pref.ZoomPercent==120,"keyboard zoom 120");
         Assert(window.Pref.ZoomPercent==120,"keypad plus and Ctrl+=");
         window.Shortcut(Keys.Control|Keys.D0);
+        await Until(()=>window.Pref.ZoomPercent==100,"keyboard reset");
+        var web=page.Browser.CoreWebView2;
+        await web.ExecuteScriptAsync("window.oldZoom=window.workspacePreviewZoom; window.workspacePreviewZoom=n=>{window.zoomValue=n;return true;}");
+        window.Shortcut(Keys.Control|Keys.Add);
+        await web.ExecuteScriptAsync("window.workspacePreviewZoom=window.oldZoom");
+        Assert(await web.ExecuteScriptAsync("window.zoomValue")=="1" && window.Pref.ZoomPercent==100,"preview zoom leaves workspace at 100%");
     }
     static async Task TestHDLayout(Workspace page) {
         var window=page.Owner;
@@ -301,7 +319,7 @@ internal static class Tests {
             current.attached=true;
             socket=activeView.socket={readyState:WebSocket.OPEN,close(){},send(){}};
             updateConnectionControls();
-            return ['disconnect-session','close-terminal'].every(id=>getComputedStyle($(id)).display==='none')
+            return ['disconnect-session','close-terminal'].every(id=>!$(id))
               && !$('exit-session').hidden && !$('reconnect').hidden
               && !!document.querySelector('.session-tab.active .session-tab-close');
         })()");
@@ -514,7 +532,9 @@ internal static class Tests {
         CloseButton(window,pages[0]).PerformClick();
         Assert(childA.WaitForExit(2000),"closing background tab terminates its transport");
         Assert(window.Active==pages[1] && pages[1].Online && await b.ExecuteScriptAsync("document.querySelector('input').value")=="\"unsent\"","closing background tab preserves active connection and draft");
+        await b.ExecuteScriptAsync("document.querySelector('input').value='';window.workspaceHasUnsavedInput=()=>false");
         window.ToggleConnection();
+        await Until(()=>pages[1].IsDisposed,"disconnect after draft check");
         Assert(window.Active!=null && window.Active.Name==pages[1].Name && !window.Active.Online && pages[1].IsDisposed,"disconnect retains offline host");
         window.ToggleConnection();
         await Until(()=>window.Active.Online,"reconnect retained host");

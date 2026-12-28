@@ -34,7 +34,7 @@ test("the quota stays inside the panel, even after a live update", () => {
 test("Chat, Terminal and Shell share a single interrupt under More, bound to the active connection", () => {
   assert.doesNotMatch(html,/id="interrupt-session"/);
   for (const mode of ["chat","terminal","shell"]) {
-    let actions = [], interrupts = 0, prompts = 0;
+    let actions = [], interrupts = 0;
     const dialog = {open:true, close(){this.open = false;}};
     const nodes = {"agent-dialog":dialog,"terminal-wrap":{hidden:mode === "chat"},
       "agent-body":{replaceChildren(...children){ actions = children; }}};
@@ -45,7 +45,7 @@ test("Chat, Terminal and Shell share a single interrupt under More, bound to the
     const controls = vm.runInNewContext(source + "\nAgentControls", {
       $,state:{current:session},activeView:view,WebSocket:{OPEN:1},clearTimeout,
       button:(text,css,click) => ({text,css,click}), positionActionPanel(){}, updateConnectionControls(){},
-      interruptSession(){interrupts++;}, Approval:{toggleControls(open){if (open) prompts++;}},
+      interruptSession(){interrupts++;},
     });
     const ctx = {session,view,socket,tab:"more"};
     controls.current = ctx;
@@ -65,7 +65,7 @@ test("Chat, Terminal and Shell share a single interrupt under More, bound to the
     stop[0].click();
     stop[0].click();
     assert.equal(interrupts,1);
-    assert.equal(prompts,0);
+    assert.ok(!actions.some(a => a.text === "操作当前提示"));
     assert.equal(dialog.open,false);
   }
 });

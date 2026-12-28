@@ -1,5 +1,13 @@
 "use strict";
 
+function displayPreviewZoom(zoom, min, max, fit) {
+  const field = $("preview-scale");
+  if (document.activeElement !== field) field.value = Math.round(zoom * 100) + "%";
+  $("preview-minus").disabled = zoom <= min;
+  $("preview-plus").disabled = zoom >= max;
+  for (const axis of ["width", "height"]) $("preview-fit-" + axis).setAttribute("aria-pressed", String(fit === axis));
+}
+
 // Keep only the visible paper and its neighbours decoded. Page geometry is
 // independent of image loading, so a slow page never blanks the whole reader.
 class PdfReader {
@@ -58,6 +66,7 @@ class PdfReader {
     this.pendingPages = new Map();
     this.abort = new AbortController();
     this.horizontal = stored("pdf-horizontal", false) === true;
+    this.fitMode = ["width", "height"].includes(position?.fitMode) ? position.fitMode : null;
     this.zoom = position?.zoom ?? (displaySizes.pdf || 100) / 100;
     this.body.classList.add("pdf-reader");
     this.body.replaceChildren(this.track);
@@ -107,23 +116,21 @@ class PdfReader {
     const input = $("file-page-number");
     $("pdf-total").textContent = "/ " + this.count;
     this.on(input, "focus", () => input.select());
-    this.on(input, "keydown", event => {
-      if (event.key === "Enter") input.blur();
-      if (event.key === "Escape") {
-        event.stopPropagation();
-        input.value = this.file.page;
-        input.blur();
-      }
-    });
-    this.on(input, "change", () => {
-      if (/^\d+$/.test(input.value)) this.go(Number(input.value));
+    const jump = () => {
+      if (/^\d+$/.test(input.value) && Number(input.value) !== this.file.page) this.go(Number(input.value));
       input.value = this.file.page;
+    };
+    this.on(input, "keydown", event => {
+      if (event.isComposing || !["Enter", "Escape"].includes(event.key)) return;
+      event.stopPropagation();
+      event.preventDefault();
+      if (event.key === "Enter") jump();
+      else input.value = this.file.page;
+      input.blur();
     });
+    this.on(input, "change", jump);
     this.on($("file-prev"), "click", () => this.go(this.file.page - 1));
     this.on($("file-next"), "click", () => this.go(this.file.page + 1));
-    this.on($("pdf-minus"), "click", () => this.scale(this.zoom - .25));
-    this.on($("pdf-plus"), "click", () => this.scale(this.zoom + .25));
-    this.on($("pdf-scale"), "click", () => this.scale(1));
     this.on($("file-dialog"), "keydown", event => {
       if (event.target.matches("input,select") || event.ctrlKey || event.metaKey || event.altKey) return;
       switch (event.key) {
@@ -137,7 +144,10 @@ class PdfReader {
       event.preventDefault();
     });
     this.on(this.body, "wheel", event => {
-      if (!event.ctrlKey && !event.metaKey) return;
+      if (!event.ctrlKey && !event.metaKey) {
+        if (this.horizontal) this.pageWheel(event);
+        return;
+      }
       event.preventDefault();
       const {x, y} = this.point(event);
       this.scale(this.zoom * Math.exp(-event.deltaY * .003), this.anchor(x, y), x, y);
@@ -153,8 +163,9 @@ class PdfReader {
       const a = this.point(touches[0]), b = this.point(touches[1]);
       return {x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, distance: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y))};
     };
-    let pinch;
+    let pinch, swipe;
     this.on(this.body, "touchstart", event => {
+      swipe = this.horizontal && event.touches.length === 1 ? this.swipeStart(event.touches[0]) : null;
       if (event.touches.length !== 2) return;
       if (event.cancelable) event.preventDefault();
       const {x, y, distance} = fingers(event.touches);
@@ -166,7 +177,45 @@ class PdfReader {
       const {x, y, distance} = fingers(event.touches);
       this.scale(pinch.zoom * distance / pinch.distance, pinch.anchor, x, y);
     });
-    for (const name of ["touchend", "touchcancel"]) this.on(this.body, name, () => { pinch = null; }, true);
+    this.on(this.body, "touchend", event => {
+      if (swipe && !pinch && !event.touches.length && event.changedTouches.length) {
+        const end = this.point(event.changedTouches[0]);
+        const dx = swipe.x - end.x;
+        if (Math.abs(dx) >= 42 && Math.abs(dx) > Math.abs(end.y - swipe.y) * 1.4) this.turn(swipe, dx);
+      }
+      swipe = pinch = null;
+    }, true);
+    this.on(this.body, "touchcancel", () => { swipe = pinch = null; }, true);
+  }
+
+  // Pan an enlarged page first. Only a new gesture starting at an edge may turn it.
+  swipeStart(event) {
+    const page = this.file.page, node = this.sheets.get(page).node;
+    return {...this.point(event), page, prev: node.scrollLeft <= 1,
+      next: node.scrollLeft + node.clientWidth >= node.scrollWidth - 1};
+  }
+
+  turn(start, dx) {
+    if (this.horizontal && start.page === this.file.page && (dx > 0 ? start.next : start.prev)) {
+      this.go(start.page + Math.sign(dx));
+    }
+  }
+
+  pageWheel(event) {
+    const now = event.timeStamp;
+    if (!this.wheel || now - this.wheel.time > 200) {
+      this.wheel = {...this.swipeStart(event), distance: 0, turned: false};
+    }
+    const wheel = this.wheel;
+    wheel.time = now;
+    if (Math.abs(event.deltaX) <= Math.abs(event.deltaY)) return;
+    if (!wheel.turned && !(event.deltaX > 0 ? wheel.next : wheel.prev)) return;
+    event.preventDefault();
+    wheel.distance += event.deltaX * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? this.width : 1);
+    if (!wheel.turned && Math.abs(wheel.distance) >= 40) {
+      wheel.turned = true;
+      this.turn(wheel, wheel.distance);
+    }
   }
 
   point(event) {
@@ -175,8 +224,14 @@ class PdfReader {
   }
 
   scale(value, pos = this.anchor(), x, y) {
-    this.zoom = Math.min(4, Math.max(.5, Math.round(value * 100) / 100));
+    this.fitMode = null;
+    this.zoom = Math.min(8, Math.max(.1, Math.round(value * 100) / 100));
     this.layout(pos, x, y);
+  }
+
+  fit(axis) {
+    this.fitMode = axis;
+    this.layout({page: this.file.page});
   }
 
   go(page) {
@@ -196,7 +251,7 @@ class PdfReader {
 
   visiblePage(y = this.height / 2) {
     if (!this.horizontal) return this.pageAt(this.body.scrollTop + y);
-    return Math.min(this.count, Math.max(1, Math.round(this.body.scrollLeft / this.width) + 1));
+    return this.activePage;
   }
 
   // Express the focal point as a fraction of one sheet, never of the whole
@@ -206,7 +261,7 @@ class PdfReader {
     const scroller = this.horizontal ? this.sheets.get(page)?.node : this.body;
     const height = this.pageHeight(page);
     const top = this.horizontal ? Math.max(0, (this.height - height) / 2) : this.pageTop(page);
-    return {page, zoom: this.zoom,
+    return {page, zoom: this.zoom, fitMode: this.fitMode,
       x: (x + (scroller?.scrollLeft || 0) - Math.max(0, (this.width - this.paperWidth) / 2)) / this.paperWidth,
       y: (y + (scroller?.scrollTop || 0) - top) / height};
   }
@@ -226,9 +281,16 @@ class PdfReader {
     this.width = Math.max(1, body.clientWidth);
     this.height = Math.max(1, body.clientHeight);
     const limit = $("file-dialog").classList.contains("is-fullscreen") ? 1152 : 832;
-    this.paperWidth = Math.round(Math.min(this.width, limit) * this.zoom);
+    const base = Math.min(this.width, limit);
+    const ratio = this.ratios.get(page) || this.ratio;
+    if (this.fitMode === "width") this.zoom = Math.max(1, this.width - 16) / base;
+    if (this.fitMode === "height") this.zoom = Math.max(1, Math.floor((this.height - 16) / ratio)) / base;
+    this.paperWidth = Math.max(1, Math.round(base * this.zoom));
+    // One viewport, one active page. Native snap offsets can jump when the
+    // virtual window adds or removes neighbouring pages during a gesture.
+    this.activePage = page;
     if (this.horizontal) {
-      this.track.style.width = this.width * this.count + "px";
+      this.track.style.width = "100%";
       this.track.style.height = "100%";
     } else {
       this.inset = Math.max(0, (this.height - this.pageHeight(1)) / 2);
@@ -238,23 +300,21 @@ class PdfReader {
     }
     this.sheet(page);
     for (const sheet of this.sheets.values()) this.place(sheet);
-    if (this.horizontal) body.scrollLeft = (page - 1) * this.width;
+    if (this.horizontal) body.scrollLeft = body.scrollTop = 0;
     const scroller = this.horizontal ? this.sheets.get(page).node : body;
     const height = this.pageHeight(page);
     const top = this.horizontal ? 0 : this.pageTop(page);
     scroller.scrollLeft = (pos.x ?? .5) * this.paperWidth - (x ?? this.width / 2);
     scroller.scrollTop = pos.y == null ? top - Math.max(0, (this.height - height) / 2)
       : top + pos.y * height - (y ?? this.height / 2);
-    $("pdf-scale").textContent = Math.round(this.zoom * 100) + "%";
-    $("pdf-minus").disabled = this.zoom <= .5;
-    $("pdf-plus").disabled = this.zoom >= 4;
+    displayPreviewZoom(this.zoom, .1, 8, this.fitMode);
     this.update();
   }
 
   place({page, node, paper}) {
     const height = this.pageHeight(page);
+    node.hidden = this.horizontal && page !== this.activePage;
     Object.assign(node.style, {
-      left: (this.horizontal ? (page - 1) * this.width : 0) + "px",
       top: (this.horizontal ? 0 : this.pageTop(page)) + "px",
       width: this.horizontal ? this.width + "px" : "100%",
       height: (this.horizontal ? this.height : height) + "px",
@@ -358,7 +418,8 @@ class PdfReader {
         for (let n = page + 1; n < this.heights.length; n++) this.heights[n] += change;
         // A neighbouring landscape page does not change the snap offsets.
         // Repositioning the track here would interrupt an in-flight swipe.
-        if (this.horizontal) this.place(sheet);
+        if (this.fitMode === "height" && page === anchor.page) this.layout({page});
+        else if (this.horizontal) this.place(sheet);
         else this.layout(anchor);
       }
     } catch (error) {

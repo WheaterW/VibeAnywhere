@@ -14,13 +14,14 @@ using Org.BouncyCastle.Crypto.Signers;
 // Only an explicit signed Windows entry can authorize a Windows download.
 internal static class ClientUpdates {
     internal const string Version=Bundle.Version;
-    internal const int Build=13;
+    internal const int Build=36;
     const string Repo="WheaterW/VibeAnywhere";
     const string Key="IkzjE8izOGdzO/eWrHIZBJRLMnJORDb1Oezpkq0c9v4=";
     internal class Asset {public string name {get;set;}}
     internal class Release {
         public string tag_name {get;set;}
         public bool draft {get;set;}
+        public bool prerelease {get;set;}
         public Asset[] assets {get;set;}
     }
     class Envelope {public string payload {get;set;} public string signature {get;set;}}
@@ -54,17 +55,18 @@ internal static class ClientUpdates {
             throw new InvalidDataException("Invalid Windows update manifest");
         return pkg;
     }
-    internal static Release Latest(Release[] items) {
+    internal static Release Latest(Release[] items,string installed) {
         Release latest=null;
         foreach(var item in items) {
-            if(item.draft || !Regex.IsMatch(item.tag_name??"",@"\Av[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}(-beta\.[1-9][0-9]{0,8})?\z"))continue;
+            if(item.draft || !Regex.IsMatch(item.tag_name??"",@"\Av[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}(-(?:beta|rc)\.[1-9][0-9]{0,8})?\z"))continue;
+            if(!installed.Contains("-") && (item.prerelease || item.tag_name.Contains("-")))continue;
             if(latest==null || Remote.CanUpgrade(latest.tag_name.Substring(1),item.tag_name.Substring(1)))latest=item;
         }
         return latest;
     }
     static async Task<byte[]> Fetch(string url,int limit) {
         using(var http=new HttpClient(new HttpClientHandler{AllowAutoRedirect=false,UseCookies=false})) {
-            http.DefaultRequestHeaders.UserAgent.ParseAdd("VibeAnywhere-Windows/0.2");
+            http.DefaultRequestHeaders.UserAgent.ParseAdd("VibeAnywhere-Windows/0.3");
             http.MaxResponseContentBufferSize=limit;
             var uri=new Uri(url);
             for(int i=0;i<6;i++) {
@@ -84,7 +86,7 @@ internal static class ClientUpdates {
     }
     internal static async Task Check(MainWindow owner,bool manual) {
         var data=await Fetch("https://api.github.com/repos/"+Repo+"/releases?per_page=30",4194304);
-        var latest=Latest(Preferences.Json.Deserialize<Release[]>(Encoding.UTF8.GetString(data)));
+        var latest=Latest(Preferences.Json.Deserialize<Release[]>(Encoding.UTF8.GetString(data)),Version);
         if(latest==null)throw new InvalidDataException("No release metadata");
         if(owner.IsDisposed)return;
         var version=latest.tag_name.Substring(1);

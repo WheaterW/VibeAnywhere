@@ -23,7 +23,10 @@ private struct FixtureAuth: NIOSSHServerUserAuthenticationDelegate {
 private final class FixtureSession: ChannelInboundHandler {
     typealias InboundIn = SSHChannelData
     typealias OutboundOut = SSHChannelData
+    let legacy: Bool
+    init(legacy: Bool) { self.legacy = legacy }
     var relay = false
+    var received: Int?
     var header = ""
     func respond(_ text: String, _ context: ChannelHandlerContext) {
         let channel = context.channel
@@ -35,10 +38,21 @@ private final class FixtureSession: ChannelInboundHandler {
         switch exec.command {
         case "vibe-anywhere-open": respond("VIBE-ANYWHERE-WEB \(ticket)\n", context)
         case "vibe-anywhere-http": relay = true
+        case "vibe-anywhere-workspace-info:0.0.0" where legacy:
+            respond(#"{"current":"0.2.1-beta.28","previous":"","newer":false,"token":"fixture"}"#, context)
+        case "vibe-anywhere-workspace-info" where !legacy:
+            respond(#"{"current":"0.9.0","previous":"0.8.0","token":"fixture"}"#, context)
+        case "vibe-anywhere-workspace-upgrade:1.0.0:fixture": received = 0
+        case "vibe-anywhere-workspace-rollback:0.8.0:fixture": respond(#"{"ok":true}"#, context)
         default: context.close(promise: nil)
         }
     }
     func channelRead(context: ChannelHandlerContext, data: NIOAny) {
+        if let count = received, case .byteBuffer(let packet) = unwrapInboundIn(data).data {
+            received = count + packet.readableBytes
+            if received == 3 * 1024 * 1024 { respond(#"{"ok":true}"#, context) }
+            return
+        }
         guard relay, case .byteBuffer(let bytes) = unwrapInboundIn(data).data else {
             context.close(promise: nil)
             return
@@ -90,7 +104,20 @@ final class CoreTests: XCTestCase {
         ] { XCTAssertThrowsError(try WorkspaceLogin.validate(Data(value.utf8))) }
     }
 
-    func testLocalSSH() async throws {
+    func testWorkspaceOrder() throws {
+        let json = #"{"current":"0.3.0-rc.2","previous":"0.2.0","token":"t"}"#
+        let info = try JSONDecoder().decode(WorkspaceTunnel.ServiceInfo.self, from: Data(json.utf8))
+        XCTAssertTrue(info.canUpgrade(to: "0.3.0-rc.10"))
+        XCTAssertTrue(info.canUpgrade(to: "0.3.0"))
+        for target in ["0.3.0-beta.999", "0.3.0-rc.2", "0.4.0-rc.01", "0.4.0-rc.0", "unknown"] {
+            XCTAssertFalse(info.canUpgrade(to: target))
+        }
+    }
+
+    func testLocalSSH() async throws { try await exerciseTunnel(legacy: false) }
+    func testLegacyWorkspaceQuery() async throws { try await exerciseTunnel(legacy: true) }
+
+    private func exerciseTunnel(legacy: Bool) async throws {
         let device = DeviceIdentity()
         let host = NIOSSHPrivateKey(ed25519Key: .init())
         let group = MultiThreadedEventLoopGroup.singleton
@@ -101,7 +128,7 @@ final class CoreTests: XCTestCase {
                     inboundChildChannelInitializer: { child, kind in
                         guard kind == .session else { return child.eventLoop.makeFailedFuture(ClientIssue.denied) }
                         return child.eventLoop.makeCompletedFuture {
-                            try child.pipeline.syncOperations.addHandler(FixtureSession())
+                            try child.pipeline.syncOperations.addHandler(FixtureSession(legacy: legacy))
                         }
                     })
                 try channel.pipeline.syncOperations.addHandler(handler)
@@ -116,6 +143,20 @@ final class CoreTests: XCTestCase {
         let tunnel = try await WorkspaceTunnel.open(correct, identity: device)
         XCTAssertEqual(tunnel.origin.host, "127.0.0.1")
         XCTAssertEqual(tunnel.login.cookie, ticket)
+        try await tunnel.check()
+        let info = try await tunnel.serviceInfo()
+        if legacy {
+            defer { tunnel.close() }
+            XCTAssertEqual(info.current, "0.2.1-beta.28")
+            XCTAssertTrue(info.needsDesktop(for: "0.3.0-rc.2"))
+            XCTAssertFalse(info.canUpgrade(to: "0.3.0-rc.2"))
+            XCTAssertTrue(info.canUpgrade(to: "0.3.0"))
+            return
+        }
+        XCTAssertTrue(info.canUpgrade(to: "1.0.0"))
+        XCTAssertEqual(info.current, "0.9.0")
+        try await tunnel.changeService(info, version: "1.0.0", archive: Data(repeating: 7, count: 3 * 1024 * 1024))
+        try await tunnel.changeService(info, version: info.previous, archive: nil)
         try await tunnel.check()
         tunnel.close()
         for (route, key, issue) in [(try profile(device.publicKey), device, ClientIssue.changedKey),

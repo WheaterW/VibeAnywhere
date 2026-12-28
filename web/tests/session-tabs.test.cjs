@@ -96,6 +96,7 @@ function fixture() {
   tabs = makeNode("nav");
   viewbar = makeNode("div");
   viewbar.append(makeNode("span", "view-tools"), tabs);
+  const sidebar = makeNode("aside");
   const sandbox = {
     document: {activeElement: null},
     window: {},
@@ -109,7 +110,7 @@ function fixture() {
     WebSocket: {CONNECTING: 0, CLOSING: 3},
     mobileListVisible: () => false,
     updateHosts() {},
-    $: (id) => ({viewbar, "session-tabs": tabs}[id]),
+    $: (id) => ({viewbar, sidebar, "session-tabs": tabs}[id]),
     element: (tag, css, text) => makeNode(tag, css, text),
     button(text, css, callback, glyph) {
       const node = makeNode("button", css, text);
@@ -274,6 +275,12 @@ test("a lone mobile tab hides the strip and a second tab brings it back", () => 
   env.window.workspaceForeignTabs([]);
   assert.equal(tabs.hidden, true);
   assert.equal(viewbar.classList.contains("tabs-hidden"), true);
+  env.mobileListVisible = () => true;
+  env.window.workspaceForeignTabs([]);
+  assert.equal(tabs.parentElement, env.$("sidebar"));
+  assert.equal(tabs.hidden, false);
+  assert.ok(tabs.querySelector(".session-tab-close"));
+  env.mobileListVisible = () => false;
   addSession(env, {kind: "codex", id: "b", host: "local", title: "第二个标签"});
   env.window.workspaceForeignTabs([]);
   assert.equal(tabs.hidden, false);

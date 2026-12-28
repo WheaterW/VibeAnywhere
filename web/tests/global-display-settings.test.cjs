@@ -5,6 +5,7 @@ const {join} = require("node:path");
 const vm = require("node:vm");
 
 const app = readFileSync(join(__dirname, "../static/app.js"), "utf8");
+const theme = {mode: "system", light: "classic", dark: "vscode"};
 const ranges = app.slice(app.indexOf("const widthRanges ="), app.indexOf("const initialNativeDisplaySettings ="));
 const initial = app.slice(app.indexOf("const initialNativeDisplaySettings ="), app.indexOf("let pinnedTabs = [];"));
 const bridge = app.slice(app.indexOf("function nativeDisplayBridge()"), app.indexOf("async function api("));
@@ -14,7 +15,7 @@ function setup(extra = {}) {
   const record = {applied: [], remembered: [], resized: 0};
   const lines = {value: "4", options: ["2", "3", "4", "5", "6", "8", "10"].map(value => ({value}))};
   const context = {
-    window: {}, clientParams: new URLSearchParams(), displaySizes: {}, draftLines: 4, displayRevision: 0, fileDefaultHost: "", hiddenAgents: [],
+    workspaceTheme: {settings: theme}, window: {}, clientParams: new URLSearchParams(), displaySizes: {}, draftLines: 4, displayRevision: 0, fileDefaultHost: "", hiddenAgents: [],
     displayChoices: {chat: [12, 16, 18], "chat-width": [720, 960, 0], "sidebar-width": [248, 320], terminal: [10, 12]},
     $: id => id === "input-lines" ? lines : {},
     remember: (key, value) => record.remembered.push([key, JSON.parse(JSON.stringify(value))]),
@@ -58,7 +59,7 @@ test("the native display-settings bridge sends set and request messages", () => 
   vm.runInContext(bridge, context);
   vm.runInContext("sendNativeDisplaySettings(); requestNativeDisplaySettings();", context);
   assert.deepEqual(sent.map(message => JSON.parse(message)), [
-    {action: "set", sizes: {chat: 18}, draftLines: 5, fileHost: "", hiddenAgents: []},
+    {action: "set", sizes: {chat: 18}, draftLines: 5, fileHost: "", hiddenAgents: [], theme},
     {action: "request"},
   ]);
 });
@@ -111,7 +112,7 @@ test("Mac display settings also carry the shared workspace layout", () => {
   vm.runInContext(bridge, context);
   vm.runInContext("sendNativeDisplaySettings({seedLayout: true})", context);
   assert.deepEqual(JSON.parse(sent[0]), {
-    action: "set", sizes: {}, draftLines: 4, fileHost: "", hiddenAgents: [],
+    action: "set", sizes: {}, draftLines: 4, fileHost: "", hiddenAgents: [], theme,
     layout: {project: true, info: false, filesWidth: 320},
     focusLayout: true, filesOpen: true, seedLayout: true,
   });
@@ -153,4 +154,75 @@ test("a pinned size overrides the initial value, then accepts live broadcasts", 
   assert.deepEqual({...context.displaySizes}, {chat:16,terminal:12});
   context.window.workspaceApplyDisplaySettings(payload);
   assert.deepEqual({...context.displaySizes}, {chat:18,terminal:12});
+});
+
+function themedWorkspace({initialTheme, saved, dark = false, android} = {}) {
+  const element = value => ({
+    value, dataset: {accent: value}, addEventListener(name, fn) { this[name] = fn; },
+    setAttribute(name, state) { this[name] = state; },
+  });
+  const buttons = values => Object.fromEntries(values.map(value => [value, element(value)]));
+  const modes = buttons(["light", "dark", "system"]);
+  const colors = buttons(["classic", "vscode", "teal", "violet", "rose", "amber"]);
+  const nodes = {
+    "theme-mode": {querySelectorAll: () => Object.values(modes)},
+    "theme-accent": {querySelectorAll: () => Object.values(colors)},
+    "theme-reset": element(), "theme-accent-label": element(),
+  };
+  const media = {...element(), matches: dark};
+  const root = element(), sent = [];
+  const {context, record} = setup({
+    $: id => nodes[id], document: {documentElement: root}, window: {...element(), workspaceNative: android},
+    stored: () => saved, uiText: text => text, initialNativeDisplaySettings: {theme: initialTheme},
+    matchMedia: () => media, sendNativeDisplaySettings() { sent.push(JSON.parse(JSON.stringify(context.themeState.settings))); },
+  });
+  const source = app.slice(app.indexOf("function initWorkspaceTheme("), app.indexOf("function nativeDisplayBridge("));
+  vm.runInContext(source + "this.themeState = workspaceTheme;\n" + apply, context);
+  return {modes, colors, media, root: root.dataset, sent, record, reset: nodes["theme-reset"],
+    receive: context.window.workspaceApplyDisplaySettings};
+}
+
+test("each mode remembers its own accent and resets only the active one", () => {
+  const {modes, colors, root, sent, reset, record} = themedWorkspace();
+  assert.deepEqual(root, {scheme: "light", accent: "classic"});
+  colors.teal.click();
+  modes.dark.click();
+  assert.deepEqual(root, {scheme: "dark", accent: "vscode"});
+  colors.rose.click();
+  modes.light.click();
+  assert.equal(root.accent, "teal");
+  reset.click();
+  assert.equal(reset.disabled, true);
+  assert.equal(colors.classic["aria-pressed"], "true");
+  const last = {mode: "light", light: "classic", dark: "rose"};
+  assert.deepEqual(sent.at(-1), last);
+  assert.deepEqual(record.remembered.at(-1), ["bridge-theme", last]);
+  const restored = themedWorkspace({saved: last});
+  restored.modes.dark.click();
+  assert.equal(restored.root.accent, "rose");
+});
+
+test("system appearance follows changes without writing preferences or echoing native broadcasts", () => {
+  const {root, media, modes, sent, receive, colors} = themedWorkspace({initialTheme: theme, saved: {mode: "dark"}});
+  assert.equal(root.scheme, "light");
+  media.matches = true;
+  media.change();
+  assert.deepEqual(root, {scheme: "dark", accent: "vscode"});
+  assert.equal(modes.system["aria-pressed"], "true");
+  colors.violet.click();
+  assert.deepEqual(sent, [{...theme, dark: "violet"}]);
+  receive({theme: {...theme, mode: "dark", dark: "teal"}});
+  media.matches = false;
+  media.change();
+  receive({sizes: {}});
+  assert.deepEqual(root, {scheme: "dark", accent: "teal"});
+  assert.equal(sent.length, 1);
+  assert.equal(themedWorkspace({initialTheme: theme, android: {systemDark: () => true}}).root.scheme, "dark");
+});
+
+test("invalid appearance settings never become document attributes", () => {
+  const {root, modes} = themedWorkspace({saved: {mode: "bogus", light: "constructor", dark: []}});
+  assert.deepEqual(root, {scheme: "light", accent: "classic"});
+  modes.dark.click();
+  assert.equal(root.accent, "vscode");
 });

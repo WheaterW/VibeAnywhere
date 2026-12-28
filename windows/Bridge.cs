@@ -35,6 +35,7 @@ internal sealed partial class Workspace {
             web.Settings.IsZoomControlEnabled=false;
             view.ZoomFactor=Owner.Pref.ZoomPercent/100.0;
         }
+        if(popup)web.Settings.IsZoomControlEnabled=false;
         if(!popup)view.KeyDown+=(s,e)=>{
             if(MainWindow.ZoomStep(e.KeyData).HasValue || e.KeyData==Keys.F11 ||
                (e.Modifiers==Keys.Control && new[]{Keys.T,Keys.W,Keys.R,Keys.Oemcomma}.Contains(e.KeyCode))||
@@ -68,7 +69,7 @@ internal sealed partial class Workspace {
           if(self!==top || location.origin!=="+Json(Origin)+@" || location.pathname!=='/')return;
           window.windowsSavedPins=JSON.parse("+pins+@");
           const handlers={};
-          for(const type of ['workspaceTabs','workspaceFocus','workspaceLocation','workspaceDisplaySettings','workspaceOpenFile','workspacePins','interactiveHTML','browserHTML','browserHTMLFile'])
+          for(const type of ['workspaceTabs','workspaceSidebar','workspaceFocus','workspaceLocation','workspaceDisplaySettings','workspaceOpenFile','workspacePins','interactiveHTML','browserHTML','browserHTMLFile'])
             handlers[type]={postMessage:body=>chrome.webview.postMessage({type,body})};
           window.webkit={messageHandlers:handlers};
         })()";
@@ -76,6 +77,11 @@ internal sealed partial class Workspace {
     }
     void Receive(string type,object body) {
         var pref=Owner.Pref;
+        if(type=="workspaceSidebar") {
+            SidebarState=body as string;
+            if(Owner.Active==this)Owner.UpdateSidebar();
+            return;
+        }
         if(type=="workspaceFocus" && body is bool) {
             FocusMode=(bool)body;if(Owner.Active==this)Owner.ApplyBar(!FocusMode);return;
         }

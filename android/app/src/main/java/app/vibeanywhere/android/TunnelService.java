@@ -132,6 +132,11 @@ public final class TunnelService extends Service {
         return session == null ? null : session.status;
     }
 
+    WorkspaceConnection workspaceConnection(String id, WorkspaceConnection.Ready expected) {
+        Session session = sessions.get(id);
+        return session != null && session.ready == expected && isReady(expected) ? session.connection : null;
+    }
+
     boolean isReady(WorkspaceConnection.Ready expected) {
         if (expected == null || network == null) return false;
         for (Session session : sessions.values()) {
@@ -290,7 +295,7 @@ public final class TunnelService extends Service {
         session.running = true;
         session.lifetime = ++lifecycle;
         session.previouslyConnected = restored;
-        session.status = Ui.text("正在通过 SSH 连接…");
+        session.status = Ui.text("连接中");
         sessions.put(profile.id, session);
         if (activeProfileId == null) activeProfileId = profile.id;
         SharedPreferences saved = preferences();
@@ -308,7 +313,7 @@ public final class TunnelService extends Service {
 
     private void open(Session session) {
         if (!session.running || session.connection != null || network == null) return;
-        session.status = session.previouslyConnected ? Ui.text("正在重新连接 SSH…") : Ui.text("正在通过 SSH 连接…");
+        session.status = Ui.text(session.previouslyConnected || session.retry > 0 ? "自动重连中" : "连接中");
         if (session.previouslyConnected) session.reconnects++;
         final int openedOn = networkRevision;
         WorkspaceConnection opened = new WorkspaceConnection(session.profileId, session.route, lost -> main.post(() -> {
@@ -479,7 +484,7 @@ public final class TunnelService extends Service {
         if (previous != null) io.execute(previous::close);
         long delay = immediately || network == null ? settle : ConnectionRecovery.delay(session.retry++);
         if (network != null) {
-            session.status = delay < 1000 ? Ui.text("正在重新连接 SSH…") : Ui.text("将在 ") + delay / 1000 + Ui.text(" 秒后重连 SSH");
+            session.status = Ui.text("自动重连中") + (delay < 1000 ? "" : " · " + delay / 1000 + " s");
             report(session);
         }
         scheduleOpen(session, delay);
@@ -510,7 +515,7 @@ public final class TunnelService extends Service {
         session.readyForUse = false;
         main.removeCallbacks(session.revisitSockets);
         session.checking = false;
-        session.status = reason;
+        session.status = failed ? Ui.text(session.previouslyConnected || session.retry > 0 ? "重连失败" : "连接失败") + " · " + reason : reason;
         session.error = failed;
         if (previous != null) io.execute(previous::close);
         if (Objects.equals(activeProfileId, session.profileId)) {

@@ -17,7 +17,7 @@ final class Ui {
     static String connectionStatus(String value) {
         if (value == null) return null;
         for (String key : new String[]{"SSH 已连接 · ", "SSH 已连接，等待工作台恢复…", "正在通过 SSH 连接…",
-                "等待网络恢复…", "正在重新连接 SSH…", "正在检查工作台连接…", "正在恢复工作台…",
+                "连接中", "自动重连中", "重连失败", "连接失败", "已断开", "等待网络恢复…", "正在重新连接 SSH…", "正在检查工作台连接…", "正在恢复工作台…",
                 "已取消连接", "正在连接 ", "系统未允许启动 SSH 连接，请回到前台后重试。"}) {
             String other = translation(key);
             if (value.startsWith(key)) return text(key) + value.substring(key.length());
@@ -38,8 +38,31 @@ final class Ui {
 
     private static String translation(String source) {
         switch (source) {
+        case "远程工作台": return "Remote workspace";
+        case "正在查询工作台版本…": return "Checking workspace version…";
+        case "旧版请先用电脑升级一次，或检查 SSH 连接。": return "Upgrade older servers once on desktop, or check SSH.";
+        case "当前工作台": return "Installed workspace";
+        case "客户端版本": return "Client version";
+        case "更新并重连": return "Update and reconnect";
+        case "回退工作台": return "Restore previous workspace";
+        case "工作台会重启，所有已连接的设备都会短暂断开。请先保存修改。": return "All connected devices will briefly disconnect. Save your edits first.";
+        case "回退到旧版后，可能需要电脑才能再次升级。": return "Older versions may need a desktop to upgrade again.";
+        case "正在下载并验证工作台…": return "Downloading and verifying workspace…";
+        case "正在通过 SSH 安装工作台…": return "Installing workspace over SSH…";
+        case "将通过 SSH 安装 App 内置的签名工作台包。": return "The signed workspace included in this app will be installed over SSH.";
+        case "将从 GitHub 下载同版本的签名工作台包。": return "The matching signed workspace will be downloaded from GitHub.";
+        case "正在验证内置工作台包…": return "Verifying bundled workspace…";
+        case "目标版本": return "Target version";
+        case "尚未向远端发送安装请求。": return "No installation request was sent to the server.";
+        case "回退失败。请重新查询可回退版本。": return "Rollback failed. Check the available version again.";
+        case "远端安装失败。请重新查询版本，并检查服务器的 OpenSSL 3 和磁盘空间。": return "Server installation failed. Check the version again, OpenSSL 3 and available disk space.";
+        case "无法确认安装后的版本。请重新连接并核对远端工作台版本。": return "Could not verify the installed version. Reconnect and check the workspace version.";
+        case "远端版本未切换到目标版本，请重新核对。": return "The installed version differs from the target. Check again.";
+        case "GitHub 上未找到此版本的工作台包。请等发布后再试，或用同版电脑端升级。": return "No matching package on GitHub. Retry after publication or upgrade from the matching desktop app.";
+        case "工作台包读取或校验失败。请使用可信的完整安装包。": return "Cannot read or verify the workspace. Use a complete package from a trusted source.";
+        case "无法从 GitHub 下载工作台包。请检查网络后重试，或用电脑端升级。": return "Cannot download the workspace from GitHub. Check the network or upgrade from desktop.";
+        case "无需升级工作台。": return "No newer workspace required.";
         case "文件": return "Files";
-        case "返回会话列表": return "Back to sessions";
         case "显示与输入设置": return "Display & input";
         case "打开": return "Open";
         case "删除": return "Delete";
@@ -54,9 +77,23 @@ final class Ui {
         case "连接列表": return "Connections";
         case "已连接": return "Connected";
         case "连接中": return "Connecting";
+        case "已断开": return "Disconnected";
+        case "自动重连中": return "Reconnecting";
+        case "连接失败": return "Connection failed";
+        case "重连失败": return "Reconnect failed";
+        case "远端工作台版本": return "Remote workspace version";
+        case "本机 App 版本": return "Installed app version";
+        case "仅更改 Linux 远端工作台，本机 App 版本保持不变。": return "Only the Linux workspace changes. This app stays on its current version.";
+        case "无法查询工作台版本。请检查 SSH 连接。若远端为 0.2.x，请先用同版电脑端升级到 RC。": return "Cannot check the workspace version. Check SSH. For 0.2.x, upgrade to the RC from the matching desktop app first.";
+        case "此工作台不支持从手机安装 RC。请先用同版 Mac 或 Windows 客户端升级一次。": return "This workspace cannot install an RC from mobile. Upgrade once using the matching Mac or Windows client.";
+        case "草稿未能完整保存。请先保存编辑内容，再更新或回退远端工作台。": return "Save pending edits before changing the remote workspace.";
+        case "请先保存编辑内容，再刷新工作台。": return "Save pending edits before refreshing the workspace.";
         case "正在保存…": return "Saving…";
         case "重试": return "Retry";
         case "在 ": return "In ";
+        case "用默认浏览器打开 HTML？": return "Open HTML in the default browser?";
+        case "将打开临时副本，页面脚本可以访问网络。请只打开可信文件。": return "Scripts in this temporary copy can access the network. Only open files you trust.";
+        case "无法打开浏览器": return "Could not open the browser";
         case "HTML 动态预览 · 离线": return "Interactive HTML · Offline";
         case "跳板": return "Jump host";
         case "目标主机": return "Destination";
@@ -148,6 +185,9 @@ final class Ui {
         case "尚未连接": return "Not connected";
         case "\n页面重载    ": return "\nPage reloads    ";
         case " 次": return "";
+        case "\n回前台 · 授权检查    ": return "\nResume · Auth check    ";
+        case "\n回前台 · 消息同步    ": return "\nResume · Chat sync    ";
+        case "\n回前台 · 终端响应    ": return "\nResume · Terminal response    ";
         case "\n终端恢复    ": return "\nTerminal recovery    ";
         case "\n连接通知    ": return "\nNotifications    ";
         case "已允许": return "Allowed";

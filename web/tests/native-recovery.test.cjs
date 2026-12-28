@@ -263,3 +263,95 @@ test("coalesced foreground notifications probe once and replacement tunnels reat
   assert.deepEqual(f.reconnects, ["active"]);
   assert.equal(view.draft, "unsent");
 });
+
+test("disconnect checks active, background and pending input, refresh blocks page-only edits", () => {
+  const f = fixture(true, {MarkdownEditor: {dirty: () => false}});
+  const {workspaceHasUnsavedInput: dirty, workspaceRefreshSnapshot: refresh} = f.window;
+  const previous = f.openSessions.get(f.openTerminal({id: "one"}, "local", true));
+  assert.equal(dirty(), false);
+  f.message.value = "待发送";
+  assert.equal(dirty(), true);
+  f.openTerminal({id: "two"}, "local", true);
+  assert.equal(dirty(), true);
+  assert.equal(refresh().tabs[0].draft, "待发送");
+  previous.draft = "";
+  previous.unconfirmed = true;
+  assert.equal(dirty(), true);
+  previous.unconfirmed = false;
+  previous.sideDraft = "侧聊";
+  assert.equal(dirty(), true);
+  assert.equal(refresh(), "unsaved");
+  previous.sideDraft = "";
+  f.sandbox.Conversation.noteEditor = {previous: ""};
+  const lookup = f.sandbox.$;
+  f.sandbox.$ = id => id === "anchor-note" ? {value: "批注"} : lookup(id);
+  assert.equal(dirty(), true);
+  assert.equal(refresh(), "unsaved");
+});
+
+function mobileResume(client) {
+  const calls=[], timers=new Map();
+  let release;
+  const f=fixture(true,{
+    displayClient:client,document:{hidden:false},WebSocket:{OPEN:1,CLOSING:2},
+    api:async path=>{calls.push(path);return {authenticated:true};},
+    Delivery:{wake:()=>calls.push("ping")},
+    Conversation:{page:{},readCodexTail(){calls.push("tail");return new Promise(resolve=>{release=resolve;});},
+      readLatest(){calls.push("full");}},
+    loadCatalog(){calls.push("catalog");},loadFavorites(){calls.push("favorites");},
+    stopSocket(session){calls.push("stop");f.openSessions.get(session).socket=null;},
+    connect(){calls.push("connect");},
+    setTimeout(fn,ms){timers.set(ms,fn);return ms;},clearTimeout(id){timers.delete(id);},
+  });
+  const current=f.openTerminal({id:"current",kind:"codex",token:"token"},"local",true);
+  const view=f.openSessions.get(current);
+  view.socket={readyState:1};
+  f.sandbox.Conversation.session=current;
+  return {...f,current,view,calls,timers,finish:()=>release()};
+}
+
+for(const client of ["ios","android"]) {
+  test(client+" merges consecutive foreground checks but always replaces an old tunnel",async()=>{
+    const f=mobileResume(client);
+    f.view.socket.readyState=1;
+    await f.window.workspaceReconnected();
+    await f.window.workspaceReconnected();
+    assert.deepEqual(f.calls,["/api/status","ping","tail"]);
+    assert.ok(f.window.workspaceRecoveryStats().wakeStatusMs>=0);
+    f.finish();
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(f.calls.at(-1),"full");
+    f.timers.get(300)();
+    assert.deepEqual(f.calls.slice(-2),["catalog","favorites"]);
+    await f.window.workspaceReconnected(true);
+    assert.deepEqual(f.reconnects,["current"]);
+    assert.equal(f.calls.filter(x=>x==="stop").length,1);
+  });
+  test(client+" gives slow tails a bounded lead and skips stale work on suspend",async()=>{
+    const f=mobileResume(client);
+    await f.window.workspaceReconnected();
+    f.timers.get(400)();
+    f.finish();
+    await Promise.resolve();
+    f.sandbox.suspendResume();
+    f.timers.get(300)();
+    assert.deepEqual(f.calls,["/api/status","ping","tail","full"]);
+    await f.window.workspaceReconnected();
+    assert.equal(f.calls.filter(x=>x==="tail").length,2);
+  });
+  test(client+" stalled first frame reconnects only if the same handshake is still pending",async()=>{
+    for(const mode of ["pending","ready","changed","hidden","detached"]){
+      const f=mobileResume(client);
+      f.view.firstFrameTimer=123;
+      f.view.socket.readyState=0;
+      await f.window.workspaceReconnected();
+      if(mode==="ready")f.view.firstFrameTimer=null;
+      if(mode==="changed")f.view.socket={readyState:1};
+      if(mode==="hidden")f.sandbox.document.hidden=true;
+      if(mode==="detached")f.current.attached=false;
+      f.timers.get(2500)();
+      assert.equal(f.calls.includes("connect"),mode==="pending",mode);
+    }
+  });
+}

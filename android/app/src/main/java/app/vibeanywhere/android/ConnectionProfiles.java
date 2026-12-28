@@ -52,7 +52,10 @@ final class ConnectionProfiles {
         return null;
     }
 
-    static boolean shouldDisplay(String id, boolean hasPage, Entry selected) {
+    static boolean shouldDisplay(String id, boolean hasPage, Entry selected,
+                                 boolean browsingHosts, String openingHost) {
+        if (openingHost != null) return id.equals(openingHost);
+        if (browsingHosts) return false;
         return !hasPage || (selected != null && id.equals(selected.id));
     }
 

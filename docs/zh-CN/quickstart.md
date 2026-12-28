@@ -22,6 +22,14 @@
 
 **从旧版升级**　先保存打开的文件，再用新版 [Mac 客户端](#macos)、[Windows 客户端](../../windows/README.md)或[手动安装包](#manual)更新 Linux 服务。每个目标账号只需更新一次，服务重启后，其他设备重新连接即可。各设备上的客户端应用单独更新。
 
+**从 0.2.0 升级**　手机上的「本机 App 版本」对应安装包，「远端工作台版本」对应当前 Linux 账号。只更新手机 App 时，旧服务器仍提供旧界面。若无法查询版本，先确认 SSH 已连接。远端仍为 0.2.0 时，用新版电脑客户端或手动安装包升级一次。
+
+**手机更新远程工作台**　Android、iPhone 和 iPad 连接时会检查版本，也可以打开右上角「⋯ → 远程工作台」查看版本、更新或回退到上一个安装版本。更新前保存修改，同一账号的其他设备也会短暂断开。
+
+**从 RC1–RC5 升到 0.3.0**　安装新版手机 App 后，可在「⋯ → 远程工作台」点「更新并重连」。Android、iPhone 和 iPad 的正式包都内置同版签名工作台，只需通过 SSH 连接目标主机。未内置工作台的构建从 GitHub Releases 下载同版签名清单和 Linux 包。手机与工作台都会校验安装包，工作台需要 OpenSSL 3。
+
+新版手机先读取远端当前版本与上一版，在本地判断是否可升级。连接旧工作台时会兼容旧查询方式。安装或回退后，手机会再次读取远端版本。若未能确认，请重连并核对版本再决定是否重试。
+
 ## Linux
 
 **从外网直连**需要服务器的公网 IP、SSH 端口和登录账号。请在实际使用的网络上测试登录。下例中的 `203.0.113.10`、`22` 和 `dev` 分别替换为服务器的公网 IP、SSH 端口和用户名。首次连接时先核对主机指纹。
@@ -57,10 +65,10 @@ Mac 客户端需要能用密钥自动登录。运行 `ssh -o BatchMode=yes dev-l
 
 **下载通用版 ZIP 即可安装，无需编译。** 支持 macOS 14 及以上版本，Apple Silicon 和 Intel 使用同一个包。Mac 版已在本地签名，未经 Apple 公证，包内附带 Linux 服务安装文件。
 
-从项目发布页或维护者处获取 `vibe-anywhere-0.2.0-macos-universal.zip`，保存到「下载」目录。在「终端」中核对文件摘要。
+从项目发布页或维护者处获取 `vibe-anywhere-0.3.0-macos-universal.zip`，保存到「下载」目录。在「终端」中核对文件摘要。
 
 ```bash
-shasum -a 256 "$HOME/Downloads/vibe-anywhere-0.2.0-macos-universal.zip"
+shasum -a 256 "$HOME/Downloads/vibe-anywhere-0.3.0-macos-universal.zip"
 ```
 
 将结果与可信发布渠道提供的 `SHA256SUMS` 中该 ZIP 的摘要逐字比对。如果不同，请停止安装。校验一致后，退出旧版，解压 ZIP，把 `Vibe Anywhere.app` 拖入「应用程序」，双击打开。
@@ -79,6 +87,8 @@ codesign --verify --strict --all-architectures "$app" &&
 1. 在「选择 SSH 主机」中选已核验的别名。确认账号、主机及安装提示，等待会话列表出现。已有服务时，升级前先保存正在编辑的文件。
 2. 选「工作目录 → 使用此目录」，点「新建终端」并运行 `pwd`。看到预期目录后，断开连接，在「终端」筛选下找到刚才的记录并重新连接。用 `exit` 可结束该 Shell。
 3. 如果服务器需要网络代理或自定义启动函数，先[配置 Agent](features.md#agent-settings)。在同一目录点 Codex、Claude Code 或 AGY。已有 CLI 历史也可以从列表打开。
+
+Mac 窗口右上角的「断开」会断开当前标签的 SSH 连接。点窗口中央或右上角的「重新连接」可回到该主机。要连接另一台服务器，点「选择其他主机…」。
 
 ## Android
 
@@ -105,7 +115,7 @@ codesign --verify --strict --all-architectures "$app" &&
 <a id="updates"></a>
 ## macOS 和 Android 客户端更新
 
-首次安装时，从 [GitHub Releases](https://github.com/WheaterW/VibeAnywhere/releases) 获取对应的 ZIP 或 APK，核对 `SHA256SUMS` 后按上面的步骤安装。客户端默认在启动时后台检查更新，可以直接连接服务器。测试版也会提示新的 Beta，稳定版只提示稳定版。
+首次安装时，从 [GitHub Releases](https://github.com/WheaterW/VibeAnywhere/releases) 获取对应的 ZIP 或 APK，核对 `SHA256SUMS` 后按上面的步骤安装。客户端默认在启动时后台检查更新，可以直接连接服务器。稳定版只提示正式版。
 
 - **Mac**　在「Vibe Anywhere → 检查更新…」手动检查。可在「设置…」关闭「启动时检查 GitHub 更新」。确认下载后可以收起窗口，再从同一菜单查看进度。校验完成后点「在 Finder 中显示」，解压并退出旧版，将新版拖到「应用程序」替换旧版。
 - **Android**　在「设置 → 版本与更新」检查更新或关闭自动检查。已手动指定 SSH 更新源的设备会保留选择，可点「选择更新源 → GitHub Releases」切回。确认下载后可以收起进度，最后由系统安装器确认覆盖安装。
@@ -115,7 +125,7 @@ codesign --verify --strict --all-architectures "$app" &&
 <a id="manual"></a>
 ## 手动安装 Linux 服务
 
-Mac 已完成安装时跳过此节。手动安装时，在能通过 SSH 登录服务器的电脑上下载 `vibe-anywhere-0.2.0-remote.zip`，对照可信发布渠道提供的 `SHA256SUMS` 校验后解压。在解压出的 `remote-0.2.0` 目录里打开终端，确认能看到下面这三个文件，再上传。开发者也可以在[自行构建](build.md#linux)的 `dist/remote` 目录下执行同样的步骤。
+Mac 或 Windows 客户端已完成安装时跳过此节。手动安装时，在能通过 SSH 登录服务器的电脑上下载 `vibe-anywhere-0.3.0-remote.zip`，对照可信发布渠道提供的 `SHA256SUMS` 校验后解压。在解压出的 `remote-0.3.0` 目录里打开终端，确认能看到下面这三个文件，再上传。开发者也可以在[自行构建](build.md#linux)的 `dist/remote` 目录下执行同样的步骤。
 
 ```bash
 ssh dev-linux 'mkdir -p ~/vibe-remote'
@@ -150,6 +160,6 @@ python3 bootstrap.py status
 | `canInstall` 为 `false` | 阅读 `issues`。在目标账号执行 `systemctl --user status`，确认用户服务可用 |
 | 工作台空白或刚断线 | 先用「检查并恢复」。仍失败时在目标机运行 `~/.vibe-anywhere/bin/vibe-anywhere status` |
 | 找不到代理按钮或按钮变灰 | 查看「显示与输入设置 → 显示代理入口」，再在远端终端运行 `command -v codex`、`command -v claude` 或 `command -v agy` |
-| 界面仍是旧版 | 工作台由远端服务提供。对每个目标账号核对版本，按 Mac 提示或上方手动步骤升级 |
+| 界面仍是旧版 | 工作台由远端服务提供。对每个目标账号核对版本，通过「远程工作台」、桌面端或上方手动步骤升级 |
 
 如需回到已安装的上一版，先保存改动，再在目标机运行 `~/.vibe-anywhere/bin/vibe-anywhere rollback`。升级和回退都会短暂断开连接。

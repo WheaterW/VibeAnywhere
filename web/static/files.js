@@ -230,9 +230,8 @@ const FileBrowser = {
     PathOpener.init();
     this.initUpload();
     this.initNameTooltip();
-    this.initResize();
     $("files-new-entry").addEventListener("click", () => this.openNewEntry());
-    $("new-entry-kind").addEventListener("change", () => this.updateNewEntry());
+    $("files-new-folder").addEventListener("click", () => this.openNewEntry("folder"));
     $("new-entry-form").addEventListener("submit", (event) => this.createEntry(event));
     $("new-entry-dialog").addEventListener("close", (event) => {
       if (!event.target.open) this.newEntryTarget = null;
@@ -253,17 +252,16 @@ const FileBrowser = {
   openNewEntry(kind = "markdown", destination = this.directoryDestination()) {
     const dialog = $("new-entry-dialog");
     if (!destination || destination.context !== this.context || dialog.open || this.creatingEntry) return;
-    this.newEntryTarget = destination;
+    this.newEntryTarget = {...destination, kind};
     $("new-entry-directory").textContent = [hostLabel(destination.context.host), destination.path].join(" · ");
     $("new-entry-form").reset();
-    $("new-entry-kind").value = kind;
-    this.updateNewEntry();
+    this.updateNewEntry(kind);
     dialog.showModal();
     $("new-entry-name").focus();
   },
 
-  updateNewEntry() {
-    const folder = $("new-entry-kind").value === "folder";
+  updateNewEntry(kind) {
+    const folder = kind === "folder";
     $("new-entry-title").textContent = folder ? uiText("新建文件夹") : uiText("新建 Markdown");
     $("new-entry-name-label").textContent = folder ? uiText("文件夹名") : uiText("文件名");
     $("new-entry-name").placeholder = folder ? uiText("例如 实验记录") : uiText("例如 实验记录.md");
@@ -276,8 +274,7 @@ const FileBrowser = {
     const destination = this.newEntryTarget;
     if (!destination || this.creatingEntry) return;
 
-    const kind = $("new-entry-kind");
-    const isFolder = kind.value === "folder";
+    const isFolder = destination.kind === "folder";
     const label = isFolder ? uiText("文件夹名") : uiText("文件名");
     const field = $("new-entry-name");
     const error = $("new-entry-error");
@@ -299,7 +296,7 @@ const FileBrowser = {
     const dialog = $("new-entry-dialog");
     const submit = $("new-entry-submit");
     this.creatingEntry = true;
-    kind.disabled = field.disabled = submit.disabled = true;
+    field.disabled = submit.disabled = true;
     submit.textContent = uiText("创建中…");
     error.textContent = "";
     try {
@@ -315,7 +312,7 @@ const FileBrowser = {
       return;
     } finally {
       this.creatingEntry = false;
-      kind.disabled = field.disabled = submit.disabled = false;
+      field.disabled = submit.disabled = false;
       submit.textContent = isFolder ? uiText("创建") : uiText("创建并编辑");
     }
     const visible = dialog.open && this.context === context && this.request === request && this.opened();
@@ -340,7 +337,7 @@ const FileBrowser = {
   initNameTooltip() {
     const tree = $("files-tree");
     tree.addEventListener("pointerover", (event) => {
-      if (event.pointerType === "touch" || this.resizeDrag) return;
+      if (event.pointerType === "touch" || this.cancelResize) return;
       const row = event.target.closest(".files-row");
       if (row === this.nameTooltipRow) return;
       this.hideNameTooltip();
@@ -376,58 +373,9 @@ const FileBrowser = {
     $("files-name-tooltip").hidden = true;
   },
 
-  initResize() {
-    const divider = $("file-sidebar-resizer");
-    const panel = $("file-sidebar");
-    divider.addEventListener("pointerdown", (event) => {
-      if (event.button !== 0 || !event.isPrimary) return;
-      event.preventDefault();
-      this.hideNameTooltip();
-      this.resizeDrag = {id: event.pointerId, start: event.clientX, width: panel.offsetWidth};
-      divider.setPointerCapture(event.pointerId);
-      $("workspace").classList.add("files-resizing");
-    });
-    divider.addEventListener("pointermove", (event) => {
-      const drag = this.resizeDrag;
-      if (drag?.id === event.pointerId) this.setWidth(drag.width + event.clientX - drag.start);
-    });
-    const end = (event) => {
-      if (this.resizeDrag?.id !== event.pointerId) return;
-      this.finishResize();
-    };
-    for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) divider.addEventListener(type, end);
-    divider.addEventListener("keydown", (event) => {
-      const width = panel.offsetWidth;
-      const target = {ArrowLeft: width - 24, ArrowRight: width + 24, Home: 248, End: this.maxWidth()}[event.key];
-      if (target === undefined) return;
-      event.preventDefault();
-      this.setWidth(target);
-      this.finishResize();
-    });
-    new ResizeObserver(() => {
-      if (!panel.offsetWidth || !divider.getClientRects().length) return;
-      divider.setAttribute("aria-valuemax", this.maxWidth());
-      divider.setAttribute("aria-valuenow", panel.offsetWidth);
-    }).observe(panel);
-  },
-
-  maxWidth() {
-    const width = $("workspace").clientWidth;
-    return Math.max(248, Math.floor(Math.min(width * .68, width - 330)));
-  },
-
-  setWidth(width) {
-    const next = Math.max(248, Math.min(this.maxWidth(), Math.round(width)));
-    workspaceLayout.filesWidth = next;
-    $("workspace").style.setProperty("--file-sidebar-width", next + "px");
-  },
-
-  finishResize() {
-    const drag = this.resizeDrag;
-    this.resizeDrag = null;
-    $("workspace").classList.remove("files-resizing");
-    const divider = $("file-sidebar-resizer");
-    if (drag && divider.hasPointerCapture(drag.id)) divider.releasePointerCapture(drag.id);
+  commitWidth(width) {
+    workspaceLayout.filesWidth = width;
+    $("workspace").style.setProperty("--file-sidebar-width", width + "px");
     remember("bridge-layout", workspaceLayout);
     syncMacLayout();
   },
@@ -454,7 +402,7 @@ const FileBrowser = {
   updateUploadDestination(destination = this.directoryDestination(), verb = uiText("已选目录")) {
     const active = this.directoryDestination();
     const hint = $("files-upload-destination");
-    hint.hidden = !destination;
+    hint.hidden = !destination || (!active?.folder && destination.path === destination.context.uploadDirectory && verb === uiText("已选目录"));
     const path = destination?.path;
     const current = destination?.context.uploadDirectory;
     const prefix = current === "/" ? "/" : current + "/";
@@ -464,11 +412,13 @@ const FileBrowser = {
     const text = $("files-upload-target");
     text.textContent = path ? verb + " " + label : "";
     text.title = path || "";
-    $("files-upload-root").hidden = !active?.folder;
+    $("files-upload-root").hidden = $("files-folder-actions").hidden = !active?.folder;
     const upload = $("files-upload");
-    const create = $("files-new-entry");
-    create.disabled = !active;
-    create.title = active ? uiText("新建于 {0}", active.path) : uiText("新建文件或文件夹");
+    for (const id of ["files-new-entry", "files-new-folder"]) {
+      const create = $(id);
+      create.disabled = !active;
+      create.title = active ? uiText("新建于 {0}", active.path) : create.textContent;
+    }
     const pack = $("files-folder-pack");
     pack.disabled = !active || active.path === "/";
     pack.title = active ? uiText("下载 ") + active.path + uiText(" 为 ZIP") : uiText("下载文件夹");
@@ -867,7 +817,7 @@ const FileBrowser = {
     FileActions.reset();
     this.hideNameTooltip();
     this.finishFileDrag();
-    if (this.resizeDrag) this.finishResize();
+    this.cancelResize?.();
     $("file-sidebar").hidden = true;
     $("files-backdrop").hidden = true;
     for (const toggle of this.toggles) toggle.setAttribute("aria-expanded", "false");

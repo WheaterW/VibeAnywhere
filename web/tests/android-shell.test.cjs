@@ -42,3 +42,59 @@ test("the Android unified top bar replaces the separate host strip", () => {
   assert.doesNotMatch(workspace, /toolbarAction\("设置", R\.drawable\.ic_settings/);
   assert.doesNotMatch(workspace, /toolbarAction\("断开 SSH", R\.drawable\.ic_disconnect/);
 });
+
+test("Android Back unwinds the web workspace before handing the session list back to the host picker", () => {
+  const back = app.slice(app.indexOf("function showSessionList("), app.indexOf("window.workspaceToggleFiles ="));
+  const classes = new Set(["show-terminal"]);
+  const events = [];
+  const dialog = {open: true, close() { this.open = false; events.push("dialog"); }};
+  const elements = {
+    "diagram-dialog": dialog, workspace: {classList: {
+      contains: name => classes.has(name), remove: name => classes.delete(name),
+    }},
+    message: {value: "unsent", blur() { events.push("blur"); }},
+  };
+  let files = true;
+  const context = {
+    window: {}, document: {activeElement: elements.message, querySelector: () => null},
+    $: id => elements[id], focusLayout: true,
+    FileBrowser: {close() { if (!files) return false; files = false; events.push("files"); return true; }},
+    setFocusLayout(value) { context.focusLayout = value; events.push("focus"); },
+    Conversation: {saveScroll() { events.push("session"); }},
+    updateConnectionControls() {}, usableHeight() {}, render() {},
+  };
+  require("node:vm").runInNewContext(back, context);
+  const goBack = context.window.workspaceBack;
+  for (const step of ["dialog", "files", "focus"]) {
+    assert.equal(goBack(), true);
+    assert.equal(events.at(-1), step);
+    assert.ok(classes.has("show-terminal"));
+  }
+  assert.equal(goBack(), true);
+  assert.equal(classes.has("show-terminal"), false);
+  assert.equal(goBack(), false);
+  assert.equal(elements.message.value, "unsent");
+  assert.deepEqual(events, ["dialog", "files", "focus", "session", "blur"]);
+});
+
+test("the Android toolbar and system Back share a non-destructive return to hosts", () => {
+  assert.match(java, /ic_back, \(\) -> workspaceBack\(page\)/);
+  assert.match(java, /else if \(activePage != null\) workspaceBack\(activePage\);\s*else if .*moveTaskToBack/);
+  const back = java.slice(java.indexOf("private void workspaceBack("), java.indexOf("private void invokeWorkspaceAction("));
+  assert.match(back, /if \(!"true".equals\(handled\)\) returnToHosts\(page\)/);
+  assert.match(back, /settings != null \|\| page != activePage\) return;/);
+  assert.match(back, /browsingHosts = true;[\s\S]*activePage = null;[\s\S]*showSetup\(null, false\)/);
+  assert.doesNotMatch(back, /moveTaskToBack|stopTunnel|stopAll|removePage|destroyPage/);
+});
+
+test("Android clips the home mark and separates package failures from an uncertain SSH result", () => {
+  assert.match(java, /icon\.setBackground\(rounded\([^;]+;\s*icon\.setClipToOutline\(true\)/);
+  const apply = java.slice(java.indexOf("private void applyServiceChange("), java.indexOf("private void showMoreMenu("));
+  assert.match(apply, /bundledWorkspace \? getAssets\(\)::open : null/);
+  assert.match(apply, /ReleaseFeed\.NotFound/);
+  assert.match(apply, /尚未向远端发送安装请求/);
+  assert.match(apply, /String installed = ssh\.workspaceInfo\(\)\.getString\("current"\);\s*if \(!target\.equals\(installed\)\)/);
+  assert.match(java, /ReleaseFeed\.canUpgrade\(current, version\)/);
+  assert.doesNotMatch(java, /getBoolean\("newer"\)/);
+  assert.equal(apply.match(/"upgrade"/g).length, 1);
+});

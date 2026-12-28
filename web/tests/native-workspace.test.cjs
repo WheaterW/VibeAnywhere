@@ -17,7 +17,7 @@ function setup(search) {
   };
   const document = {
     querySelector() { return state.viewport; },
-    documentElement: {classList: {add(name) { state.root = name; }}},
+    documentElement: {classList: {add(name) { (state.classes ??= []).push(name); }}},
   };
   vm.runInNewContext(configure + controls, {
     location: {search}, URLSearchParams, document,
@@ -32,7 +32,8 @@ test("native shells never wire browser logout and only restrict the workspace vi
     const state = setup("?" + client + "=1");
     assert.equal(state.removed, true);
     assert.equal(state.click, undefined);
-    assert.equal(state.root, "native-workspace");
+    assert.ok(state.classes.includes("native-workspace"));
+    assert.equal(state.classes.includes("desktop-workspace"), ["mac", "windows"].includes(client));
     assert.match(state.viewport.content, /maximum-scale=1, user-scalable=no/);
   }
 });

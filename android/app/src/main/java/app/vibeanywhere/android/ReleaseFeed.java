@@ -33,18 +33,28 @@ final class ReleaseFeed {
 
     static final class Empty extends IOException {}
     static final class Incomplete extends IOException {}
-    private static IOException invalid() { return new IOException(Ui.text("更新信息无效")); }
+    static final class NotFound extends IOException {}
+    static final class Invalid extends IOException {
+        Invalid() { super(Ui.text("更新信息无效")); }
+    }
+    private static Invalid invalid() { return new Invalid(); }
 
     private static int[] version(String name) {
-        if (!name.matches("[0-9]{1,4}\\.[0-9]{1,4}\\.[0-9]{1,4}(-beta\\.[1-9][0-9]{0,8})?")) return null;
-        String[] parts = name.replace("-beta.", ".").split("\\.");
+        if (!name.matches("[0-9]{1,4}\\.[0-9]{1,4}\\.[0-9]{1,4}(-(?:beta|rc)\\.[1-9][0-9]{0,8})?")) return null;
+        String[] parts = name.replace("-beta.", ".").replace("-rc.", ".").split("\\.");
         return new int[]{Integer.parseInt(parts[0]), Integer.parseInt(parts[1]), Integer.parseInt(parts[2]),
-                parts.length == 4 ? Integer.parseInt(parts[3]) : Integer.MAX_VALUE};
+                name.contains("-beta.") ? 0 : name.contains("-rc.") ? 1 : 2,
+                parts.length == 4 ? Integer.parseInt(parts[3]) : 0};
     }
 
     private static boolean newer(int[] a, int[] b) {
-        for (int i = 0; i < 4; i++) if (a[i] != b[i]) return a[i] > b[i];
+        for (int i = 0; i < a.length; i++) if (a[i] != b[i]) return a[i] > b[i];
         return false;
+    }
+
+    static boolean canUpgrade(String installed, String target) {
+        int[] current = version(installed), next = version(target);
+        return current != null && next != null && newer(next, current);
     }
 
     static String candidate(String json, String installed) throws Exception {
@@ -78,7 +88,7 @@ final class ReleaseFeed {
         return name;
     }
 
-    JSONObject verify(String envelope, String name, long installedCode) throws Exception {
+    private JSONObject manifest(String envelope, String name) throws Exception {
         JSONObject signed = new JSONObject(envelope);
         byte[] payload = Base64.getDecoder().decode(signed.getString("payload"));
         byte[] signature = Base64.getDecoder().decode(signed.getString("signature"));
@@ -87,9 +97,51 @@ final class ReleaseFeed {
         verifier.update(payload, 0, payload.length);
         if (signature.length != 64 || !verifier.verifySignature(signature)) throw invalid();
         JSONObject data = new JSONObject(new String(payload, StandardCharsets.UTF_8));
-        JSONObject apk = data.getJSONObject("android");
         if (data.getInt("schema") != 1 || !repository.equals(data.getString("repository"))
-                || !name.equals(data.getString("version")) || apk.getLong("build") <= installedCode
+                || !name.equals(data.getString("version"))) throw invalid();
+        return data;
+    }
+
+    interface WorkspaceAssets { InputStream open(String name) throws IOException; }
+
+    byte[] workspace(String version, WorkspaceAssets bundled) throws Exception {
+        String header;
+        if (bundled != null) {
+            try (InputStream input = bundled.open("workspace.json")) {
+                header = read(input, META_LIMIT).trim();
+            }
+        } else {
+            header = fetch(asset(version, "update.json"), META_LIMIT, in -> read(in, META_LIMIT)).trim();
+        }
+        JSONObject remote = manifest(header, version).getJSONObject("remote");
+        long size = remote.getLong("size");
+        if (size < 1 || size > 32 * 1024 * 1024) throw invalid();
+        byte[] line = (new JSONObject(header).toString() + "\n").getBytes(StandardCharsets.UTF_8);
+        if (line.length > META_LIMIT) throw invalid();
+        Reader<byte[]> verified = input -> {
+            byte[] bytes = java.util.Arrays.copyOf(line, line.length + (int)size);
+            int offset = line.length;
+            while (offset < bytes.length) {
+                int n = input.read(bytes, offset, bytes.length - offset);
+                if (n < 0) throw invalid();
+                offset += n;
+            }
+            java.security.MessageDigest sha = java.security.MessageDigest.getInstance("SHA-256");
+            sha.update(bytes, line.length, (int) size);
+            String hash = String.format(Locale.ROOT, "%064x", new java.math.BigInteger(1, sha.digest()));
+            if (input.read() != -1 || !hash.equals(remote.getString("sha256"))) throw invalid();
+            return bytes;
+        };
+        // Never fall back to a different package if verification fails.
+        if (bundled != null) {
+            try (InputStream input = bundled.open("workspace.zip")) { return verified.read(input); }
+        }
+        return fetch(asset(version, "vibe-anywhere-" + version + "-remote.zip"), size, verified);
+    }
+
+    JSONObject verify(String envelope, String name, long installedCode) throws Exception {
+        JSONObject apk = manifest(envelope, name).getJSONObject("android");
+        if (apk.getLong("build") <= installedCode
                 || apk.getLong("build") > 2100000000 || !apk.getString("sha256").matches("[a-f0-9]{64}")
                 || apk.getLong("size") < 1 || apk.getLong("size") > 64L * 1024 * 1024) throw invalid();
         return apk;
@@ -125,6 +177,7 @@ final class ReleaseFeed {
                     url = new URL(url, connection.getHeaderField("Location"));
                     continue;
                 }
+                if (status == 404) throw new NotFound();
                 if (status != 200) throw new IOException("GitHub HTTP " + status);
                 if (connection.getContentLengthLong() > limit) throw invalid();
                 try (InputStream input = connection.getInputStream()) { return reader.read(input); }

@@ -9,6 +9,21 @@ import WebKit
     var selected: UUID?
     var current: Workspace? { selected.flatMap { pages[$0] } }
     var report: Report?
+    var browserReport: Report?
+    @ObservationIgnored private var handoff: BrowserReport?
+
+    func openInBrowser(_ report: Report) {
+        handoff?.stop()
+        do {
+            let copy = try BrowserReport(report)
+            handoff = copy
+            copy.start { [weak self, weak copy] failed in
+                guard let self, self.handoff === copy else { return }
+                self.handoff = nil
+                if failed { self.notice = l("Could not open the browser.") }
+            }
+        } catch { notice = l("Could not open the browser.") }
+    }
     var sharedFile: SharedFile?
     var notice: String?
     var profileList: [Profile] = []
@@ -142,7 +157,7 @@ import WebKit
             UserDefaults.standard.set(choice, forKey: "language")
             applyLanguage()
         case "set":
-            let settings = payload.filter { ["sizes", "sizeDefaults", "draftLines", "hiddenAgents", "fileHost"].contains($0.key) }
+            let settings = payload.filter { ["sizes", "sizeDefaults", "draftLines", "hiddenAgents", "fileHost", "theme"].contains($0.key) }
             guard let data = try? JSONSerialization.data(withJSONObject: settings) else { return }
             UserDefaults.standard.set(String(decoding: data, as: UTF8.self), forKey: "display")
             for page in pages.values where page !== source {
@@ -228,4 +243,92 @@ struct IsolatedReport: UIViewRepresentable {
         return view
     }
     func updateUIView(_ view: WKWebView, context: Context) {}
+}
+
+// iOS browsers cannot open a file from the app sandbox. Hand off only the
+// selected document on a fresh loopback port, with no workspace routing.
+@MainActor private final class BrowserReport {
+    private let listener: NWListener
+    private let path = "/" + UUID().uuidString + "/report.html"
+    private let html: Data
+    private var connections: [NWConnection] = []
+    private var task = UIBackgroundTaskIdentifier.invalid
+    private var finish: ((Bool) -> Void)?
+    private var sent = false
+
+    init(_ report: Report) throws {
+        let params = NWParameters.tcp
+        params.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+        listener = try NWListener(using: params)
+        html = Data(report.markup.utf8)
+    }
+
+    func start(_ completion: @escaping (Bool) -> Void) {
+        finish = completion
+        task = UIApplication.shared.beginBackgroundTask { [weak self] in self?.stop(true) }
+        listener.stateUpdateHandler = { [weak self] state in
+            MainActor.assumeIsolated {
+                guard let self, self.finish != nil else { return }
+                switch state {
+                case .ready:
+                    guard let port = self.listener.port,
+                          let url = URL(string: "http://127.0.0.1:\(port.rawValue)\(self.path)") else {
+                        self.stop(true); return
+                    }
+                    UIApplication.shared.open(url) { [weak self] opened in if !opened { self?.stop(true) } }
+                case .failed: self.stop(true)
+                default: break
+                }
+            }
+        }
+        listener.newConnectionHandler = { [weak self] socket in
+            MainActor.assumeIsolated {
+                guard let self, self.finish != nil, !self.sent, self.connections.count < 8 else {
+                    socket.cancel(); return
+                }
+                self.connections.append(socket)
+                socket.start(queue: .main)
+                self.receive(socket, Data())
+            }
+        }
+        listener.start(queue: .main)
+        DispatchQueue.main.asyncAfter(deadline: .now()+25) { [weak self] in self?.stop(true) }
+    }
+
+    private func receive(_ socket: NWConnection, _ previous: Data) {
+        socket.receive(minimumIncompleteLength: 1, maximumLength: 16384 - previous.count) { [weak self] part, _, end, error in
+            MainActor.assumeIsolated {
+                guard let self, self.finish != nil, !self.sent, let part, error == nil else { socket.cancel(); return }
+                let data = previous + part
+                let request = String(decoding: data, as: UTF8.self)
+                guard request.contains("\r\n\r\n") else {
+                    if !end && data.count < 16384 { self.receive(socket, data) } else { socket.cancel() }
+                    return
+                }
+                let lines = request.components(separatedBy: "\r\n")
+                guard let port = self.listener.port, lines.first == "GET \(self.path) HTTP/1.1",
+                      lines.prefix(while: { !$0.isEmpty }).contains(where: { $0.lowercased() == "host: 127.0.0.1:\(port.rawValue)" })
+                else { socket.cancel(); return }
+                self.sent = true
+                self.listener.cancel()
+                let header = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n"
+                    + "Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\n"
+                    + "Content-Security-Policy: sandbox allow-scripts allow-downloads allow-forms; frame-ancestors 'none'\r\n"
+                    + "Connection: close\r\nContent-Length: \(self.html.count)\r\n\r\n"
+                socket.send(content: Data(header.utf8), completion: .idempotent)
+                socket.send(content: self.html, completion: .contentProcessed { [weak self] error in
+                    MainActor.assumeIsolated { self?.stop(error != nil) }
+                })
+            }
+        }
+    }
+
+    func stop(_ failed: Bool = false) {
+        listener.cancel()
+        connections.forEach { $0.cancel() }
+        connections.removeAll()
+        if task != .invalid { UIApplication.shared.endBackgroundTask(task); task = .invalid }
+        finish?(failed)
+        finish = nil
+    }
 }

@@ -13,3 +13,6 @@ java -cp "$scratch/classes" app.vibeanywhere.android.DownloadTest
 javac --release 8 -encoding UTF-8 -d "$scratch/classes" \
     app/src/main/java/app/vibeanywhere/android/WorkspaceCookie.java tests/CookieTest.java
 java -cp "$scratch/classes" app.vibeanywhere.android.CookieTest
+javac --release 8 -encoding UTF-8 -d "$scratch/classes" \
+    app/src/main/java/app/vibeanywhere/android/BrowserReport.java tests/BrowserReportTest.java
+java -cp "$scratch/classes" app.vibeanywhere.android.BrowserReportTest

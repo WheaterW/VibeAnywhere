@@ -206,9 +206,21 @@ function codexTerminalTable(rows, index, continuation = false) {
   const read = (row) => {
     if (!row.text.trim() || row.cells.isWrapped) return null;
     const values = [];
-    let previous = row.column;
-    for (const {start, end} of columns) {
+    let previous = row.column, shift = 0;
+    // Codex reserves two columns for emoji. Older xterm width tables can
+    // give them just one. Map the rule's coordinates to actual buffer cells.
+    const emoji = /\p{Emoji_Presentation}/u;
+    const checkWidth = emoji.test(row.text);
+    for (const range of columns) {
+      const start = range.start - shift;
       if (start < previous || row.cells.translateToString(false, previous, start).trim()) return null;
+      if (checkWidth) {
+        for (let x = start; x < range.end - shift; x++) {
+          const cell = row.cells.getCell(x);
+          if (cell?.getWidth() === 1 && emoji.test(cell.getChars())) shift++;
+        }
+      }
+      const end = range.end - shift;
       const cell = row.cells.translateToString(false, start, end);
       if (!cell.startsWith(" ")) return null;
       values.push(terminalReplyLine(row.cells, cell.trimEnd(), start).trim());
@@ -322,6 +334,25 @@ function extendTerminalReply(previous, text) {
   return previous;
 }
 
+// Active tools alternate between a spinner and the ordinary answer bullet.
+// Codex bolds the verb alone. Plain snapshots can lose that styling, so also
+// check shell syntax without discarding every sentence starting with Running.
+function codexActiveTool(text, cells) {
+  const match = /^([•◦○●]) (\w+)(?:\s+(.*))?$/u.exec(text);
+  if (!match) return false;
+  const [, marker, verb, rest = ""] = match;
+  const actions = ["Running", "Exploring", "Searching", "Calling"];
+  if (!actions.includes(verb)) {
+    return !rest && verb.length >= 2 && actions.some(action => action.startsWith(verb)) &&
+      !!cells.getCell(2)?.isBold();
+  }
+  if (marker === "◦" || marker === "○" ||
+      (cells.getCell(2)?.isBold() && !cells.getCell(3 + verb.length)?.isBold())) return true;
+  if (verb !== "Running") return false;
+  return !rest || /^(?:cd|ls|pwd|echo|cat|rg|git|python[23]?|node|bash|sh|npm|pytest|cargo)(?:\s|$)/u.test(rest) ||
+    /^(?:sleep\s+\d|[\w.-]+=|\.?\.?\/|[\w.\/-]+\s+-[\w-]|\S+\s*&&\s)/u.test(rest);
+}
+
 // Codex uses the same bullet for assistant text and patch previews. Check the
 // header before converting any rows to Markdown, including an incomplete paint.
 function codexPatchPreview(label, cells, rows) {
@@ -341,7 +372,7 @@ function codexPatchPreview(label, cells, rows) {
 // Codex redraws a growing table in place. Its first paint may replace the
 // entire paragraph, then the header scrolls off and column widths change.
 // Join decoded cells, never raw divider lines or a guessed character offset.
-function continueCodexTable(rows, previous) {
+function continueCodexTable(rows, previous, frame) {
   const heavy = rows.findLastIndex(row => /^ *━{3,}(?: {2,}━{3,})+ *$/u.test(row.text));
   const old = previous.split("\n");
   const divider = old.findLastIndex(line => /^\|(?: --- \|){2,}$/.test(line));
@@ -351,6 +382,9 @@ function continueCodexTable(rows, previous) {
     if (!table) return "";
     const heading = table.text.split("\n", 1)[0];
     const same = divider > 0 && old[divider - 1] === heading;
+    // A full header with no reply bullet can be a repaint from scrollback.
+    // Keep its identity separate from the prose we would append it to.
+    if (!same && frame) frame.detachedTable = liveReplyTextKey(table.text);
     prefix = (same ? old.slice(0, divider - 1).join("\n") : previous).trimEnd() + "\n\n" + table.text;
   } else {
     if (divider < 1) return "";
@@ -407,6 +441,8 @@ function terminalReplyFrame(term, kind, previous, watching = false) {
   const busy = kind === "agy" ? /\besc to cancel\b/i.test(footer) : !!activity || /\besc to interrupt\b/i.test(footer);
   const frame = {busy, text: ""};
   if (activity) frame.activity = activity;
+  // Compaction repaints earlier rows but cannot stream a new assistant reply.
+  if (/^Compacting context$/i.test(activity?.label)) return frame;
   if (!busy && !previous && !watching) return frame;
   while (end > start && (!line(end - 1).trim() || divider.test(line(end - 1)) || progress.test(line(end - 1)))) end--;
   if (end <= start) return frame;
@@ -416,6 +452,9 @@ function terminalReplyFrame(term, kind, previous, watching = false) {
   for (let row = end - 1; row >= start; row--) {
     const text = line(row);
     const cells = buffer.getLine(row);
+    // A compaction notice can sit above repainted history, including a
+    // complete table. Stop here instead of treating its bullet as a reply.
+    if (kind === "codex" && /^[•●]\s+Context compacted(?:\s*[·•]\s*<?\d+(?:\.\d+)?[hms](?:\s*\d+[ms])*)?\s*$/iu.test(text)) return frame;
     if (cells.isWrapped) {
       rows.push({cells, text, column: 0});
       continue;
@@ -438,6 +477,7 @@ function terminalReplyFrame(term, kind, previous, watching = false) {
       return frame;
     }
 
+    if (kind === "codex" && codexActiveTool(text, cells)) return frame;
     const marker = kind === "codex" ? /^•\s(.*)$/u : /^[●⏺]\s(.*)$/u;
     const match = text.match(marker);
     if (match) {
@@ -474,12 +514,21 @@ function terminalReplyFrame(term, kind, previous, watching = false) {
 
   // A long reply can scroll its marker out of tmux's visible pane. Only continue
   // an existing reply when its trailing lines overlap the new screen.
-  let text = "", fence = "";
   rows.reverse();
   if (!foundStart && kind === "codex" && previous && watching) {
-    const table = continueCodexTable(rows, previous);
+    const table = continueCodexTable(rows, previous, frame);
     if (table) return {...frame, text: table};
   }
+  let text = terminalRowsMarkdown(rows, kind);
+  if (!foundStart && previous && text) {
+    text = extendTerminalReply(previous, text);
+  } else if (!foundStart && kind !== "agy" && !previous) return frame;
+  return {...frame, text};
+}
+
+// Main and side replies share terminal cell styling, soft wraps and tables.
+function terminalRowsMarkdown(rows, kind) {
+  let text = "", fence = "";
   for (let index = 0; index < rows.length; index++) {
     const row = rows[index];
     if (kind === "codex" && !fence && !row.cells.isWrapped && terminalCodeRow(row)) {
@@ -508,11 +557,7 @@ function terminalReplyFrame(term, kind, previous, watching = false) {
       else if (delimiter.startsWith(fence)) fence = "";
     }
   }
-  text = text.trim();
-  if (!foundStart && previous && text) {
-    text = extendTerminalReply(previous, text);
-  } else if (!foundStart && kind !== "agy" && !previous) return frame;
-  return {...frame, text};
+  return text.trim();
 }
 
 // Codex can emit private-use delimited display instructions directly in prose.
@@ -617,6 +662,7 @@ function reconcileNodes(parent, nodes) {
 }
 
 const HISTORY_BATCH = 64;
+const CHAT_BOTTOM_THRESHOLD = 32;
 
 // Historical Markdown is stable across many terminal paints.
 const replyKeys = new WeakMap();
@@ -692,6 +738,8 @@ const Conversation = {
       else this.loadPage(-1);
     });
     $("newer-messages").addEventListener("click", () => this.loadPage(1));
+    $("message-start").addEventListener("click", () => this.jumpWithinMessage(false));
+    $("message-end").addEventListener("click", () => this.jumpWithinMessage(true));
     $("latest-messages").addEventListener("click", () => this.latest());
     $("previous-anchor").addEventListener("click", () => this.step(-1));
     $("next-anchor").addEventListener("click", () => this.step(1));
@@ -701,13 +749,25 @@ const Conversation = {
       $("anchor-favorites").setAttribute("aria-pressed", "false");
       this.anchorFavorites = null;
       this.expandedAnchors.clear();
+      this.closeAnchorNote();
       this.renderAnchors();
-      showActionPanel($("anchor-dialog"), $("open-anchors"), () => $("anchor-dialog").close());
+      showActionPanel($("anchor-dialog"), $("open-anchors"), () => {
+        if (this.noteEditor) this.closeAnchorNote();
+        else $("anchor-dialog").close();
+      });
       // The list runs oldest to newest, so the latest input sits at the bottom.
       const entries = $("anchor-entries");
       entries.scrollTop = entries.scrollHeight;
       if (matchMedia("(pointer: fine)").matches) $("anchor-search").focus();
       this.loadAnchorFavorites();
+    });
+    $("anchor-note-cancel").addEventListener("click", () => this.closeAnchorNote());
+    $("anchor-note-save").addEventListener("click", () => this.saveAnchorNote());
+    $("anchor-note").addEventListener("input", () => this.updateNoteAction());
+    $("anchor-note").addEventListener("keydown", event => {
+      if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.keyCode === 229) return;
+      event.preventDefault();
+      if (!event.repeat) void this.saveAnchorNote();
     });
     $("anchor-search").addEventListener("input", () => this.renderAnchors());
     $("anchor-favorites").addEventListener("click", (event) => {
@@ -755,6 +815,8 @@ const Conversation = {
       const scroll = $("chat-scroll");
       if (scroll.scrollHeight <= scroll.clientHeight) this.loadAtEdge();
     }).observe($("chat-scroll"));
+    // Images, diagrams and expanded tool groups can move the reading position without scrolling.
+    new ResizeObserver(() => this.syncScroll()).observe($("chat-messages"));
     setInterval(() => {
       if (!this.session?.attached || document.hidden) return;
       void this.readCodexTail();
@@ -768,6 +830,7 @@ const Conversation = {
     this.liveRenderTimer = null;
     this.liveRenderAt = 0;
     this.liveRenderCost = 0;
+    this.noteEditor = null;
     this.expandedAnchors = new Set();
     this.anchorOutputs = new Map();
     this.anchorOutputNodes = new Map();
@@ -854,10 +917,7 @@ const Conversation = {
     }
   },
 
-  saveScroll() {
-    const scroll = $("chat-scroll");
-    if (!this.page || !scroll.clientHeight) return;
-    const edge = scroll.getBoundingClientRect().top;
+  firstChildBelow(edge) {
     const children = $("chat-messages").children;
     let lo = 0, hi = children.length;
     while (lo < hi) {
@@ -865,7 +925,14 @@ const Conversation = {
       if (children[mid].getBoundingClientRect().bottom <= edge) lo = mid + 1;
       else hi = mid;
     }
-    const first = children[lo];
+    return children[lo];
+  },
+
+  saveScroll() {
+    const scroll = $("chat-scroll");
+    if (!this.page || !scroll.clientHeight) return;
+    const edge = scroll.getBoundingClientRect().top;
+    const first = this.firstChildBelow(edge);
     this.savedScroll = {latest: this.page.end === this.page.total && this.nearBottom(),
       top: scroll.scrollTop, message: first?.dataset.message, group: first?.dataset.group,
       offset: first ? first.getBoundingClientRect().top - edge : 0};
@@ -958,7 +1025,10 @@ const Conversation = {
         clearTimeout(this.finishTimer);
         this.finishTimer = null;
       }
-      const changed = frame.text && frame.text !== previous?.text;
+      // A status repaint can arrive before the history poll. Wait for a
+      // reply paint before attaching an entirely new, unanchored table.
+      const statusRepaint = frame.detachedTable && (frame.activity || this.pendingActivity);
+      const changed = !statusRepaint && frame.text && frame.text !== previous?.text;
       if (changed && (frame.busy || watching || previous)) {
         const key = liveReplyTextKey(frame.text);
         const echo = this.lastTerminalReply;
@@ -969,6 +1039,7 @@ const Conversation = {
         const related = !previous || key.startsWith(previous.key) || key.includes(previous.key.slice(-160)) ||
           (previous.key.length >= 16 && key.startsWith(previous.key.slice(0, 16)));
         if (key && !saved && !shorter && (frame.busy || related) &&
+            this.acceptDetachedTable(messages, frame.detachedTable) &&
             !this.earlierCodexReply(messages, key, frame.prompt)) {
           const resuming = !previous || previous.finished;
           const continuing = previous && (!previous.finished || related);
@@ -976,7 +1047,8 @@ const Conversation = {
           if (previous && live !== previous) this.clearLiveReply(true, true);
           clearTimeout(this.finishTimer);
           this.finishTimer = null;
-          Object.assign(live, {text: frame.text, key, prompt: frame.prompt, finished: false, rechecked: false});
+          Object.assign(live, {text: frame.text, key, prompt: frame.prompt, finished: false, rechecked: false,
+            detachedTable: frame.detachedTable});
           if (typeof Delivery !== "undefined") live.paintSample ??= Delivery.sample(Delivery.streams);
           this.liveReply = live;
           this.streamSocket = view.socket;
@@ -1037,19 +1109,37 @@ const Conversation = {
   // may repaint an older bullet, even several prompts behind the current one.
   earlierCodexReply(messages, key, prompt) {
     if (this.session?.kind !== "codex" || !this.page || this.page.end !== this.page.total || key.length < 12) return false;
-    let pastPrompt = false;
+    let pastPrompt = false, pastTool = false;
     for (let i = messages.length - 1; i >= Math.max(0, messages.length - HISTORY_BATCH); i--) {
       const entry = messages[i];
       if (entry.role === "user" && !pastPrompt) {
         if (prompt && terminalMessageMatches([prompt], entry.text || "")) return false;
         pastPrompt = true;
       }
+      if (entry.role === "tool") pastTool = true;
       if (entry.role !== "assistant") continue;
       const saved = savedReplyKey(entry);
+      // After a tool or prompt, a clipped repaint may contain only the
+      // last paragraph of an older answer. Keep new prose quoting that tail.
+      if (key.length >= 24 && saved.endsWith(key)) return pastPrompt || pastTool;
       if (saved === key || (key.length >= 20 && saved.startsWith(key)) ||
           (saved && matchesRenderedLinks(key, entry.text, saved))) return pastPrompt;
     }
     return false;
+  },
+
+  acceptDetachedTable(messages, table) {
+    if (!table) return true;
+    // A prompt alone gives us no baseline for a scrollback repaint. Wait
+    // for a marked reply, overlapping rows, or the saved Markdown instead.
+    let hasHistory = false;
+    for (let i = messages.length - 1; i >= Math.max(0, messages.length - HISTORY_BATCH); i--) {
+      const entry = messages[i];
+      if (entry.role !== "assistant" || !entry.text) continue;
+      hasHistory = true;
+      if (entry.text.includes("|") && savedReplyKey(entry).includes(table)) return false;
+    }
+    return hasHistory;
   },
 
   savedReply(live, messages = this.displayedMessages()) {
@@ -1101,7 +1191,12 @@ const Conversation = {
     live.savedId = entry.id;
     live.card ??= this.cards.get(entry.id);
     if (live.card) this.cards.set(entry.id, live.card);
-    if (key && live.key.length > key.length && live.key.startsWith(key)) return;
+    if (key && live.key.length > key.length && live.key.startsWith(key)) {
+      // An unfinished history snapshot normally lags the live preview. A tool
+      // following this Codex message closes it, even while compaction is busy.
+      const closed = this.session?.kind === "codex" && messages[messages.lastIndexOf(entry) + 1]?.role === "tool";
+      if (!closed && this.acceptDetachedTable(messages, live.detachedTable)) return;
+    }
     this.finishSavedReply(live);
   },
 
@@ -1291,10 +1386,11 @@ const Conversation = {
     const session = this.session;
     const outputs = this.anchorOutputs;
     const existing = outputs.get(anchor.id);
-    if (!session || existing?.status === "loading" || existing?.status === "ready") return;
+    if (!session || existing?.status === "loading") return;
     const {start, end} = this.anchorOutputRange(anchor);
+    if (existing?.status === "ready" && existing.start === start && existing.end === end) return;
     if (!end) {
-      outputs.set(anchor.id, {status: "ready", messages: []});
+      outputs.set(anchor.id, {status: "ready", start, end, messages: []});
       if ($("anchor-dialog").open) this.renderAnchors();
       return;
     }
@@ -1303,7 +1399,7 @@ const Conversation = {
     if ($("anchor-dialog").open) this.renderAnchors();
     let result;
     try {
-      result = {status: "ready", messages: anchorOutputMessages(await this.anchorEntries(session, start, end))};
+      result = {status: "ready", start, end, messages: anchorOutputMessages(await this.anchorEntries(session, start, end))};
     } catch (error) {
       result = {status: "error", error: error.message};
     }
@@ -1315,13 +1411,14 @@ const Conversation = {
   async anchorEntries(session, start, end) {
     const id = this.page?.id || session.id;
     const found = [];
-    for (let at = start, pages = 0; at < end && pages < 24; pages++) {
+    for (let at = start, pages = 0; at < end; ) {
       const entries = this.historyCache(session)?.entries;
       if (entries?.has(at)) {
         found.push({...entries.get(at), index: at});
         at++;
         continue;
       }
+      if (++pages > 24) throw new Error(uiText("消息记录已更新，请重试"));
       const history = await this.requestHistory(session, {after: at,
         complete: session.kind === "agy" ? 1 : undefined});
       if (this.session !== session || !history || history.id !== id ||
@@ -1338,10 +1435,10 @@ const Conversation = {
     return found;
   },
 
-  anchorOutputNode(anchor) {
+  anchorOutputNode(anchor, saved) {
     const output = this.anchorOutputs.get(anchor.id);
     const cached = this.anchorOutputNodes.get(anchor.id);
-    if (cached && cached.output === output) return cached.node;
+    if (cached && cached.output === output && cached.stars === saved?.outputs) return cached.node;
     const node = element("div", "anchor-output");
     if (!output || output.status === "loading") {
       node.append(element("p", "list-message", uiText("正在读取模型输出…")));
@@ -1366,10 +1463,14 @@ const Conversation = {
         label.title = text;
         reply.setAttribute("aria-label", uiText("查看回复：") + text.slice(0, 160));
         reply.append(label, element("span", "chat-time", this.formatTime(entry.time)));
-        node.append(reply);
+        if (saved?.outputs && entry.id) {
+          const row = element("div", "anchor-row anchor-reply-row");
+          row.append(reply, this.anchorStar(anchor.id, saved, entry.id));
+          node.append(row);
+        } else node.append(reply);
       }
     }
-    this.anchorOutputNodes.set(anchor.id, {output, node});
+    this.anchorOutputNodes.set(anchor.id, {output, node, stars: saved?.outputs});
     return node;
   },
 
@@ -1391,6 +1492,7 @@ const Conversation = {
     try {
       const tail = await this.requestHistory(session, {tail: 1, revision: previous?.revision});
       if (this.tailPoll !== request || this.session !== session || tail.id !== id || this.page?.id !== id) return;
+      if (typeof recordWakeStage === "function") recordWakeStage(session, "wakeHistoryMs");
       if (tail.unchanged) {
         this.codexTail = {...previous, ...tail, messages: previous?.messages || []};
         return;
@@ -1426,6 +1528,7 @@ const Conversation = {
       const params = updatingPreview ? {revision, tail: 1}
         : session.kind === "codex" && this.loaded ? {revision, complete: 1} : {revision, preview: 1};
       let history = await this.fetch(params);
+      if (history && typeof recordWakeStage === "function") recordWakeStage(session, "wakeHistoryMs");
       // A CLI can append a link destination or other display-only text. If
       // the saved prefix is stable after idle, settle it in the existing card.
       if (revision && history?.unchanged && pending && pending === this.liveReply && pending.finished && pending.key === pendingKey &&
@@ -1728,7 +1831,7 @@ const Conversation = {
     this.anchorId = anchor.id;
     this.renderLiveReply(false);
     const scroll = $("chat-scroll");
-    scroll.scrollTop += card.getBoundingClientRect().top - scroll.getBoundingClientRect().top - 8;
+    this.scrollToMessage(card);
     for (const highlight of $("chat-messages").querySelectorAll(".anchor-highlight")) {
       highlight.classList.remove("anchor-highlight");
     }
@@ -1736,6 +1839,31 @@ const Conversation = {
     this.syncScroll();
     this.loadAtEdge(1);
     if (scroll.scrollHeight <= scroll.clientHeight) this.loadAtEdge(-1);
+  },
+
+  longMessageInView(scroll) {
+    const viewport = scroll.getBoundingClientRect();
+    const middle = viewport.top + scroll.clientHeight / 2;
+    const article = this.firstChildBelow(middle);
+    if (!article?.matches(".chat-card.user, .chat-card.assistant")) return null;
+    const rect = article.getBoundingClientRect();
+    if (rect.top > middle || rect.height <= scroll.clientHeight) return null;
+    return {article, atStart: rect.top >= viewport.top - 1, atEnd: rect.bottom <= viewport.bottom + 1};
+  },
+
+  jumpWithinMessage(end) {
+    // Recheck the target in case streaming or a resize has moved the current card.
+    const current = this.longMessageInView($("chat-scroll"));
+    if (current && !(end ? current.atEnd : current.atStart)) this.scrollToMessage(current.article, end);
+  },
+
+  scrollToMessage(article, end = false) {
+    // A live reply may have no history ID yet. Scroll in place without entering history mode.
+    const scroll = $("chat-scroll");
+    this.savedScroll = null;
+    const rect = article.getBoundingClientRect();
+    const viewport = scroll.getBoundingClientRect();
+    scroll.scrollTop += end ? rect.bottom - viewport.bottom + 8 : rect.top - viewport.top - 8;
   },
 
   step(direction) {
@@ -1791,7 +1919,7 @@ const Conversation = {
 
   nearBottom() {
     const scroll = $("chat-scroll");
-    return Boolean(scroll.clientHeight) && this.drag == null && scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 32;
+    return Boolean(scroll.clientHeight) && this.drag == null && scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < CHAT_BOTTOM_THRESHOLD;
   },
 
   formatTime(value) {
@@ -1907,8 +2035,6 @@ const Conversation = {
     $("open-anchors").disabled = !hasInputs;
     $("previous-anchor").disabled = !hasInputs;
     $("next-anchor").disabled = !hasInputs;
-    $("latest-messages").disabled = (session?.kind === "codex" && Boolean(page?.pending_full))
-      || (!page?.total && !goals.length);
     if ($("anchor-dialog").open) this.renderAnchors();
     if (!this.restoreScroll()) {
       if (bottom) scroll.scrollTop = scroll.scrollHeight;
@@ -1932,7 +2058,17 @@ const Conversation = {
     const track = $("chat-scrollbar");
     const thumb = $("chat-scroll-thumb");
     const length = Math.max(0, scroll.scrollHeight - scroll.clientHeight);
-    track.hidden = length <= 1 || $("chat-pane").hidden;
+    // The end of the loaded history window can still be many pages from the latest reply.
+    const hidden = $("chat-pane").hidden || !scroll.clientHeight;
+    const newer = this.page?.end < this.page?.total;
+    const current = hidden ? null : this.longMessageInView(scroll);
+    $("message-jumps").hidden = !current;
+    if (current) {
+      $("message-start").disabled = current.atStart;
+      $("message-end").disabled = current.atEnd;
+    }
+    $("latest-messages").hidden = hidden || (!newer && length - scroll.scrollTop < CHAT_BOTTOM_THRESHOLD);
+    track.hidden = length <= 1 || hidden;
     if (track.hidden) return;
     const size = Math.min(track.clientHeight, Math.max(30, track.clientHeight * scroll.clientHeight / scroll.scrollHeight));
     const ratio = Math.max(0, Math.min(1, scroll.scrollTop / length));
@@ -1967,10 +2103,11 @@ const Conversation = {
     const body = element("div", "chat-body");
     const actions = element("div", "message-actions");
     const card = {article, meta, body, actions, role};
-    actions.append(button(uiText("复制"), "quiet message-copy", async () => {
+    card.copy = button("", "quiet message-copy", async () => {
       const copied = await copyPlainText(card.text);
       notice(copied ? uiText("已复制消息") : uiText("请选中消息后复制"), !copied);
-    }));
+    }, "copy");
+    actions.append(card.copy);
     article.append(meta, body, actions);
     return card;
   },
@@ -1991,8 +2128,10 @@ const Conversation = {
     if (card.locale !== uiLanguage.locale) {
       card.locale = uiLanguage.locale;
       card.time = null;
-      const copy = card.actions.querySelector(".message-copy");
-      if (copy) copy.textContent = uiText("复制");
+      card.copy.dataset.label = uiText("复制");
+      card.copy.setAttribute("aria-label", uiText("复制"));
+      const fork = card.actions.querySelector(".turn-fork");
+      if (fork) fork.setAttribute("aria-label", uiText("从这里创建分支会话"));
     }
     if (card.status !== status || card.name !== name || card.time !== entry.time) {
       meta.replaceChildren(element("span", "", name));
@@ -2098,11 +2237,11 @@ const Conversation = {
     if (!anchor) return;
 
     const session = this.session;
-    const action = button("Fork", "quiet turn-fork",
+    const action = button("", "quiet turn-fork",
       () => start(session.kind, "fork", session, undefined, anchor.id), "fork");
     action.dataset.anchor = anchor.id;
-    action.title = uiText("从此处 Fork");
-    action.setAttribute("aria-label", uiText("从此处 Fork"));
+    action.dataset.label = "Fork";
+    action.setAttribute("aria-label", uiText("从这里创建分支会话"));
     actions.append(action);
   },
 
@@ -2126,36 +2265,106 @@ const Conversation = {
     if (!host || !id) return;
     const current = this.anchorFavorites = {host, kind, id, ids: null, revision: this.page?.revision};
     try {
-      const {favorites, pending} = await api("/api/input-favorites", {host, params: {kind, id}});
-      current.ids = new Set(favorites);
-      current.pending = pending;
+      this.readAnchorMarks(current, await api("/api/input-favorites", {host, params: {kind, id}}));
     } catch (error) {
       current.error = uiText("收藏读取失败。") + error.message;
     }
     if (this.anchorFavorites === current && $("anchor-dialog").open) this.renderAnchors();
   },
 
-  async toggleAnchorFavorite(anchor, current) {
-    if (!current.ids || current.saving || this.anchorFavorites !== current || this.page?.id !== current.id) return;
+  readAnchorMarks(current, result) {
+    current.ids = new Set(result.favorites);
+    current.pending = result.pending;
+    // Legacy services only return input IDs.
+    if (result.outputs && result.notes) {
+      current.outputs = new Map(Object.entries(result.outputs));
+      current.notes = new Map(Object.entries(result.notes));
+    }
+  },
+
+  async saveAnchorMarks(current, change) {
+    if (!current.ids || current.saving || this.anchorFavorites !== current || this.page?.id !== current.id) return false;
     const {host, kind, id} = current;
     current.saving = true;
     current.error = "";
     try {
-      const {favorites} = await api("/api/input-favorites", {host,
-        data: {kind, id, anchor, action: current.ids.has(anchor) ? "remove" : "add"}});
-      current.ids = new Set(favorites);
+      const result = await api("/api/input-favorites", {host, data: {kind, id, ...change}});
+      this.readAnchorMarks(current, result);
+      return true;
     } catch (error) {
-      current.error = uiText("收藏更新失败。") + error.message;
+      current.error = uiText(change.action === "note" ? "批注保存失败。" : "收藏更新失败。") + error.message;
+      return false;
     } finally {
       current.saving = false;
       if (this.anchorFavorites === current && $("anchor-dialog").open) this.renderAnchors();
     }
   },
 
+  anchorStar(anchor, saved, output) {
+    const replies = saved.outputs?.get(anchor) || [];
+    const selected = output ? replies.includes(output) : saved.ids.has(anchor);
+    const linked = !output && replies.length > 0;
+    const star = button("", "icon-button bare anchor-star", () => this.saveAnchorMarks(saved, {
+      anchor, output, action: (selected ? "remove" : "add") + (output ? "-output" : ""),
+    }), "star");
+    const action = output ? uiText(selected ? "取消收藏这条回复" : "收藏这条回复")
+      : uiText(selected ? "取消收藏这条输入" : "收藏这条输入");
+    star.title = linked ? uiText(selected ? "输入和回复均已收藏" : "仅收藏了回复") + " · " + action : action;
+    star.setAttribute("aria-label", star.title);
+    star.setAttribute("aria-pressed", String(selected));
+    star.dataset.favoriteAnchor = output || anchor;
+    // On a turn the outline belongs to the input, the fill to its replies.
+    if (!output && selected) star.dataset.inputStar = "true";
+    if (output ? selected : linked) star.dataset.replyStar = "true";
+    return star;
+  },
+
+  editAnchorNote(anchor, saved) {
+    const previous = saved.notes.get(anchor.id) || "";
+    this.noteEditor = {anchor: anchor.id, saved, previous};
+    $("anchor-toolbar").hidden = $("anchor-entries").hidden = true;
+    $("anchor-note-context").textContent = anchor.text;
+    $("anchor-note-editor").hidden = false;
+    $("anchor-note").value = previous;
+    this.updateNoteAction();
+    $("anchor-note").focus();
+  },
+
+  updateNoteAction() {
+    const text = $("anchor-note").value.trim();
+    $("anchor-note-save").textContent = uiText(text || !this.noteEditor.previous ? "保存" : "删除批注");
+    $("anchor-note-save").disabled = text === this.noteEditor.previous;
+  },
+
+  closeAnchorNote() {
+    const editor = this.noteEditor;
+    this.noteEditor = null;
+    $("anchor-note").value = "";
+    $("anchor-note-editor").hidden = true;
+    $("anchor-toolbar").hidden = $("anchor-entries").hidden = false;
+    if (editor && $("anchor-dialog").open) {
+      const buttons = $("anchor-entries").querySelectorAll("[data-note-anchor]");
+      Array.from(buttons).find(b => b.dataset.noteAnchor === editor.anchor)?.focus({preventScroll: true});
+    }
+  },
+
+  async saveAnchorNote() {
+    const editor = this.noteEditor;
+    if (!editor || editor.saved.saving || $("anchor-note-save").disabled) return;
+    const {saved, anchor, previous} = editor;
+    $("anchor-note-save").disabled = true;
+    $("anchor-note").readOnly = true;
+    const ok = await this.saveAnchorMarks(saved, {action: "note", anchor, previous, note: $("anchor-note").value.trim()});
+    $("anchor-note").readOnly = false;
+    if (this.noteEditor !== editor) return;
+    if (ok) this.closeAnchorNote();
+    else this.updateNoteAction();
+  },
+
   renderAnchors() {
     const q = $("anchor-search").value.toLowerCase().trim();
     const saved = this.anchorFavorites?.id === this.page?.id ? this.anchorFavorites : null;
-    if (saved?.pending && !saved.saving && saved.revision !== this.page.revision) {
+    if (!this.noteEditor && saved?.pending && !saved.saving && saved.revision !== this.page.revision) {
       this.loadAnchorFavorites();
       return;
     }
@@ -2166,8 +2375,9 @@ const Conversation = {
     feedback.hidden = !saved?.error;
     feedback.textContent = saved?.error || "";
     const matches = this.inputAnchors().filter((anchor) =>
-      (!onlySaved || saved.ids.has(anchor.id)) &&
-      (anchor.text.toLowerCase().includes(q) || anchor.searchText?.toLowerCase().includes(q)));
+      (!onlySaved || saved.ids.has(anchor.id) || saved.outputs?.get(anchor.id)?.length) &&
+      (anchor.text.toLowerCase().includes(q) || anchor.searchText?.toLowerCase().includes(q) ||
+        saved?.notes?.get(anchor.id)?.toLowerCase().includes(q)));
     const container = $("anchor-entries");
     const focusedStar = document.activeElement?.dataset.favoriteAnchor;
     let nextFocus;
@@ -2187,24 +2397,55 @@ const Conversation = {
         displayMode("chat", false);
         this.jump(anchor);
       });
-      entry.append(element("span", "anchor-text", anchor.text), element("span", "chat-time", this.formatTime(anchor.time)));
+      const note = saved?.notes?.get(anchor.id);
+      const label = element("span", "anchor-text", anchor.text);
+      if (note) {
+        const summary = element("span", "anchor-summary");
+        const preview = element("span", "anchor-note-preview", note);
+        preview.title = note;
+        summary.append(label, preview);
+        entry.append(summary);
+      } else entry.append(label);
+      entry.append(element("span", "chat-time", this.formatTime(anchor.time)));
       row.append(entry);
       if (saved?.ids) {
-        const star = button("", "icon-button bare anchor-star", () => this.toggleAnchorFavorite(anchor.id, saved), "star");
-        const selected = saved.ids.has(anchor.id);
-        star.title = selected ? uiText("取消收藏") : uiText("收藏这条输入");
-        star.setAttribute("aria-label", star.title);
-        star.setAttribute("aria-pressed", String(selected));
-        star.dataset.favoriteAnchor = anchor.id;
+        const star = this.anchorStar(anchor.id, saved);
         if (anchor.id === focusedStar) nextFocus = star;
         row.append(star);
+        if (saved.notes) {
+          const edit = button("", "icon-button bare anchor-note-button", () => this.editAnchorNote(anchor, saved), "note");
+          edit.dataset.noteAnchor = anchor.id;
+          edit.title = uiText(note ? "编辑批注" : "添加批注");
+          edit.setAttribute("aria-label", edit.title);
+          if (note) edit.dataset.noted = "true";
+          row.append(edit);
+        }
       }
       item.append(row);
-      if (expanded) item.append(this.anchorOutputNode(anchor));
+      if (expanded) {
+        // The last turn can gain more replies while the panel is open.
+        const cached = this.anchorOutputs.get(anchor.id);
+        if (cached?.status === "ready") {
+          const {start, end} = this.anchorOutputRange(anchor);
+          if (cached.start !== start || cached.end !== end) {
+            queueMicrotask(() => {
+              if (this.anchorOutputs.get(anchor.id) === cached && this.expandedAnchors.has(anchor.id)) {
+                void this.loadAnchorOutput(anchor);
+              }
+            });
+          }
+        }
+        const output = this.anchorOutputNode(anchor, saved);
+        item.append(output);
+        if (focusedStar && !nextFocus) {
+          nextFocus = Array.from(output.querySelectorAll("[data-favorite-anchor]"))
+            .find(b => b.dataset.favoriteAnchor === focusedStar);
+        }
+      }
       return item;
     });
     container.replaceChildren(...(items.length ? items : [element("p", "list-message",
-      onlySaved && !q ? uiText("这个会话还没有收藏的输入。") : uiText("没有匹配的输入。"))]));
+      onlySaved && !q ? uiText("这个会话还没有收藏的输入或回复。") : uiText("没有匹配的输入。"))]));
     if (focusedStar) (nextFocus || filter).focus({preventScroll: true});
   },
 };

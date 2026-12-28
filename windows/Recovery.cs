@@ -1,4 +1,5 @@
 using System;
+using System.Drawing;
 using System.Linq;
 using System.Net.NetworkInformation;
 using System.Threading.Tasks;
@@ -40,7 +41,7 @@ internal sealed partial class Workspace {
     internal void RouteChanged(bool available) {
         if(closed || !configured || Demo || Owner==null)return;
         waiting=!available;
-        if(waiting) {Report(Owner.L("等待网络恢复…","Waiting for network…"),false);return;}
+        if(waiting) {Report(Owner.L("自动重连中 · 等待网络恢复","Reconnecting · waiting for network"),false,Color.DarkGoldenrod);return;}
         resume=true;
         nextCheck=DateTime.UtcNow.AddMilliseconds(750);
         if(!Online && !Busy && (failures>0 || retryAt!=DateTime.MaxValue)){failures=0;retryAt=nextCheck;}
@@ -72,6 +73,7 @@ internal sealed partial class Workspace {
                 var login=await current.Renew(resolved);
                 if(closed || current!=tunnel || !Online)return;
                 AcceptLogin(login);
+                if(loaded && pageVersion!=version) { await ReloadWithSnapshot(); return; }
             } else await current.Probe();
             if(closed || current!=tunnel || !Online || waiting)return;
             verified=DateTime.UtcNow;nextCheck=verified.AddSeconds(60);missed=0;
@@ -82,7 +84,7 @@ internal sealed partial class Workspace {
             if(++missed>=2 || !current.Alive)Connect(false);
             else {
                 nextCheck=DateTime.UtcNow.AddSeconds(2);resume=true;
-                Report(Owner.L("正在复查工作台连接…","Rechecking workspace…"),false);
+                Report(Owner.L("自动重连中","Reconnecting"),false,Color.DarkGoldenrod);
             }
         }finally{checking=false;}
     }

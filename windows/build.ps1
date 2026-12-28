@@ -53,7 +53,7 @@ try {
         if ($LASTEXITCODE) { throw 'Windows tests failed' }
     }
     $release = (Get-Item -LiteralPath $exe).VersionInfo.ProductVersion
-    if ($release -notmatch '^\d+\.\d+\.\d+(-beta\.\d+)?$') { throw 'Invalid client version' }
+    if ($release -cnotmatch '^\d+\.\d+\.\d+(-(?:beta|rc)\.[1-9][0-9]{0,8})?$') { throw 'Invalid client version' }
     $package = "vibe-anywhere-$release-windows-x64.zip"
     # Reproducible Linux archives use 1970 timestamps. ZIP starts at 1980.
     $zipEpoch = [datetime]::new(1980, 1, 2)

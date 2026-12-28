@@ -22,6 +22,42 @@ class FolderArchiveTests(unittest.TestCase):
     def archive(self, *paths):
         return worker.file_actions({"action": "archive", "paths": [str(p) for p in paths]})
 
+    def test_folder_rename_and_confirmed_delete(self):
+        other = self.root / "other"
+        other.mkdir()
+        child = self.folder / "child"
+        child.mkdir()
+        (child / ".hidden").write_text("ok")
+        (child / "link").symlink_to(other)
+        operation = {"action": "rename", "paths": [str(self.folder)], "folder": True}
+        for name in ("other", "..", "../other", "", "x/y"):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                worker.file_actions(dict(operation, name=name))
+        renamed = self.root / "新目录.v2"
+        self.assertEqual(worker.file_actions(dict(operation, name=renamed.name)), {"path": str(renamed)})
+        self.assertEqual((renamed / "child/.hidden").read_text(), "ok")
+        operation.update(action="delete", paths=[str(renamed)])
+        with self.assertRaises(ValueError):
+            worker.file_actions(operation)
+        self.assertTrue(worker.file_actions(dict(operation, folder=False, confirmed=True))["failures"])
+        self.assertTrue(renamed.exists())
+        self.assertEqual(worker.file_actions(dict(operation, confirmed=True))["deleted"], [str(renamed)])
+        self.assertFalse(renamed.exists())
+        self.assertTrue(other.exists())
+
+    def test_folder_mutations_reject_ambiguous_targets(self):
+        link = self.root / "link"
+        link.symlink_to(self.folder)
+        (self.folder / "child").mkdir()
+        self.enterContext(patch.object(worker, "HOME", self.root / "home"))
+        self.enterContext(patch.object(worker.shutil, "rmtree", side_effect=AssertionError("unexpected deletion")))
+        for path in ("/", "/usr", link, link / "child", self.folder / "..", worker.STATE, worker.HOME):
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                worker.file_actions(dict(action="delete", paths=[str(path)], folder=True, confirmed=True))
+        with self.assertRaises(ValueError):
+            worker.file_actions(dict(action="delete", paths=[str(self.folder)] * 2, folder=True, confirmed=True))
+        self.assertTrue((self.folder / "child").exists())
+
     def test_nested_empty_hidden_and_special(self):
         folder = self.folder
         (folder / "空目录").mkdir()

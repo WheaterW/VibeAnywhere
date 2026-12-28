@@ -102,10 +102,20 @@ struct Diagnostics: View {
                     if session.recoveryCount > 0 {
                         LabeledContent(l("Last terminal recovery"), value: "\(session.recoveryTime) ms")
                     }
+                    if let ms = session.wakeStats["wakeStatusMs"] {
+                        LabeledContent(l("Resume · Auth check"), value: "\(ms) ms")
+                    }
+                    if let ms = session.wakeStats["wakeHistoryMs"] {
+                        LabeledContent(l("Resume · Chat sync"), value: "\(ms) ms")
+                    }
+                    if let ms = session.wakeStats["wakeTerminalMs"] {
+                        LabeledContent(l("Resume · Terminal response"), value: "\(ms) ms")
+                    }
                     Button(l("Check now")) { session.checkNow() }.disabled(!session.ready)
                     Button(l("Reconnect")) { session.restart(); dismiss() }
                 }
             }
+            .task { await session.readRecoveryStats() }
             .navigationTitle(l("Diagnostics")).navigationBarTitleDisplayMode(.inline)
             .toolbar { Button(l("Done")) { dismiss() } }
         }
@@ -135,7 +145,8 @@ struct TabPanel: View {
                                         dismiss()
                                     } label: {
                                         HStack {
-                                            Circle().fill(tab.connection == "online" ? .green : .gray).frame(width: 7, height: 7)
+                                            Circle().fill(tab.connection == "online" ? Color.green :
+                                                tab.connection == "connecting" ? .orange : tab.connection == "failed" ? .red : .gray).frame(width: 7, height: 7)
                                             Text(tab.title).lineLimit(2).foregroundStyle(.primary)
                                             Spacer()
                                             if tab.active && page === desk.current { Image(systemName: "checkmark") }

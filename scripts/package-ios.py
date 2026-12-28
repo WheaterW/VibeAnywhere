@@ -8,6 +8,7 @@ import plistlib
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import zipfile
 
@@ -85,7 +86,7 @@ def check_app(app):
     require(re.fullmatch(r"\d+\.\d+\.\d+", version) and re.fullmatch(r"[1-9]\d*", build_number),
             "Expected a numeric version and positive build number")
     workspace = json.loads((ROOT / "packaging/package.json").read_bytes())["version"]
-    require(re.fullmatch(re.escape(version) + r"(-beta\.[0-9]+)?", workspace), "iOS and workspace versions disagree")
+    require(re.fullmatch(re.escape(version) + r"(-(?:beta|rc)\.[1-9][0-9]{0,8})?", workspace), "iOS and workspace versions disagree")
     return f"ios-v{workspace}"
 
 
@@ -120,12 +121,20 @@ def package(derived, scratch):
     stage = scratch / "artifacts"
     stage.mkdir()
     copy = shutil.copytree(app, scratch / APP, symlinks=True)
-    # Keep Apple's numeric marketing version and show the exact beta in About.
+    # Keep Apple's numeric marketing version and show the exact prerelease in About.
     plist = copy / "Info.plist"
     info = plistlib.loads(plist.read_bytes())
     info["VibeClientVersion"] = tag.removeprefix("ios-v")
+    for resource in ("package.json", "update.json"):
+        require((copy / resource).read_bytes() == (ROOT / "packaging" / resource).read_bytes(),
+                f"Unexpected mobile update configuration in {resource}")
     plist.write_bytes(plistlib.dumps(info, fmt=plistlib.FMT_BINARY))
     licenses(derived, copy, packages)
+    if key := os.environ.get("VIBE_IOS_WORKSPACE_KEY"):
+        remote = Path(os.environ["VIBE_REMOTE_OUTPUT"]).resolve()
+        subprocess.run(["shasum", "-a", "256", "-c", "SHA256SUMS"], cwd=remote, check=True)
+        subprocess.run([sys.executable, str(ROOT / "scripts/sign-update.py"), str(copy),
+                        "--workspace-from", str(remote), "--key", key], check=True)
     ipa = stage / f"vibe-anywhere-{tag.replace('ios-v', 'ios-')}-unsigned.ipa"
     write_ipa(copy, ipa)
     digest = hashlib.sha256(ipa.read_bytes()).hexdigest()

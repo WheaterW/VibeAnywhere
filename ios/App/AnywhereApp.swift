@@ -15,6 +15,17 @@ struct Home: View {
     @State private var desk = Desk()
     @Environment(\.horizontalSizeClass) private var width
     @AppStorage("language") private var language = "system"
+    @AppStorage("display") private var displaySettings = ""
+
+    private var workspaceScheme: ColorScheme? {
+        guard let settings = try? JSONSerialization.jsonObject(with: Data(displaySettings.utf8)) as? [String: Any],
+              let theme = settings["theme"] as? [String: String] else { return nil }
+        switch theme["mode"] {
+        case "dark": return .dark
+        case "light": return .light
+        default: return nil
+        }
+    }
     @State private var panel: Panel?
     @State private var editing: Profile?
 
@@ -113,10 +124,19 @@ struct Home: View {
             if desk.selected == nil { column = .sidebar }
         }
         .onChange(of: desk.selected) { _, id in if id != nil { column = .detail } }
+        .preferredColorScheme(workspaceScheme)
         .onChange(of: language) { _, _ in desk.applyLanguage() }
         .onChange(of: scene) { _, phase in
             if phase != .inactive { desk.foreground(phase == .active) }
             else { desk.current?.checkpoint() }
+        }
+        .alert(l("Open HTML in the default browser?"), isPresented: Binding(
+            get: { desk.browserReport != nil }, set: { if !$0 { desk.browserReport = nil } }),
+            presenting: desk.browserReport) { report in
+            Button(l("Cancel"), role: .cancel) {}
+            Button(l("Open in browser")) { desk.openInBrowser(report) }
+        } message: { _ in
+            Text(l("Scripts in this temporary copy can access the network. Only open files you trust."))
         }
         .alert(AnywhereApp.productName, isPresented: Binding(get: { desk.notice != nil },
                                                    set: { if !$0 { desk.notice = nil } })) {
@@ -137,14 +157,15 @@ struct Home: View {
                 }.lineLimit(1)
                 Spacer()
                 if let page {
-                    if !desk.online { Image(systemName: "wifi.slash") }
+                    if !desk.online { Label(l("Disconnected"), systemImage: "wifi.slash").font(.caption).foregroundStyle(.secondary) }
                     else if page.issue != nil {
-                        Image(systemName: "exclamationmark.circle").foregroundStyle(.orange)
-                            .accessibilityLabel(l("Connection failed"))
+                        Label(page.failureTitle, systemImage: "exclamationmark.circle").font(.caption).foregroundStyle(.red)
                     } else if page.ready {
                         Image(systemName: page.completed != nil ? "arrow.down.circle.fill" : "checkmark.circle.fill")
                             .foregroundStyle(.green).accessibilityLabel(l("Connected"))
-                    } else { ProgressView() }
+                    } else {
+                        Text(l(page.reconnecting ? "Reconnecting…" : "Connecting…")).font(.caption).foregroundStyle(.orange)
+                    }
                 }
             }.padding(.vertical, 5).contentShape(Rectangle())
         }.buttonStyle(.plain)
@@ -213,11 +234,11 @@ struct Home: View {
             ZStack {
                 if let page = session.page {
                     Browser(page: page).id(ObjectIdentifier(page)).opacity(session.ready || session.recovering ? 1 : 0)
-                        .allowsHitTesting(session.ready)
+                        .allowsHitTesting(session.ready && session.serviceProgress == nil)
                 }
                 if let issue = session.issue {
                     ContentUnavailableView {
-                        Label(l("Connection failed"), systemImage: "network.slash")
+                        Label(session.failureTitle, systemImage: "network.slash").foregroundStyle(.red)
                     } description: {
                         Text(issue.message)
                     } actions: {
@@ -227,18 +248,28 @@ struct Home: View {
                 } else if session.recovering {
                     HStack {
                         ProgressView().controlSize(.small)
-                        Text(l("Reconnecting…")).font(.footnote)
+                        Text(l("Reconnecting…")).font(.footnote).foregroundStyle(.orange)
                     }.padding(10).background(.regularMaterial, in: Capsule())
                         .frame(maxHeight: .infinity, alignment: .top).padding(.top, 8)
                 } else if !session.ready {
                     VStack(spacing: 14) {
                         ProgressView()
-                        Text(session.retry == 0 ? l("Connecting…") : l("Reconnecting…") + " (\(session.retry)/6)").font(.headline)
+                        Text(session.retry == 0 ? l("Connecting…") : l("Reconnecting…") + " (\(session.retry)/6)").font(.headline).foregroundStyle(.orange)
                         Text(profile.target.destination).font(.callout).foregroundStyle(.secondary)
                     }
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
+            if let progress = session.serviceProgress {
+                HStack { ProgressView(); Text(progress).font(.footnote) }.padding(8)
+            }
             TransferStrip(session: session)
+        }
+        .sheet(isPresented: Binding(get: { session.serviceInfo != nil },
+                                    set: { if !$0 { session.serviceInfo = nil } })) {
+            if let info = session.serviceInfo {
+                ServicePanel(session: session, info: info)
+                    .presentationDetents([.medium, .large])
+            }
         }
         .navigationTitle(profile.label).navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -249,6 +280,8 @@ struct Home: View {
                 Menu {
                     Text(profile.target.destination)
                     if width != .regular { filesButton(session) }
+                    Button { session.inspectService() } label: { Label(l("Remote workspace"), systemImage: "arrow.down.circle") }
+                        .disabled(!session.ready || session.serviceProgress != nil)
                     Button { panel = .diagnostics } label: { Label(l("Diagnostics"), systemImage: "waveform.path.ecg") }
                     Button { session.restart() } label: { Label(l("Reconnect"), systemImage: "arrow.clockwise") }
                     Button { editing = profile } label: { Label(l("Edit server"), systemImage: "pencil") }
@@ -264,6 +297,7 @@ struct Home: View {
                         columns = .all
                     } label: { Label(l("Disconnect"), systemImage: "power") }
                 } label: { Label(l("Connection"), systemImage: "ellipsis.circle") }
+                .disabled(session.serviceProgress != nil)
             }
             ToolbarItemGroup(placement: .keyboard) {
                 Spacer()
@@ -328,4 +362,48 @@ private struct SharePanel: UIViewControllerRepresentable {
         UIActivityViewController(activityItems: [file.url], applicationActivities: nil)
     }
     func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
+}
+
+private struct ServicePanel: View {
+    let session: Workspace
+    let info: WorkspaceTunnel.ServiceInfo
+    @State private var restoring = false
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section(session.profile.label) {
+                    LabeledContent(l("Remote workspace version"), value: info.current)
+                    LabeledContent(l("Installed app version"), value: session.clientVersion)
+                }
+                Section {
+                    if info.needsDesktop(for: session.clientVersion) {
+                        Text(l("This workspace cannot install an RC from mobile. Upgrade once using the matching Mac or Windows client."))
+                    } else if info.canUpgrade(to: session.clientVersion) {
+                        Button(l("Update and reconnect") + " · " + session.clientVersion) { apply(false) }
+                    } else { Text(l("No newer workspace required.")) }
+                    if !info.previous.isEmpty {
+                        Button(l("Restore previous workspace") + " · " + info.previous, role: .destructive) {
+                            restoring = true
+                        }
+                    }
+                } footer: {
+                    Text(l("Only the Linux workspace changes. This app stays on its current version."))
+                    Text(l("The service will restart for all connected devices. Save your edits first."))
+                }
+            }
+            .navigationTitle(l("Remote workspace")).navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button(l("Close")) { dismiss() } }
+            .alert(l("Restore previous workspace") + " · " + info.previous, isPresented: $restoring) {
+                Button(l("Restore previous workspace"), role: .destructive) { apply(true) }
+                Button(l("Cancel"), role: .cancel) {}
+            } message: { Text(l("Older versions may need a desktop to upgrade again.")) }
+        }
+    }
+
+    private func apply(_ rollback: Bool) {
+        dismiss()
+        session.changeService(info, rollback: rollback)
+    }
 }

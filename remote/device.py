@@ -280,6 +280,12 @@ def device_command(device):
 
         android_release.serve(command, directory=STATE / "android-updates")
         return
+    if command.startswith("vibe-anywhere-workspace-"):
+        import workspace_update
+
+        if workspace_update.COMMAND.fullmatch(command):
+            workspace_update.serve(command, authorized)
+            return
     if command not in ("vibe-anywhere-open", "vibe-anywhere-http"):
         raise ValueError("此密钥仅供 Vibe Anywhere 设备连接")
     secret = load_access()

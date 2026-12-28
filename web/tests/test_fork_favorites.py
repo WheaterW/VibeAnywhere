@@ -62,6 +62,43 @@ class ForkFavoritesTests(unittest.IsolatedAsyncioTestCase):
         response = await server.input_favorites(request(kind, sid, **kwargs))
         return json.loads(response.body)["favorites"]
 
+    async def test_reply_stars_and_notes_are_independent_and_persistent(self):
+        async def marks(**kwargs):
+            response = await server.input_favorites(request("codex", PARENT, **kwargs))
+            return json.loads(response.body)
+
+        await self.add("codex", PARENT, "u1")
+        await marks(anchor="u1", action="note", note="  复现实验\n检查样本  ", previous="")
+        for reply in ("a1", "a2", "a1"):
+            data = await marks(anchor="u1", action="add-output", output=reply)
+        self.assertEqual(data["outputs"], {"u1": ["a1", "a2"]})
+        self.assertEqual(data["favorites"], ["u1"])
+        await marks(anchor="u1", action="remove")
+        await marks(anchor="u1", action="remove-output", output="a2")
+        data = await marks()
+        self.assertEqual(data["outputs"], {"u1": ["a1"]})
+        self.assertEqual(data["favorites"], [])
+        self.assertEqual(data["notes"], {"u1": "复现实验\n检查样本"})
+        for kind, sid in [("claude", PARENT), ("codex", CHILD)]:
+            other = json.loads((await server.input_favorites(request(kind, sid))).body)
+            self.assertEqual(other["notes"], {})
+            self.assertEqual(other["outputs"], {})
+        await marks(anchor="u1", action="remove-output", output="a1")
+        with self.assertRaises(server.web.HTTPConflict):
+            await marks(anchor="u1", action="note", note="过期修改", previous="")
+        self.assertEqual((await marks())["notes"], data["notes"])
+        await marks(anchor="u1", action="note", note=" ", previous=data["notes"]["u1"])
+        self.assertEqual((await marks())["notes"], {})
+        self.assertEqual((await marks())["outputs"], {})
+        self.assertEqual(self.reads, 0)
+
+    async def test_annotation_validation(self):
+        for fields in [dict(action="add-output", output=value) for value in ("u1", "", ["x"], "x\n", None)] + [
+                dict(action="note", note="x" * 2001), dict(action="note", note=1),
+                dict(action="remove-output"), dict(action="clear")]:
+            with self.subTest(fields=fields), self.assertRaises(server.web.HTTPBadRequest):
+                await server.input_favorites(request("agy", PARENT, anchor="u1", **fields))
+
     async def add(self, kind, sid, *anchors):
         for anchor in anchors:
             await self.stars(kind, sid, action="add", anchor=anchor)

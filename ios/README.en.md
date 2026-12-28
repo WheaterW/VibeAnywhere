@@ -38,7 +38,7 @@ The client accepts Ed25519 and ECDSA host keys and stops on a mismatch. Register
 
 ## Everyday use
 
-- **Servers and tabs** — With the 0.2.0 Linux workspace, tabs from connected SSH servers appear together in the same window. Tap a labeled tab to switch servers. Pinning and closing affect only the selected tab on its own server. Swipe or hold a server to edit it. Use the overlapping squares to switch between tabs grouped by server, pin a tab or swipe to close it. Each server has its own SSH tunnel and ephemeral web store.
+- **Servers and tabs** — With Linux workspace 0.2.0 or later, tabs from connected SSH servers appear together in the same window. Tap a labeled tab to switch servers. Pinning and closing affect only the selected tab on its own server. Swipe or hold a server to edit it. Use the overlapping squares to switch between tabs grouped by server, pin a tab or swipe to close it. Each server has its own SSH tunnel and ephemeral web store.
 - **Settings** — Use the gear to choose English or Chinese. Optional launch auto-connect restores the last server and hosts with pinned tabs. Workspace settings control font sizes and agent buttons.
 - **Files** — Drag files to the destination folder to upload them. Pause a file or ZIP download and resume at the last complete chunk. Save to Files or share after completion. Cancel and start over if the source changes. Download progress lasts for the current app process. Interactive HTML uses an isolated viewer with embedded resources.
 - **Controls** — Use ⌘⇧T for all tabs, ⌘⇧F for files, ⌘⌥←/→ to switch connected servers and ⌘, for settings. In narrow windows, swipe right from the left side of the chat to return to sessions. iPad supports sidebar and split layouts.

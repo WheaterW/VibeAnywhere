@@ -10,7 +10,11 @@
 "Choose a server" = "选择服务器";
 "Connect to your SSH server to use coding agents, terminals and project files." = "连接你的 SSH 服务器，远程使用编程助手、终端和项目文件。";
 "Connected" = "已连接";
-"Connecting…" = "正在连接…";
+"Connecting…" = "连接中";
+"Disconnected" = "已断开";
+"Reconnect failed" = "重连失败";
+"Only the Linux workspace changes. This app stays on its current version." = "仅更改 Linux 远端工作台，手机或平板上的 App 版本保持不变。";
+"Save pending edits before changing the remote workspace." = "草稿未能完整保存。请先保存编辑内容，再更新或回退远端工作台。";
 "Connection" = "连接";
 "Connection code from Mac" = "来自 Mac 的连接配置";
 "Connection failed" = "连接失败";
@@ -43,7 +47,7 @@
 "Port" = "端口";
 "Public key" = "公钥";
 "Reconnect" = "重新连接";
-"Reconnecting…" = "正在重新连接…";
+"Reconnecting…" = "自动重连中";
 "Register the separate jump host key on the jump host before connecting." = "请在连接前为跳板机单独登记跳板机公钥。";
 "Remove" = "移除";
 "Removing a profile only removes it from this device. Revoke access on the server." = "移除仅清除本机配置。如需撤销授权，请在服务器上操作。";
@@ -89,6 +93,9 @@
 "Keyboard shortcuts" = "键盘快捷键";
 "Language" = "界面语言";
 "Last checked" = "上次检查";
+"Resume · Auth check" = "回前台 · 授权检查";
+"Resume · Chat sync" = "回前台 · 消息同步";
+"Resume · Terminal response" = "回前台 · 终端响应";
 "Last terminal recovery" = "上次终端恢复耗时";
 "Next server" = "下一台服务器";
 "Offline HTML preview" = "HTML 动态预览 · 离线";
@@ -113,3 +120,23 @@
 "Keychain access failed. Sign the app again with the same Apple Account and app identifier, then reinstall over the existing app." = "无法访问钥匙串。请使用相同的 Apple 账号和应用标识重新签名，覆盖安装现有应用。";
 
 "Request access to send this device’s SSH public key automatically. Verify both codes before approving." = "请求授权后会自动发送本机 SSH 公钥，请核对两端的核对码后再批准。";
+
+"Open HTML in the default browser?" = "用默认浏览器打开 HTML？";
+"Open in browser" = "在浏览器打开";
+"Scripts in this temporary copy can access the network. Only open files you trust." = "将打开临时副本，页面脚本可以访问网络。请只打开可信文件。";
+"Could not open the browser." = "无法打开浏览器。";
+"Remote workspace" = "远程工作台";
+"Checking workspace version…" = "正在查询工作台版本…";
+"Cannot check the workspace version. Check SSH. For 0.2.x, upgrade to the RC from the matching desktop app first." = "无法查询工作台版本。请检查 SSH 连接。若远端为 0.2.x，请先用同版电脑端升级到 RC。";
+"This workspace cannot install an RC from mobile. Upgrade once using the matching Mac or Windows client." = "此工作台不支持从手机安装 RC。请先用同版 Mac 或 Windows 客户端升级一次。";
+"Restoring workspace…" = "正在回退工作台…";
+"Preparing and verifying workspace…" = "正在准备并验证工作台…";
+"Uploading and installing over SSH…" = "正在通过 SSH 上传并安装…";
+"Workspace change not confirmed. Check the server version and signed release before retrying." = "未能确认更新结果。请先核对服务端版本和对应的签名发行包。";
+"Remote workspace version" = "远端工作台版本";
+"Installed app version" = "本机 App 版本";
+"Update and reconnect" = "更新并重连";
+"No newer workspace required." = "无需升级工作台。";
+"Restore previous workspace" = "回退工作台";
+"The service will restart for all connected devices. Save your edits first." = "工作台会重启，所有已连接的设备都会短暂断开。请先保存修改。";
+"Older versions may need a desktop to upgrade again." = "回退到旧版后，可能需要电脑才能再次升级。";

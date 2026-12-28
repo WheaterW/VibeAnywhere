@@ -8,7 +8,7 @@ const source = readFileSync(join(__dirname, "../static/pdf-reader.js"), "utf8");
 
 function reader(api) {
   const controls = {};
-  const $ = id => controls[id] ??= {classList: {contains: () => false}};
+  const $ = id => controls[id] ??= {setAttribute() {}, classList: {contains: () => false}};
   const context = {document: {}, $, clearTimeout, setTimeout, api};
   const Reader = vm.runInNewContext(source + "\nPdfReader", context);
   const view = Object.create(Reader.prototype);
@@ -56,7 +56,8 @@ test("pinch, mode switch and resize preserve the page and focal point", () => {
   view.horizontal = true;
   view.layout(center);
   assert.equal(view.file.page, 9);
-  assert.equal(view.body.scrollLeft, 8 * 360);
+  assert.equal(view.body.scrollLeft, 0);
+  assert.deepEqual([...view.sheets.values()].filter(s => !s.node.hidden).map(s => s.page), [9]);
   const switched = view.anchor();
   view.horizontal = false;
   view.body.clientWidth = 680;
@@ -103,4 +104,54 @@ test("revisiting an unmounted page reuses its rendered data and keeps HD separat
   view.file.revision = "replacement";
   await assert.rejects(view.pageData(9, false), /文件已更新/);
   assert.deepEqual(requests, [[9, false], [9, true], [9, false]]);
+});
+
+test("24 horizontal pages at 175% advance one at a time, including wheel inertia", () => {
+  const view = reader();
+  view.horizontal = true;
+  view.count = 24;
+  Object.assign(view.body, {clientWidth: 1920, clientHeight: 880, getBoundingClientRect: () => ({left: 0, top: 0})});
+  view.go(1);
+  view.scale(1.75);
+  for (const step of [1, -1]) {
+    for (let i = 1; i < view.count; i++) {
+      view.go(view.file.page + step);
+      const expected = step > 0 ? 1 + i : 24 - i;
+      assert.equal(view.file.page, expected);
+      assert.equal(view.zoom, 1.75);
+      assert.deepEqual([...view.sheets.values()].filter(s => !s.node.hidden).map(s => s.page), [expected]);
+    }
+  }
+  const wheel = (timeStamp, deltaX) => view.pageWheel({timeStamp, deltaX, deltaY: 0, preventDefault() {}});
+  Object.assign(view.sheet(1).node, {scrollLeft: 80, scrollWidth: 2040, clientWidth: 1920});
+  wheel(10, 70);
+  view.sheet(1).node.scrollLeft = 120;
+  wheel(50, 66);
+  assert.equal(view.file.page, 1);
+  for (let i = 0; i < 20; i++) wheel(500 + i * 20, 45);
+  assert.equal(view.file.page, 2);
+  view.sheet(2).node.scrollLeft = 0;
+  wheel(1200, -55);
+  assert.equal(view.file.page, 1);
+  clearTimeout(view.detailTimer);
+});
+
+test("fit follows the viewport and page aspect until manually zoomed", () => {
+  const view = reader();
+  view.horizontal = true;
+  view.go(2);
+  view.fit("width");
+  assert.equal(view.paperWidth, 344);
+  view.fit("height");
+  assert.ok(Math.abs(view.pageHeight(2) - 584) <= 1);
+  view.go(3);
+  assert.equal(view.pageHeight(3), 584);
+  view.body.clientHeight = 400;
+  view.layout(view.anchor());
+  assert.equal(view.pageHeight(3), 384);
+  view.scale(1.75);
+  view.body.clientHeight = 600;
+  view.layout(view.anchor());
+  assert.equal(view.zoom, 1.75);
+  clearTimeout(view.detailTimer);
 });

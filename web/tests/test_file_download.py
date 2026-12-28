@@ -218,5 +218,34 @@ class DownloadApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(transport.closed)
 
 
+@unittest.skipUnless(HAS_AIOHTTP, "requires server dependencies")
+class FolderActionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_folder_validation_and_favorites(self):
+        req = make_mocked_request("POST", "/api/file-actions")
+        self.enterContext(patch.object(server, "get_host", return_value="host"))
+        body = self.enterContext(patch.object(server, "parse_body"))
+        work = self.enterContext(patch.object(server, "work"))
+        other = [{"host": "host", "path": "/work/docs2/a"}, {"host": "other", "path": "/work/docs/a"}]
+        self.enterContext(patch.object(server, "load_file_favorites",
+                                       return_value=[{"host": "host", "path": "/work/docs/a"}, *other]))
+        write = self.enterContext(patch.object(server, "write_state_json"))
+        args = dict(action="delete", folder=True, paths=["/work/docs"], confirmed=True)
+        for invalid in (dict(confirmed=1), dict(paths=["/work/docs/.."]), dict(paths=["/"]),
+                        dict(paths=["/work/docs", "/work/b"]), dict(folder=1), dict(action="move")):
+            body.return_value = {**args, **invalid}
+            with self.assertRaises(web.HTTPBadRequest):
+                await server.file_actions(req)
+        work.assert_not_called()
+        body.return_value = dict(args, action="rename", name="reports", confirmed=False)
+        work.return_value = {"path": "/work/reports"}
+        await server.file_actions(req)
+        write.assert_called_once_with("file-favorites.json", [{"host": "host", "path": "/work/reports/a"}, *other])
+        body.return_value = args
+        work.return_value = {"deleted": args["paths"], "failures": []}
+        await server.file_actions(req)
+        work.assert_called_with("host", "file-actions", dict(args, name=None))
+        write.assert_called_with("file-favorites.json", other)
+
+
 if __name__ == "__main__":
     unittest.main()

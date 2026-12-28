@@ -23,7 +23,7 @@ internal sealed class MainWindow : Form {
     readonly TabPage home=new TabPage("Home") { BackColor=Color.FromArgb(248,248,249) };
     readonly Image brand=Image.FromFile(Path.Combine(Application.StartupPath,"static","va.png"));
     readonly Button reveal=new Button { Text="⌄",Width=34,Height=24,FlatStyle=FlatStyle.Flat,Visible=false };
-    bool exiting,barHidden,sizingBar;
+    bool exiting,barHidden,sizingBar,actionsHidden;
     internal Workspace Active { get {return Tabs.SelectedTab as Workspace;} }
     internal IEnumerable<Workspace> Pages { get {return Tabs.TabPages.OfType<Workspace>();} }
     internal string L(string zh,string en) { return Pref.L(zh,en); }
@@ -119,12 +119,23 @@ internal sealed class MainWindow : Form {
     void Build() {
         top.Items.Clear(); menu.DropDownItems.Clear();
         top.Items.Add(menu);
+        var sidebar=new ToolStripButton {Name="sidebar",AutoSize=false,Available=false,Overflow=ToolStripItemOverflow.Never};
+        sidebar.Paint+=(sender,e)=>{
+            int w=D(16), h=D(14), x=(sidebar.Width-w)/2, y=(sidebar.Height-h)/2;
+            using(var pen=new Pen(Color.DimGray,Math.Max(1,D(1)))) {
+                e.Graphics.DrawRectangle(pen,x,y,w,h);
+                e.Graphics.DrawLine(pen,x+w/3,y,x+w/3,y+h);
+            }
+        };
+        sidebar.Click+=delegate{if(Active!=null)Active.Script("window.workspaceToggleSidebar?.()");};
+        top.Items.Add(sidebar);
         top.Items.Add(new ToolStripLabel(brand));
         status.IsLink=true; status.LinkBehavior=LinkBehavior.NeverUnderline; status.LinkColor=Color.DimGray;
         status.AutoSize=false;status.TextAlign=ContentAlignment.MiddleLeft;
         status.Overflow=ToolStripItemOverflow.Never;
         status.Click-=Details;status.Click+=Details;
         top.Items.Add(status);
+        Command("›",ToggleActions).Name="actions";
         Command(L("连接","Connect"),ToggleConnection).Name="connect";
         Command(L("刷新","Refresh"),delegate{if(Active!=null)Active.Reload();}).Name="reload";
         Command(L("SSH 主机…","SSH Hosts…"),Choose).Name="choose";
@@ -144,7 +155,7 @@ internal sealed class MainWindow : Form {
         zoomMenu.DropDownItems.Add(new ToolStripMenuItem(L("缩小","Zoom out"),null,delegate{Zoom(-10);}) {ShortcutKeyDisplayString="Ctrl+-"});
         zoomMenu.DropDownItems.Add(new ToolStripMenuItem(L("还原为 100%","Reset to 100%"),null,delegate{Zoom(0);}) {ShortcutKeyDisplayString="Ctrl+0"});
         menu.DropDownItems.Add(zoomMenu);
-        Add(L("隐藏连接栏","Hide connection bar"),delegate{ShowBar(false);},"Ctrl+Shift+B");
+        Add(L("收放连接操作","Toggle connection actions"),ToggleActions,"Ctrl+Shift+B");
         Add(L("移到新窗口","Move tab to new window"),Detach,"");
         Add(L("合并所有窗口","Merge all windows"),Merge,"");
         Add(L("关闭主机标签页","Close host"),CloseTab,"Ctrl+W");
@@ -173,15 +184,20 @@ internal sealed class MainWindow : Form {
         if(home.Controls.Count==0)return;
         var c=home.Controls[0]; c.Location=new Point((home.Width-c.Width)/2,Math.Max(0,(home.Height-c.Height)/2-D(18)));
     }
+    void ToggleActions() {
+        actionsHidden=!actionsHidden;
+        SizeBar(null,null);
+    }
     void SizeBar(object s,EventArgs e) {
-        if(top.Items.Count<7 || sizingBar)return;
+        if(top.Items.Count<9 || sizingBar)return;
         sizingBar=true;
         top.SuspendLayout();
         try {
-            top.Items["phone"].Available=ClientSize.Width>=D(700);
-            top.Items["connect"].Available=Active!=null;
-            top.Items["choose"].Available=Active!=null;
-            top.Items["reload"].Available=Active!=null;
+            var toggle=top.Items["actions"];
+            toggle.Text=actionsHidden?"‹":"›";
+            toggle.AccessibleName=toggle.ToolTipText=actionsHidden?L("展开连接操作","Show connection actions"):L("收起连接操作","Hide connection actions");
+            top.Items["phone"].Available=!actionsHidden && ClientSize.Width>=D(700);
+            foreach(var key in new[]{"connect","choose","reload"})top.Items[key].Available=!actionsHidden && Active!=null;
             int buttons=top.Items.Cast<ToolStripItem>().Where(i=>i!=status && i.Available)
                 .Sum(i=>i.GetPreferredSize(Size.Empty).Width+i.Margin.Horizontal);
             int width=Math.Max(1,top.Width-top.Padding.Horizontal-buttons-D(12));
@@ -216,14 +232,25 @@ internal sealed class MainWindow : Form {
         if(Form.ActiveForm!=this && Windows.Count()>1)return;
         Pref.Last=page.Name;Pref.Touch(page.Name);Pref.Save();
     }
+    internal void UpdateSidebar() {
+        var item=top.Items["sidebar"];
+        if(item==null)return;
+        var state=Active!=null && Active.Online ? Active.SidebarState : null;
+        item.Size=new Size(D(30),D(30));
+        item.Available=state=="expanded" || state=="collapsed";
+        item.ToolTipText=item.AccessibleName=state=="expanded"?L("收起项目栏","Hide projects"):L("展开项目栏","Show projects");
+        SizeBar(null,null);
+    }
     internal void UpdateBar() {
         if(exiting || top.Items.Count<7) return;
         var page=Active;
         Text=page==null?"Vibe Anywhere":page.Text+"  —  Vibe Anywhere";
-        status.ToolTipText=page==null?L("未连接","Not connected"):page.State;
+        status.ToolTipText=page==null?L("已断开","Disconnected"):page.State;
+        status.LinkColor=page==null?Color.DimGray:page.StatusColor;
         top.Items["connect"].Text=page==null||(!page.Online&&!page.Busy)?L("连接","Connect"):page.Busy?L("取消连接","Cancel"):L("断开主机","Disconnect host");
         top.Items["reload"].Enabled=page!=null && page.Online;
         menu.DropDownItems["upgrade"].Enabled=page!=null && page.CanUpgrade;
+        UpdateSidebar();
         RememberActive();
         hosts.SuspendLayout();
         foreach(Control tab in hosts.Controls.Cast<Control>().ToArray())
@@ -264,11 +291,18 @@ internal sealed class MainWindow : Form {
         hosts.Height=hosts.GetPreferredSize(new Size(ClientSize.Width,0)).Height>D(39)?D(76):D(38);
         hosts.ResumeLayout(true);
     }
-    internal void ToggleConnection() {
+    bool checkingDisconnect;
+    internal async void ToggleConnection() {
+        if(checkingDisconnect)return;
         var w=Active;
         if(w==null){Choose();return;}
         if(w.Demo){CloseTab();return;}
         if(!w.Busy && !w.Online){w.Connect();return;}
+        if(w.Online) {
+            checkingDisconnect=true;
+            try { if(!await w.ConfirmDisconnect() || w!=Active || w.IsDisposed || !w.Online)return; }
+            finally { checkingDisconnect=false; }
+        }
         // Dispose the old browser, cookie profile, SSH process and any outstanding callbacks together.
         int index=Tabs.TabPages.IndexOf(w);
         var offline=w.DisconnectedCopy();
@@ -401,15 +435,25 @@ internal sealed class MainWindow : Form {
         foreach(var window in Windows)window.ApplyZoom();
         Pref.Save();
     }
+    async void KeyboardZoom(int step) {
+        var page=Active;
+        if(page!=null && page.Online && page.Browser!=null && !page.Browser.IsDisposed && page.Browser.CoreWebView2!=null) {
+            try {
+                var consumed=await page.Browser.CoreWebView2.ExecuteScriptAsync("window.workspacePreviewZoom?.("+Math.Sign(step)+")");
+                if(consumed=="true")return;
+            }catch(Exception){}
+        }
+        if(!IsDisposed && page==Active)Zoom(step);
+    }
     internal bool Shortcut(Keys key) {
         var step=ZoomStep(key);
-        if(step.HasValue)Zoom(step.Value);
+        if(step.HasValue)KeyboardZoom(step.Value);
         else if(key==(Keys.Control|Keys.T))Choose();
         else if(key==(Keys.Control|Keys.W))CloseTab();
         else if(key==Keys.F11){if(Active!=null)Active.Script("window.workspaceToggleFocus?.()");}
         else if(key==(Keys.Control|Keys.R) || key==Keys.F5){if(Active!=null)Active.Reload();}
         else if(key==(Keys.Control|Keys.Oemcomma))Settings();
-        else if(key==(Keys.Control|Keys.Shift|Keys.B))ShowBar(!top.Visible);
+        else if(key==(Keys.Control|Keys.Shift|Keys.B)){if(top.Visible)ToggleActions();else ShowBar(true);}
         else if((key==(Keys.Control|Keys.Shift|Keys.OemOpenBrackets)||key==(Keys.Control|Keys.Shift|Keys.OemCloseBrackets)) && Pages.Any()) {
             var list=Pages.ToList();Tabs.SelectedTab=list[(list.IndexOf(Active)+list.Count+((key&Keys.KeyCode)==Keys.OemOpenBrackets?-1:1))%list.Count];
         } else return false;

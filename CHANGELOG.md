@@ -2,6 +2,194 @@
 
 [Quickstart](docs/en/quickstart.md) · [Key features](docs/en/features.md)
 
+## 0.3.0 · Stable release
+
+macOS build 97 · Windows x64 build 36 · Android build 75 · iOS and iPadOS build 35 · Linux service `0.3.0`
+
+**Device testing**　Tested on macOS and Android devices. Windows and iOS / iPadOS have not yet been tested on physical devices. [Report any issues on GitHub](https://github.com/WheaterW/VibeAnywhere/issues).
+
+### Changes since [v0.2.0](https://github.com/WheaterW/VibeAnywhere/releases/tag/v0.2.0)
+
+- Choose Light, Dark or System default in Display & input. The workspace saves an independent accent for each scheme on this device. Six accents include classic blue and VS Code blue.
+- Select models and reasoning effort in chat where supported. Search notes and star replies independently in My inputs.
+- Manage Codex goals in chat and review a reminder before sending it. Refresh usage with one action and scroll long side chats independently.
+- Keep running commands and tables from earlier turns out of live Codex replies. Preview desktop width changes before reflowing large messages.
+- Create files and folders separately, select multiple files, download directories as ZIPs and rename or delete folders. Deletion permanently removes the folder and its contents.
+- Resume the active session first on mobile. Android and iOS bundle a signed Linux workspace and verify its version after an update.
+
+**Upgrading from 0.2.0**　Update the Linux workspace with the 0.3.0 Mac or Windows client or follow the [manual instructions](docs/en/quickstart.md#manual). Save your edits before restarting the service.
+
+## 0.3.0-rc.5 (local release candidate)
+
+macOS build 96 · Windows x64 build 35 · Android build 74 · iOS and iPadOS build 34 · Linux service `0.3.0-rc.5`
+
+- Add light, dark and system appearance settings with six independent accent choices for each scheme.
+
+## 0.3.0-rc.4 (local release candidate)
+
+macOS build 95 · Windows x64 build 34 · Android build 73 · iOS and iPadOS build 33 · Linux service `0.3.0-rc.4`
+
+- Preview the conversation width and both sidebar widths with moving guides on desktop. Reflow long replies, tables and formulas once on release and keep the current reading position. Press Esc to cancel.
+
+## 0.3.0-rc.3 (local release candidate)
+
+macOS build 94 · Windows x64 build 33 · Android build 72 · iOS and iPadOS build 32 · Linux service `0.3.0-rc.3`
+
+- Prevent a table from a previous Codex answer appearing under a new live reply during terminal redraws and context compaction. Keep intentional repeats and long tables readable.
+- Use the saved reply once a subsequent tool call confirms the paragraph has ended. Keep side chat text stable during compaction.
+
+## 0.3.0-rc.2 (local release candidate)
+
+macOS build 93 · Windows x64 build 32 · Android build 71 · iOS and iPadOS build 31 · Linux service `0.3.0-rc.2`
+
+- Use a single Refresh action in Usage. Prefer live data and only type a fallback command into an idle, empty terminal. Keep the last reading when the session is busy.
+- Query the installed workspace without a target version. Mobile clients compare versions locally, fall back to the old query on older hosts, and recheck the installed version after a change. Existing clients can still query the new service.
+- Include the signed workspace in both mobile release candidates. RC1 workspaces can upgrade via SSH. Use the desktop installer or Linux bundle to move from 0.2.x to RC2.
+- Verify the active Windows workspace version after installation.
+- Separate file and folder creation, uploads, folder downloads and multi-file actions. Rename folders or confirm permanent deletion from the folder menu. Update favorite file paths on the same host.
+- Keep the desktop workspace fixed when scrolling over blank areas. File trees and conversations still scroll independently.
+
+## 0.3.0-rc.1 (local development)
+
+macOS build 92 · Windows x64 build 31 · Android build 70 · iOS and iPadOS build 30 · Linux service `0.3.0-rc.1`
+
+Changes since 0.2.0
+
+- Read and manage Codex goals in chat. Draft a reminder and review it before sending. Read long side chats independently of the main thread.
+- Separate command activity from live replies. Navigate long messages with the side controls and use the round button to return to the latest message.
+- Reuse recent workspace data and prioritize the active conversation when returning to the foreground. Check connection status and recovery timings on mobile.
+- Distinguish app and workspace versions. Android includes a signed Linux workspace. The updated release readers recognize Beta, RC and stable versions in that order for the same version number.
+- Install the RC desktop client manually and use it to upgrade 0.2.x workspaces, or install the matching Linux bundle. The old paired-device command parser cannot accept RC targets.
+
+## 0.2.1-beta.28 (local development)
+
+macOS build 91 · Windows x64 build 30 · Android build 69 · iOS and iPadOS build 29 · Linux service `0.2.1-beta.28`
+
+- The active Goal hint now explains how to notify the model using “Draft a reminder” and “Send”.
+
+## 0.2.1-beta.27 (local development)
+
+macOS build 90 · Windows x64 build 29 · Android build 68 · iOS and iPadOS build 28 · Linux service `0.2.1-beta.27`
+
+- Android build 68 includes a signed Linux workspace for direct SSH upgrades. Show the package source and distinguish download, verification and installation failures. Round the home screen icon.
+- Keep active Codex shell commands and wrapped arguments out of live replies and side chats. The background activity timer stays visible.
+- On mobile, merge consecutive resume notifications, check stalled handshakes sooner and prioritize the active conversation. Show elapsed times for authorization, chat sync and terminal response.
+- Reuse readers for session lists, CLI availability and Codex usage. Prewarm the recent-history reader and skip CLI help probes for direct quota calls.
+- Scan historical Goal events in blocks while preserving fork boundaries and partially written lines.
+
+## 0.2.1-beta.26 (local development)
+
+macOS build 89 · Windows x64 build 28 · Android build 66 · iOS and iPadOS build 27 · Linux service `0.2.1-beta.26`
+
+- Reuse a dedicated read-only worker for Codex Goal lookups. Direct socket requests skip the CLI help probe. Changes to goals still run in separate processes.
+- Keep the beginning of long Codex side replies when lists scroll out of view. Recover missing text from matching terminal scrollback or the side thread when available.
+- Add start and end buttons to overflowing side chats. Preserve the reading position during updates.
+
+## 0.2.1-beta.25 (local development)
+
+macOS build 88 · Windows x64 build 27 · Android build 65 · iOS and iPadOS build 26 · Linux service `0.2.1-beta.25`
+
+- Reserve the full horizontal scrollbar track under session tabs in WebKit. Keep the toolbar controls aligned with the tabs and the conversation clear of the scrollbar.
+- Give Parent the same hover highlight as Fork and Rename in the session list.
+
+## 0.2.1-beta.24 (local development)
+
+macOS build 87 · Windows x64 build 26 · Android build 64 · iOS and iPadOS build 25 · Linux service `0.2.1-beta.24`
+
+- Use the right-hand controls to jump within long inputs and replies. Keep the separate jump to latest and remove the duplicate arrow below replies. Compact desktop session actions and show the tab scrollbar on interaction.
+- Align connection status labels and colors. Check for unsaved input before manually disconnecting on desktop. Reload the Windows workspace after a service version change and keep stable Windows clients on stable releases.
+- Show the app and Linux workspace versions separately on mobile. Check draft recovery before a workspace update or rollback. Hosts running 0.2.0 need a desktop or manual service upgrade first.
+- Show the verified Codex goal after submission and offer an editable reminder. Reuse recent reads, merge simultaneous lookups and defer fallback CLI discovery until needed.
+
+## 0.2.1-beta.23 (local development)
+
+macOS build 86 · Windows x64 build 25 · Android build 63 · iOS and iPadOS build 24 · Linux service `0.2.1-beta.23`
+
+- Put the session title, host, agent and directory in a single row with a refresh action. Refresh saved history without attaching a terminal.
+
+## 0.2.1-beta.22 (local development)
+
+macOS build 85 · Windows x64 build 24 · Android build 62 · iOS and iPadOS build 23 · Linux service `0.2.1-beta.22`
+
+- Show prompt controls in Chat only when needed. Handle approvals and questions inline, or open the same session in Terminal for complex interactions. Remove the duplicate terminal preview from More.
+
+## 0.2.1-beta.21 (local development)
+
+macOS build 84 · Windows x64 build 23 · Android build 61 · iOS and iPadOS build 22 · Linux service `0.2.1-beta.21`
+
+- Give message actions consistent icons. Desktop users can hover or focus to read the action, while touch users see labels and larger targets.
+- Jump to the start or end of the long input or reply being read. Keep the separate shortcut to the latest message.
+- Align the composer toolbar and redraw the usage gauge. In turn notes, press Enter to save or Shift + Enter for a new line.
+
+## 0.2.1-beta.20 (local development)
+
+macOS build 83 · Windows x64 build 22 · Android build 60 · iOS and iPadOS build 21 · Linux service `0.2.1-beta.20`
+
+- Center the Mac SSH status, label the connection controls including Refresh, and offer one-click reconnection to the current tab’s host after disconnecting.
+- Outline inactive session filters and keep them compact in the sidebar.
+- Show a floating down arrow in the conversation when newer messages are below the visible area.
+- Keep the focus outline inside the note editor and My inputs list. Align input and reply timestamps and stars.
+
+## 0.2.1-beta.19 (local development)
+
+macOS build 80 · Windows x64 build 21 · Android build 59 · iOS and iPadOS build 20 · Linux service `0.2.1-beta.19`
+
+- Add searchable turn notes and independent reply favorites in My inputs. Distinguish input, reply and combined favorites in collapsed rows.
+- Move the desktop sidebar toggle to the window controls. Keep session tabs and the exit control visible in Focus.
+- Fit PDFs and images to width or height, enter a zoom percentage, and collapse the preview toolbars.
+- Turn horizontal PDF pages one at a time and preserve preview zoom when the workspace layout changes.
+- Keep Codex compaction notices and old reply tails out of live answers. Preserve table columns when emoji widths differ between the CLI and terminal.
+
+## 0.2.1-beta.18 (local development)
+
+macOS build 79 · Windows x64 build 20 · Android build 58 · iOS and iPadOS build 19 · Linux service `0.2.1-beta.18`
+
+- Use the new white and blue VA icon on a graphite background across desktop, mobile and web.
+
+## 0.2.1-beta.17 (local development)
+
+macOS build 78 · Windows x64 build 19 · Android build 57 · iOS and iPadOS build 18 · Linux service `0.2.1-beta.17`
+
+- Tap the up arrow beside Copy and Fork to return to the start of that reply, even while it is streaming.
+
+## 0.2.1-beta.16 (local development)
+
+macOS build 77 · Windows x64 build 18 · Android build 56 · iOS and iPadOS build 17 · Linux service `0.2.1-beta.16`
+
+- On Android, both Back controls return from the session list to the SSH host list while keeping workspaces connected.
+- Keep Codex model selection in chat. Dismiss the matching parent menu after effort confirmation, including when the user closes the panel during a redraw. Preserve unsent drafts.
+- Move macOS connection actions into the title bar. Collapse the actions horizontally on Mac and Windows without resizing the workspace.
+- Check the remote workspace version from Android, iPhone and iPad. After confirmation, transfer the matching signed release over SSH or restore the previous installation. Older servers need one desktop or manual upgrade to enable these commands.
+
+## 0.2.1-beta.15 (local development)
+
+macOS build 76 · Windows x64 build 17 · Android build 54 · iOS and iPadOS build 16 · Linux service `0.2.1-beta.15`
+
+- Check live usage on every open. Prefer the Codex session service and AGY account CLI. Query Claude Code directly and fall back to a terminal command for missing limits only when the session is idle and input is clear.
+- Identify live limits and show when an automatic check was skipped.
+
+## 0.2.1-beta.14 (local development)
+
+macOS build 75 · Windows x64 build 16 · Android build 53 · iOS and iPadOS build 15 · Linux service `0.2.1-beta.14`
+
+- Show Claude Code's model cache warning before switching. Recognize other two-choice Yes/No questions without a keyboard hint when Claude displays a divider, question and selection cursor.
+- Open a temporary HTML copy in the default browser on Android, iPhone and iPad after confirmation.
+- Open Markdown images full screen. Use pinch gestures and visible zoom controls for images and PDFs. Route desktop Ctrl shortcuts to the open viewer before changing workspace zoom.
+
+## 0.2.1-beta.13 (local development)
+
+macOS build 74 · Windows x64 build 15 · Android build 52 · iOS and iPadOS build 14 · Linux service `0.2.1-beta.13`
+
+- Recognize Claude Code's model picker on narrow terminals, including wrapped session-only shortcuts and the current model checkmark. Open Fast mode separately from model and effort selection.
+- Collect all pages of an AGY CLI quota query automatically. Merge overlapping lines and refresh times across pages. Stop on stalled or unexpected screens.
+
+## 0.2.1-beta.12 (local development)
+
+macOS build 73 · Windows x64 build 14 · Android build 51 · iOS and iPadOS build 13 · Linux service `0.2.1-beta.12`
+
+- Size the side panel to short questions and answers. Scroll longer replies within the panel and render Markdown in current and previous side replies.
+- Recognize Codex side chat exit hints such as `^c to close`. Check the current footer again before sending the indicated shortcut.
+
 ## 0.2.1-beta.11 (local development)
 
 macOS build 72 · Windows x64 build 13 · Android build 50 · iOS and iPadOS build 12 · Linux service `0.2.1-beta.11`

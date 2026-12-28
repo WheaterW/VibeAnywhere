@@ -108,6 +108,42 @@ test("Codex activity persists below streamed text, then clears on idle and tab c
   assert.equal($("activity-label").textContent,"");
 });
 
+test("Codex running commands stay out of the reply while the background timer advances", () => {
+  const {terminalReplyFrame: read} = setup();
+  const command = "cd work; python3 -B job.py --minutes";
+  const footer = ["", "• Waiting for background terminal (3h 22m 50s • esc to interrupt) · 4 background terminals running",
+    "  └ " + command + " 14", "", "› Ask Codex to do anything", "Pursuing goal (1h 46m)"];
+  for (const marker of ["•", "◦"]) {
+    for (const wrapped of [[], [1]]) {
+      const frame = read(terminal([marker+" Running "+command, "  │ 14", ...footer], wrapped), "codex", "上条说明", true);
+      assert.equal(frame.text, "");
+      assert.equal(frame.activity.label, "Waiting for background terminal");
+      assert.equal(frame.activity.elapsed, "3h 22m 50s");
+    }
+  }
+  assert.equal(read(terminal(["• Running "+command, "  14", ...footer]), "codex").text, "");
+  for (const command of ["sleep 30", "ls", "python3 demo.py", "./tool", "cmd --check"]) {
+    assert.equal(read(terminal(["• Running "+command, "◦ Working (1s • esc to interrupt)", "›"]), "codex").text, "");
+  }
+  for (const action of ["Runn", "Running", "Exploring", "Searching", "Calling"]) {
+    const screen = terminal(["• "+action+(action==="Runn"?"":" custom_task"), ...footer]);
+    const line = screen.buffer.active.getLine(0);
+    const cell = line.getCell;
+    line.getCell = col => ({...cell(col), isBold: () => col >= 2 && col < 2 + action.length});
+    assert.equal(read(screen, "codex").text, "", action);
+  }
+});
+
+test("ordinary text and quoted commands still stream after Codex tool activity", () => {
+  const {terminalReplyFrame: read} = setup();
+  const footer = ["◦ Working (2s • esc to interrupt)", "›"];
+  for (const text of ["Running tests is useful.", "Running the program again.", "Searching for a solution."]) {
+    assert.equal(read(terminal(["• Running sleep 30", "• "+text, ...footer]), "codex").text, text);
+  }
+  assert.equal(read(terminal(["• 示例", "  Running cd work; ls", ...footer]), "codex").text, "示例\nRunning cd work; ls");
+  assert.equal(read(terminal(["● Running sleep 30", "❯", "esc to interrupt"]), "claude").text, "Running sleep 30");
+});
+
 test("Codex edit previews never become live replies, including across partial redraws", () => {
   const {terminalReplyFrame: read} = setup();
   const footer = ["◦ Working (8m 52s • esc to interrupt)", "────────", "› Ask Codex to do anything", "────────"];
@@ -864,6 +900,105 @@ test("reading checkpoints contain only a verified message position and tolerate 
   assert.equal(fallback,1);
 });
 
+test("the floating latest control follows both the scroll position and unloaded replies", async () => {
+  const scroll = {clientHeight: 400, scrollHeight: 900, scrollTop: 350, getBoundingClientRect: () => ({top: 0, bottom: 400})};
+  const arrow = {};
+  const nodes = {
+    "chat-messages": {children: []}, "message-jumps": {},
+    "chat-scroll": scroll, "latest-messages": arrow, "chat-pane": {hidden: false},
+    "chat-scrollbar": {clientHeight: 400, setAttribute() {}}, "chat-scroll-thumb": {style: {}},
+  };
+  const {Conversation: chat} = setup({$: id => nodes[id]});
+  const tail = {end: 120, total: 120};
+  chat.page = tail;
+  chat.syncScroll();
+  assert.equal(arrow.hidden, false);
+  scroll.scrollTop = 499;
+  chat.syncScroll();
+  assert.equal(arrow.hidden, true);
+
+  chat.page = {end: 60, total: 120};
+  scroll.scrollHeight = scroll.clientHeight;
+  scroll.scrollTop = 0;
+  chat.syncScroll();
+  assert.equal(nodes["chat-scrollbar"].hidden, true);
+  assert.equal(arrow.hidden, false);
+  chat.anchored = true;
+  chat.readCodexTail = () => {};
+  chat.cachedHistory = () => tail;
+  chat.render = ({bottom}) => {
+    assert.equal(bottom, true);
+    chat.syncScroll();
+  };
+  await chat.latest();
+  assert.equal(chat.page, tail);
+  assert.equal(chat.anchored, false);
+  assert.equal(arrow.hidden, true);
+});
+
+test("turn notes save once on Enter and let Shift+Enter and IME confirmation through", () => {
+  let keydown, saves = 0;
+  const {Conversation: chat} = setup({
+    $: id => ({addEventListener(type, listener) {
+      if (id === "anchor-note" && type === "keydown") keydown = listener;
+    }}),
+    ResizeObserver: class { observe() {} },
+    setInterval() {},
+  });
+  chat.init();
+  chat.saveAnchorNote = () => saves++;
+  function press(options = {}) {
+    let prevented = false;
+    keydown({key: "Enter", preventDefault() { prevented = true; }, ...options});
+    return prevented;
+  }
+  assert.equal(press({shiftKey: true}), false);
+  assert.equal(press({isComposing: true}), false);
+  assert.equal(press({keyCode: 229}), false);
+  assert.equal(press({key: "a"}), false);
+  assert.equal(saves, 0);
+  assert.equal(press(), true);
+  assert.equal(press({repeat: true}), true);
+  assert.equal(saves, 1);
+});
+
+test("long-message jumps target the input or live reply across the viewport midpoint", () => {
+  const scroll = {clientHeight: 400, scrollHeight: 2400, scrollTop: 150,
+    getBoundingClientRect: () => ({top: 40, bottom: 440})};
+  const item = (role, top, height) => ({
+    matches: selector => selector.split(", ").includes(".chat-card." + role),
+    getBoundingClientRect: () => ({top: 40 + top - scroll.scrollTop, bottom: 40 + top + height - scroll.scrollTop, height}),
+  });
+  const children = [item("user", 40, 700), item("assistant", 760, 850), item("tool", 1620, 520), item("assistant", 2160, 220)];
+  const nodes = {
+    "chat-scroll": scroll, "chat-messages": {children}, "message-jumps": {}, "message-start": {}, "message-end": {},
+    "latest-messages": {}, "chat-pane": {hidden: false}, "chat-scrollbar": {clientHeight: 400, setAttribute() {}},
+    "chat-scroll-thumb": {style: {}},
+  };
+  const {Conversation: chat} = setup({$: id => nodes[id]});
+  chat.anchored = true;
+  chat.syncScroll();
+  assert.equal(nodes["message-jumps"].hidden, false);
+  chat.jumpWithinMessage(true);
+  assert.equal(scroll.scrollTop, 348);
+  chat.syncScroll();
+  assert.equal(nodes["message-end"].disabled, true);
+  assert.equal(nodes["latest-messages"].hidden, false);
+  scroll.scrollTop = 920;
+  chat.jumpWithinMessage(false);
+  assert.equal(scroll.scrollTop, 752);
+  chat.syncScroll();
+  assert.equal(nodes["message-start"].disabled, true);
+  chat.jumpWithinMessage(true);
+  assert.equal(scroll.scrollTop, 1218);
+  assert.equal(chat.anchored, true);
+  for (const top of [550, 1630, 2000]) {
+    scroll.scrollTop = top;
+    chat.syncScroll();
+    assert.equal(nodes["message-jumps"].hidden, true);
+  }
+});
+
 test("history cache bounds inactive pages and keeps its most recent range", () => {
   const {Conversation:c} = setup();
   const session = {host:"local",kind:"claude",id:"chat"};
@@ -950,4 +1085,154 @@ test("busy Codex redraws cannot revive an earlier answer or overwrite the curren
   chat.reconcileReply();
   assert.equal(chat.liveReply, null);
   assert.equal(chat.lastTerminalReply.id, "repeated");
+});
+
+test("reply actions contain only copy and the available fork, even for live output", () => {
+  const element = (tag, css) => ({
+    css, children: [], dataset: {},
+    append(...nodes) { this.children.push(...nodes); },
+    querySelector(selector) { return this.children.find(n => n.css.split(" ").includes(selector.slice(1))) || null; },
+    setAttribute(name, value) { this[name] = value; },
+  });
+  const {Conversation: chat} = setup({
+    element,
+    button: (text, css, click, glyph) => Object.assign(element("button", css), {click, glyph}),
+  });
+  chat.session = {kind: "codex"};
+  const reply = chat.createCard("assistant");
+  const live = chat.createCard("assistant");
+  chat.updateForkAction(reply.actions, {id: "turn"});
+  assert.deepEqual(reply.actions.children.map(n => n.glyph), ["copy", "fork"]);
+  assert.deepEqual(live.actions.children.map(n => n.glyph), ["copy"]);
+});
+
+test("completed compaction is a stream boundary even with an old table below it", () => {
+  const {terminalReplyFrame: read} = setup();
+  const screen = ["• Context compacted · 58s", "", "   Id      Value", "  ━━━━━━  ━━━━━━━", "   01      old"];
+  const footer = ["◦ Working (1m 8s • esc to interrupt)", "────────", "› Ask Codex to do anything"];
+  for (const previous of ["", "existing output"]) {
+    const frame = read(terminal([...screen, ...footer]), "codex", previous, true);
+    assert.equal(frame.busy, true);
+    assert.equal(frame.text, "");
+    assert.equal(frame.activity.elapsed, "1m 8s");
+  }
+  assert.equal(read(terminal([...screen, "• New response.", ...footer]), "codex").text, "New response.");
+  assert.equal(read(terminal(["• Context compacted is a status.", ...footer]), "codex").text, "Context compacted is a status.");
+});
+
+test("a clipped older answer cannot return as live text after a prompt or tool", () => {
+  const tail = "这是第一轮报告的最后一段，其中还包括一个已经生成的完整六模型图册。";
+  const old = {...oldComment, text: oldComment.text + "\n\n" + tail};
+  for (const after of [[followUp, newComment], [toolCall]]) {
+    const {chat, save} = replay(tail);
+    chat.session = {kind: "codex"};
+    save(old, ...after);
+    assert.equal(chat.liveReply, null);
+    assert.equal(chat.lastTerminalReply, undefined);
+  }
+  const {chat, save} = replay(tail + "这次补充了另一组结果。");
+  chat.session = {kind: "codex"};
+  chat.liveReply.start = 3;
+  save(old, followUp);
+  assert.ok(chat.liveReply);
+});
+
+test("Codex live table stays intact when xterm counts colored circles as one cell", async () => {
+  const {terminalReplyFrame: read} = setup();
+  const header = ["   区域             正确率相对完整计算的变化      研究含义",
+    "  " + "━".repeat(15) + "  " + "━".repeat(26) + "  " + "━".repeat(28)];
+  const rule = header[1].replace(/━/g, "─");
+  const rows = [
+    "   🟢相对平坦区     净下降不超过 2 个百分点      模型表现基本稳定",
+    "   🟡过渡区         净下降 2–5 个百分点          开始出现值得关注的退化",
+    "   🔴明显退化区     净下降超过 5 个百分点        超过当前用于比较的质量要求",
+    "   深度退化区       净下降超过 15 个百分点       已经出现较大范围的任务失效",
+  ];
+  const screen = ["• 比较", "", ...header];
+  let text = "";
+  for (const [index, row] of rows.entries()) {
+    if (index) screen.push(rule);
+    screen.push(row);
+    text = read(terminal([...screen, "", "  后文", "›", "esc to interrupt"]), "codex", text, true).text;
+    assert.equal(text.match(/^\| /gm)?.length, index + 3, text);
+    assert.doesNotMatch(text, /[─━]/);
+  }
+  assert.ok(text.includes("| 🟢相对平坦区 | 净下降不超过 2 个百分点 | 模型表现基本稳定 |"), text);
+  assert.ok(text.endsWith("后文"));
+
+  // In packaged builds also replay the redraws through the bundled emulator and Markdown parser.
+  const xtermPath = join(__dirname, "../../packaging/node_modules/@xterm/xterm");
+  if (!existsSync(xtermPath) || !existsSync(markedPath)) return;
+  const {Terminal} = require(xtermPath);
+  const {Marked} = vm.runInNewContext(readFileSync(markedPath, "utf8") + "\nmarked");
+  const term = new Terminal({cols: 114, rows: 25});
+  const md = new Marked();
+  try {
+    let previous = "";
+    for (const [i, row] of rows.entries()) {
+      const lines = [...screen.slice(0, screen.indexOf(row) + 1), "", "  后文",
+        "◦ Working (1m 8s • esc to interrupt)", "────────", "› Ask Codex to do anything"];
+      await new Promise(resolve => term.write("\x1b[2J\x1b[H" + lines.join("\r\n"), resolve));
+      previous = read(term, "codex", previous, true).text;
+      const table = md.lexer(previous).find(token => token.type === "table");
+      assert.equal(table.rows.length, i + 1);
+      assert.equal(table.rows[i].map(cell => cell.text).join(" "), row.trim().replace(/\s+/g, " "));
+      assert.doesNotMatch(md.parse(previous), /[─━]/);
+    }
+  } finally {
+    term.dispose();
+  }
+});
+
+test("Codex compaction and unanchored table repaints cannot splice an earlier table into new prose", () => {
+  const session = {attached: true, kind: "codex", id: "session"};
+  const view = {socket: {readyState: 1}};
+  let paint;
+  const {Conversation: chat} = setup({state: {current: session}, activeView: view,
+    WebSocket: {OPEN: 1}, Approval: {}, setTimeout: () => 42, requestAnimationFrame(fn) { paint = fn; return 1; }});
+  const old = {role: "assistant", id: "old", text: "Report\n\n| Id | Value |\n|---:|---:|\n| 01 | **old** |\n\nEnd."};
+  const table = ["   Id      Value", "  ━━━━━━  ━━━━━━━", "   01      old"];
+  const prose = "Here is the plan for the new version.";
+  const current = ["• Here is the plan for", "  the new version."];
+  chat.session = session;
+  chat.page = {id: session.id, messages: [old, followUp], offset: 0, end: 2, total: 2};
+  chat.scheduleLiveReply = () => {};
+  chat.updateActivity = () => {};
+  function update(rows, mode = "working") {
+    const status = mode === "idle" ? [] : mode === "compacting" ? ["◦ Compacting context (6s • esc to interrupt)", "  └ Making room to continue."]
+      : ["◦ Working (2s • esc to interrupt)"];
+    view.terminal = terminal([...rows, "", ...status, "", "› Ask Codex to do anything"]);
+    chat.observeTerminal(session, view);
+    paint();
+  }
+  update(current);
+  const initial = chat.liveReply.text;
+  assert.equal(initial.replace(/\s+/g, " "), prose);
+  update([...table, "  Worked for 8m 15s", "› New question", ...current, "• Ran pwd", "  └ /tmp"], "compacting");
+  update(table, "compacting");
+  assert.equal(chat.liveReply.text, initial);
+  chat.page.messages = [followUp]; // History has not loaded yet.
+  update(table);
+  update(table, "idle");
+  assert.equal(chat.liveReply.text, initial);
+  chat.page.messages = [old, followUp];
+  update(table.slice(0, 2), "idle");
+  update(table, "idle");
+  assert.equal(chat.liveReply.text, initial);
+  update([...table.slice(0, 2), "   02      new"], "idle");
+  assert.match(chat.liveReply.text, /\| 02 \| new \|/);
+  update([...current, "", ...table]); // A real repeat with a visible bullet is valid.
+  assert.match(chat.liveReply.text, /\| 01 \| old \|/);
+});
+
+test("a tool closes a saved Codex paragraph even if a longer preview arrived before history", () => {
+  const text = "The new version is ready.";
+  const saved = {id: "answer", role: "assistant", text};
+  const {chat, card, save} = replay(text + "\n\n| Id | Value |\n| --- | --- |\n| 01 | old |");
+  chat.session = {kind: "codex"};
+  save(saved);
+  assert.equal(chat.liveReply.card, card);
+  save(saved, toolCall);
+  assert.equal(chat.liveReply, null);
+  assert.equal(chat.cards.get(saved.id), card);
 });

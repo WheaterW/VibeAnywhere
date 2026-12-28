@@ -72,7 +72,7 @@ cd "dist/ios-v$(node -p "require('./packaging/package.json').version")"
 shasum -a 256 -c SHA256SUMS
 ```
 
-Set `MARKETING_VERSION` to the version without the beta suffix. Increment `CURRENT_PROJECT_VERSION` for both Debug and Release on each distribution. Packaging refuses to overwrite an existing directory. Return to the repository root afterward.
+Set `MARKETING_VERSION` to the version without the prerelease suffix. Increment `CURRENT_PROJECT_VERSION` for both Debug and Release on each distribution. Packaging refuses to overwrite an existing directory. Return to the repository root afterward.
 
 1. Run the [iOS workflow](../../.github/workflows/ios.yml) manually on a reviewed commit or push a matching `ios-v` tag. It only builds artifacts. Extract the artifact, verify the IPA, sign locally and run the [hardware checklist](../../ios/README.en.md#tests) on both iPhone and iPad.
 2. Place the tested original `-unsigned.ipa` alongside the other clients for the same release and generate one `SHA256SUMS`. Keep personal signatures, certificates and profiles local. Sign and update manually on iOS and iPadOS.
@@ -89,16 +89,19 @@ export VIBE_REMOTE_OUTPUT="$PWD/dist/remote-$version"
 export VIBE_ANYWHERE_MAC_OUTPUT="$PWD/dist/mac-$version"
 bash scripts/build-remote.sh
 bash mac/build.sh --remote-dir "$VIBE_REMOTE_OUTPUT"
+# export VIBE_ANDROID_WORKSPACE_KEY="$PWD/.signing/ota-ed25519.pem"
 bash android/build.sh
 bash scripts/package-client-beta.sh "$VIBE_ANYWHERE_MAC_OUTPUT/Vibe Anywhere.app" "$VIBE_REMOTE_OUTPUT" --all
 (cd "dist/clients-$version" && shasum -a 256 -c SHA256SUMS)
 ```
 
+On the signing host, set `VIBE_ANDROID_WORKSPACE_KEY` to the signing key path for a bundled APK. To bundle the same workspace in the IPA, first build the Linux package, keep `VIBE_REMOTE_OUTPUT` set, and set `VIBE_IOS_WORKSPACE_KEY` to the same key path before running the IPA packaging script above. Keep the key on the signing host. Apps without the bundle download it from GitHub.
+
 Test Wi-Fi and cellular transitions, screen locks of 10 seconds, 5 minutes, and 30 minutes, and multiple sessions overnight. On Mac, check sleep and wake, VPN switches, and multiple preview windows. Record recovery time, tunnel rebuilds, page reloads, and whether drafts and terminals return to their original tabs.
 
 ## Signing and publishing
 
-Build all four clients from the same clean, reviewed commit. Use OpenSSL 3, Python 3.12 and the Android SDK. Copy the [Windows ZIP](../../windows/README.en.md) into `dist/clients-<version>/`. Both desktop packages must embed identical Linux files. The signed `update.json` covers the repository, version, build numbers, sizes and SHA-256 digests for Mac, Windows and Android.
+Build all four clients from the same clean, reviewed commit. Use OpenSSL 3, Python 3.12 and the Android SDK. Copy the [Windows ZIP](../../windows/README.en.md) into `dist/clients-<version>/`. Both desktop packages must embed identical Linux files. The signed `update.json` covers the repository, version, build numbers, sizes and SHA-256 digests for Mac, Windows, Android and the Linux workspace ZIP. Signing checks that the ZIP contains the same installer and server bundle as the Mac client.
 
 Independent distributors should replace the repository and public key before building. Generate your own key once with `(umask 077 && mkdir -p .signing && test ! -e .signing/ota-ed25519.pem && openssl genpkey -algorithm ED25519 -out .signing/ota-ed25519.pem)`. Store the private key in `.signing/ota-ed25519.pem` with mode `0600`. Set `publicKey` to the Base64 encoding of the raw 32-byte Ed25519 public key. Back up this key pair and the Android signing directory offline. Reuse the signing keys and increment each build number for every update.
 
@@ -118,4 +121,4 @@ bash android/tests/run-import.sh
 (cd "$folder" && shasum -a 256 *.apk *.zip *.ipa update.json > SHA256SUMS && shasum -a 256 -c SHA256SUMS)
 ```
 
-After testing, draft a GitHub Release at the reviewed commit with a tag such as `v0.2.0`. Attach the four tested clients, Linux ZIP, source ZIP, `update.json` and `SHA256SUMS` from the same folder. Verify the assets before publishing.
+After testing, draft a GitHub Release at the reviewed commit using `v` followed by the tested version. Attach the four tested clients, Linux ZIP, source ZIP, `update.json` and `SHA256SUMS` from the same folder. Verify the assets before publishing.

@@ -58,10 +58,15 @@ public class ImportTest {
         check(ConnectionImport.fingerprint(route.jump).length() == 50);
         ConnectionProfiles.Entry saved = new ConnectionProfiles.Entry("saved","custom",route,"/project",false);
         check(ConnectionProfiles.matchImport(Collections.singletonList(saved), ConnectionImport.parse(via)) == saved);
-        check(ConnectionProfiles.shouldDisplay("other", false, saved));
-        check(ConnectionProfiles.shouldDisplay("saved", true, saved));
-        check(!ConnectionProfiles.shouldDisplay("other", true, saved));
-        check(!ConnectionProfiles.shouldDisplay("other", true, null));
+        check(ConnectionProfiles.shouldDisplay("other", false, saved, false, null));
+        check(ConnectionProfiles.shouldDisplay("saved", true, saved, false, null));
+        check(!ConnectionProfiles.shouldDisplay("other", true, saved, false, null));
+        check(!ConnectionProfiles.shouldDisplay("other", true, null, false, null));
+        // Returning home must survive service rebinds and late pinned-host restores.
+        check(!ConnectionProfiles.shouldDisplay("saved", false, saved, true, null));
+        check(!ConnectionProfiles.shouldDisplay("other", false, saved, true, null));
+        check(!ConnectionProfiles.shouldDisplay("saved", false, saved, true, "other"));
+        check(ConnectionProfiles.shouldDisplay("other", false, saved, true, "other"));
         check(!WorkspaceConnection.Route.read(route.json()).separateKey);
         WorkspaceConnection.Route separate = WorkspaceConnection.Route.read(route.withSeparateKey(true).json());
         check(separate.separateKey && !separate.withSeparateKey(false).separateKey);

@@ -22,6 +22,14 @@ Each device saves its own choice for all hosts in that client. Switching languag
 
 **Upgrading from an earlier release?** Save open files and update the Linux service once per target account using the latest [Mac client](#macos), [Windows client](../../windows/README.en.md) or [manual package](#manual). Reconnect other devices after the service restarts. Update the client apps separately.
 
+**Coming from 0.2.0**　The app version identifies the installed client. The remote workspace version identifies the Linux service for the selected account. Updating the app alone leaves the old workspace UI in place. If the version is unavailable, check SSH. For a 0.2.0 server, upgrade once from the desktop or with the manual package.
+
+**Update from a phone or tablet**　Android, iPhone and iPad check the server version on connection. Open **⋯ → Remote workspace** to inspect versions, update or restore the previous installation. Save edits first. All devices on the same account will briefly disconnect.
+
+**From RC1–RC5 to 0.3.0** Install the new mobile app and choose **⋯ → Remote workspace → Update and reconnect**. The Android, iPhone and iPad apps include the signed Linux workspace. Only SSH access to the target host is needed. Builds without a bundle fetch the matching signed manifest and ZIP from GitHub Releases. Both ends verify the package. The server requires OpenSSL 3.
+
+The app reads the current and previous versions and compares versions locally. It falls back to the older query on legacy workspaces. After an upgrade or rollback, it checks the installed version again. If confirmation fails, reconnect and check the version before retrying.
+
 ## Linux
 
 **For direct access over the internet**, you need the server’s public IP address, SSH port, and a login account. Test from the network you plan to use. Replace `203.0.113.10`, `22`, and `dev` below with the public IP address, SSH port, and username. Verify the host fingerprint on first connection.
@@ -57,10 +65,10 @@ The Mac client requires noninteractive key login. Test with `ssh -o BatchMode=ye
 
 **Install the universal ZIP on macOS 14 or later.** One download supports Apple silicon and Intel. The Mac app uses an ad hoc signature and has not been notarized by Apple. It includes the Linux service bundle.
 
-Get `vibe-anywhere-0.2.0-macos-universal.zip` from the maintainer or the project’s release assets. With the ZIP in Downloads, run this command in Terminal.
+Get `vibe-anywhere-0.3.0-macos-universal.zip` from the maintainer or the project’s release assets. With the ZIP in Downloads, run this command in Terminal.
 
 ```bash
-shasum -a 256 "$HOME/Downloads/vibe-anywhere-0.2.0-macos-universal.zip"
+shasum -a 256 "$HOME/Downloads/vibe-anywhere-0.3.0-macos-universal.zip"
 ```
 
 Compare the result with the entry for that ZIP in the trusted release’s `SHA256SUMS`. Stop if they differ. Quit any older copy, unzip the archive, drag `Vibe Anywhere.app` into Applications, and open it.
@@ -79,6 +87,8 @@ codesign --verify --strict --all-architectures "$app" &&
 1. Pick your verified alias in **Choose SSH host**. Check the account and host, approve the installation, and wait for the session list. Save open files before upgrading an existing service.
 2. Choose **Working directory → Use this directory**. Select **New terminal** and run `pwd`. Check the directory, disconnect, then reconnect to the same entry under **Terminal**. Run `exit` when you want to end the shell.
 3. If your server needs a proxy or custom startup function, [configure the agents](features.md#agent-settings) first. Select Codex, Claude Code, or AGY in the same directory. You can also open existing CLI history from the list.
+
+On Mac, **Disconnect** in the title bar closes the current tab’s SSH connection. Select **Reconnect** in the center of the window or in the title bar to return to that host. Select **Choose another host…** to connect to a different server.
 
 ## Android
 
@@ -105,7 +115,7 @@ Once connected, [configure agents](features.md#agent-settings) under **⋯ → D
 <a id="updates"></a>
 ## macOS and Android client updates
 
-For your first install, get the ZIP or APK from [GitHub Releases](https://github.com/WheaterW/VibeAnywhere/releases), compare its digest with `SHA256SUMS`, and follow the steps above. The app checks in the background at launch by default. You can connect immediately. Beta clients see new betas as well as stable releases. Stable clients see stable releases only.
+For your first install, get the ZIP or APK from [GitHub Releases](https://github.com/WheaterW/VibeAnywhere/releases), compare its digest with `SHA256SUMS`, and follow the steps above. The app checks in the background at launch by default. You can connect immediately. Stable clients see stable releases only.
 
 - **Mac**　Choose **Vibe Anywhere → Check for Updates…** to check manually. You can turn off startup checks in **Settings…**. Confirm the download, hide the window, and use the same menu to see progress. After verification, reveal the ZIP in Finder, unzip it, quit the old app, and replace it in Applications.
 - **Android**　Go to **Settings → Version & updates** to check or turn off automatic checks. Devices with a custom SSH update source keep that choice. Select GitHub Releases to switch back. Confirm the download, collapse the progress bar if needed, and approve the upgrade in the system installer.
@@ -115,7 +125,7 @@ For GitHub downloads, both clients verify the signed manifest, file size, and SH
 <a id="manual"></a>
 ## Manual Linux installation
 
-Skip this if the Mac client already installed the service. On a computer with SSH access, download `vibe-anywhere-0.2.0-remote.zip` and verify its digest against `SHA256SUMS` from the trusted release. Extract it, open a terminal in `remote-0.2.0`, and check that the three files below are present before uploading. Developers can run the same commands from a [locally built](build.md#linux) `dist/remote` directory.
+Skip this if the Mac or Windows client already installed the service. On a computer with SSH access, download `vibe-anywhere-0.3.0-remote.zip` and verify its digest against `SHA256SUMS` from the trusted release. Extract it, open a terminal in `remote-0.3.0`, and check that the three files below are present before uploading. Developers can run the same commands from a [locally built](build.md#linux) `dist/remote` directory.
 
 ```bash
 ssh dev-linux 'mkdir -p ~/vibe-remote'
@@ -149,6 +159,6 @@ Check for `healthy: true` and compare `version` with the [source version](../../
 | `canInstall` is `false` | Read `issues`. Check `systemctl --user status` as the target user |
 | Blank workspace or dropped connection | Try **Check and recover**. If needed, run `~/.vibe-anywhere/bin/vibe-anywhere status` on the host |
 | Missing or disabled agent button | Check **Display & input → Visible agents**. Run `command -v codex`, `command -v claude`, or `command -v agy` in the remote shell |
-| Old UI after updating the client | The host serves the workspace. Check each target account's version and upgrade via Mac or the manual steps above |
+| Old UI after updating the client | The host serves the workspace. Check each target account's version and upgrade via Remote workspace, a desktop client or the manual steps above |
 
 To restore a previous installation, save your work and run `~/.vibe-anywhere/bin/vibe-anywhere rollback` on the host. Upgrades and rollbacks briefly interrupt connections.

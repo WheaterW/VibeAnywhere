@@ -1,15 +1,40 @@
-// Run from the project root on macOS with the original, opaque 1024 px VA artwork.
-// swift scripts/export-icons.swift path/to/Anywhere.png
-import CoreGraphics
-import Foundation
+// Run from the project root on macOS: swift scripts/export-icons.swift
+// Android uses the same paths in res/drawable/ic_va.xml with a separate adaptive inset.
+import AppKit
 import ImageIO
 
 let files = FileManager.default
-let source = CommandLine.arguments.dropFirst().first ?? "ios/App/Assets.xcassets/AppIcon.appiconset/Anywhere.png"
-guard let input = CGImageSourceCreateWithURL(URL(fileURLWithPath: source) as CFURL, nil),
-      let artwork = CGImageSourceCreateImageAtIndex(input, 0, nil),
-      artwork.width == 1024, artwork.height == 1024 else {
-    fatalError("Expected a 1024 × 1024 app icon at \(source)")
+let source = CommandLine.arguments.dropFirst().first ?? "assets/VibeAnywhere.svg"
+
+func png(_ image: CGImage) -> Data {
+    let data = NSMutableData()
+    let output = CGImageDestinationCreateWithData(data, "public.png" as CFString, 1, nil)!
+    CGImageDestinationAddImage(output, image, nil)
+    precondition(CGImageDestinationFinalize(output))
+    return data as Data
+}
+
+let artwork: CGImage
+if source.hasSuffix(".svg") {
+    guard let image = NSImage(contentsOfFile: source) else { fatalError("Cannot read \(source)") }
+    // iOS supplies its own mask and requires a fully opaque RGB image.
+    let context = CGContext(data: nil, width: 1024, height: 1024, bitsPerComponent: 8,
+                            bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+    image.draw(in: NSRect(x: 0, y: 0, width: 1024, height: 1024))
+    NSGraphicsContext.restoreGraphicsState()
+    artwork = context.makeImage()!
+    let master = URL(fileURLWithPath: "ios/App/Assets.xcassets/AppIcon.appiconset/Anywhere.png")
+    try png(artwork).write(to: master, options: .atomic)
+} else {
+    guard let input = CGImageSourceCreateWithURL(URL(fileURLWithPath: source) as CFURL, nil),
+          let image = CGImageSourceCreateImageAtIndex(input, 0, nil),
+          image.width == 1024, image.height == 1024 else {
+        fatalError("Expected a 1024 × 1024 app icon at \(source)")
+    }
+    artwork = image
 }
 
 // Keep the lettering, colors and gradient together. Only the platform mask and inset differ.
@@ -34,11 +59,7 @@ func icon(_ pixels: Int, mac: Bool = false) -> Data {
     context.clip()
     context.interpolationQuality = .high
     context.draw(artwork, in: rect)
-    let data = NSMutableData()
-    let output = CGImageDestinationCreateWithData(data, "public.png" as CFString, 1, nil)!
-    CGImageDestinationAddImage(output, context.makeImage()!, nil)
-    precondition(CGImageDestinationFinalize(output))
-    return data as Data
+    return png(context.makeImage()!)
 }
 
 let scratch = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)

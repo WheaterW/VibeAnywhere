@@ -14,7 +14,7 @@ WEB_FILES = (
     "static/files.js", "static/markdown-editor.js", "static/preview.js", "static/pdf-reader.js",
     "static/terminal-history.js", "static/trash.js", "static/va.png",
 )
-REMOTE_FILES = ("device.py", "android_release.py")
+REMOTE_FILES = ("device.py", "android_release.py", "workspace_update.py", "bootstrap.py")
 VENDOR_FILES = (
     "@xterm/xterm/lib/xterm.js", "@xterm/xterm/css/xterm.css",
     "@xterm/addon-fit/lib/addon-fit.js", "marked/lib/marked.umd.js",
@@ -60,6 +60,7 @@ def assemble(stage, version):
         copy_file(Path(name), bundle / name)
     for name in WEB_FILES:
         copy_file(Path("web") / name, bundle / name)
+    copy_file(Path("packaging/update.json"), bundle / "update.json")
     for name in REMOTE_FILES:
         copy_file(Path("remote") / name, bundle / name)
     for name in VENDOR_FILES:

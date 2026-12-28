@@ -13,7 +13,10 @@ internal sealed partial class Workspace : TabPage {
     internal WebView2 Browser {get;private set;}
     internal MainWindow Owner {get{return (MainWindow)FindForm();}}
     internal bool FocusMode,Busy,Online;
+    internal string SidebarState;
     internal string State="";
+    string pageVersion;
+    internal Color StatusColor=Color.DimGray;
     internal bool Demo {get{return sample!=0;}}
     internal readonly List<Dictionary<string,object>> Reported=new List<Dictionary<string,object>>();
     readonly int sample,port=Tunnel.FreePort();
@@ -63,13 +66,14 @@ internal sealed partial class Workspace : TabPage {
     string ConnectedText() {
         return Demo?Owner.L("离线演示 · 只读","Offline · read only"):Owner.L("已连接  ","Connected  ")+version;
     }
-    internal void Report(string message,bool error) {
+    internal void Report(string message,bool error,Color? color=null) {
         if(closed || Owner==null)return;
         failed=error;
         State=Text+"   ·   "+message;
         retry.Text=Owner.L("重新连接","Reconnect");retry.Visible=error;
         notice.Text=message;
-        notice.ForeColor=error?Color.Firebrick:Color.DimGray;
+        StatusColor=color??(error?Color.Firebrick:Online&&!Demo?Color.SeaGreen:Busy?Color.DarkGoldenrod:Color.DimGray);
+        notice.ForeColor=StatusColor;
         notice.Visible=!loaded && (error || !Online);
         PositionNotice();
         if(Owner.Active==this)Owner.UpdateBar();
@@ -94,13 +98,33 @@ internal sealed partial class Workspace : TabPage {
             if(MessageBox.Show(this,message+"\n\n"+Owner.L("现在检查并恢复连接？","Check and recover now?"),"Vibe Anywhere",MessageBoxButtons.YesNo)==DialogResult.Yes)CheckConnection(true);
         } else MessageBox.Show(this,message,"Vibe Anywhere");
     }
+    internal async Task<bool> ConfirmDisconnect() {
+        if(!loaded || !configured)return true;
+        try {
+            var check=Browser.CoreWebView2.ExecuteScriptAsync(@"(()=>{
+                if(window.workspaceHasUnsavedInput)return window.workspaceHasUnsavedInput();
+                const s=window.workspaceSnapshot?.();
+                return s?!!(s.editor||s.draft||s.tabs?.some(t=>t.draft||t.receipt||t.unconfirmed)):null;
+            })()");
+            if(await Task.WhenAny(check,Task.Delay(2000))==check && await check=="false")return true;
+        } catch(Exception) {}
+        return !closed && Owner!=null && MessageBox.Show(Owner,Text+"\n"+Owner.L(
+            "断开后，未发送的消息和未保存的修改可能丢失。仍要断开吗？",
+            "Unsent messages and unsaved edits may be lost. Disconnect anyway?"),
+            "Vibe Anywhere",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)==DialogResult.Yes;
+    }
     internal async void Reload() {
         if(!Online||Busy||closed)return;
+        await ReloadWithSnapshot();
+    }
+    async Task ReloadWithSnapshot() {
         if(!loaded){reloads++;crashes=0;Browser.CoreWebView2.Navigate(PageUrl());Report(ConnectedText(),false);return;}
         try {
             string result=await Browser.CoreWebView2.ExecuteScriptAsync("window.workspaceRefreshSnapshot?.(2097152)??null");
             if(closed)return;
-            if(result=="\"unsaved\"" || result.Length>4194304) {MessageBox.Show(this,Owner.L("请先保存编辑内容。","Save your edits before reloading."));return;}
+            if(result=="\"unsaved\"" || result.Length>4194304 || (pageVersion!=version && !result.StartsWith("{"))) {
+                MessageBox.Show(this,Owner.L("请先保存编辑内容，再刷新工作台。","Save your edits, then refresh the workspace."));return;
+            }
             snapshot=result=="null"?null:result;reloads++;loaded=false;Browser.Reload();
         } catch(Exception ex) {if(!closed)Report(ex.Message,true);}
     }
@@ -110,7 +134,7 @@ internal sealed partial class Workspace : TabPage {
             if(e.WebErrorStatus!=CoreWebView2WebErrorStatus.OperationCanceled) {loaded=false;Report(e.WebErrorStatus.ToString(),true);}
             return;
         }
-        loaded=true;background=null;revision++;
+        loaded=true;pageVersion=version;background=null;revision++;
         if(snapshot!=null){Script("void window.workspaceRestore?.("+snapshot+")");snapshot=null;}
         else if(Demo)Script("window.workspaceReady.then(()=>{if(!state.current&&state.catalog?.sessions.length)openTerminal(state.catalog.sessions[0],'local',false)})");
         FlushFiles();Owner.Broadcast();
@@ -134,7 +158,7 @@ internal sealed partial class Workspace : TabPage {
         try {
             if(!configured)CheckBrowserFolder(BrowserFolder);
             if(saved==null)saved=Demo||sshPath!=null?new Preferences.Entry():Owner.Pref.Remember(Target);
-            Report(Owner.L("正在检查工作台…","Checking workspace…"),false);
+            Report(loaded?Owner.L("自动重连中","Reconnecting"):Owner.L("连接中","Connecting"),false);
             if(tunnel!=null){tunnel.Dispose();rebuilds++;}
             Login login=null;
             if(!Demo) {
@@ -154,10 +178,13 @@ internal sealed partial class Workspace : TabPage {
                 AcceptLogin(login);
             }
             Online=true;
-            if(loaded && Allowed(Browser.CoreWebView2.Source,Origin)){Script("void window.workspaceReconnected?.().catch(console.error)");FlushFiles();}
-            else Browser.CoreWebView2.Navigate(PageUrl());
+            bool reuse=loaded && Allowed(Browser.CoreWebView2.Source,Origin);
+            bool changed=reuse && pageVersion!=version;
+            if(!reuse)Browser.CoreWebView2.Navigate(PageUrl());
+            else if(!changed){Script("void window.workspaceReconnected?.().catch(console.error)");FlushFiles();}
             failures=0;missed=0;waiting=false;
             Report(ConnectedText(),false);
+            if(changed)await ReloadWithSnapshot();
         }catch(Exception ex) {
             if(closed)return;
             if(review!=null)review.Failed(this);
@@ -168,7 +195,9 @@ internal sealed partial class Workspace : TabPage {
             if(loaded && !(ex is InvalidDataException) && failures<5) {
                 int delay=2<<failures++;retryAt=DateTime.UtcNow.AddSeconds(delay);msg=delay+"s · "+msg;
             }
-            Report(msg,true);
+            if(retryAt!=DateTime.MaxValue)
+                Report(Owner.L("自动重连中","Reconnecting")+" · "+msg,false,Color.DarkGoldenrod);
+            else Report((loaded?Owner.L("重连失败","Reconnect failed"):Owner.L("连接失败","Connection failed"))+" · "+msg,true);
         }finally{Busy=false;if(!closed && Owner!=null && Owner.Active==this)Owner.UpdateBar();}
     }
     protected override void Dispose(bool disposing) {

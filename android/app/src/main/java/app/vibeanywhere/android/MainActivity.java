@@ -103,12 +103,13 @@ public final class MainActivity extends Activity {
     private boolean readyToInstall;
     private boolean autoChecked;
     private ReleaseFeed releases;
+    private boolean bundledWorkspace;
     private AndroidUpdate pendingOffer;
     private LinearLayout updateRow;
     private volatile boolean cancelUpdate;
     private long versionCode;
     private String version;
-    private final List<Button> connectionButtons = new ArrayList<>();
+    private final Map<String, Button> connectionButtons = new LinkedHashMap<>();
     private final Map<String, String> profileErrors = new LinkedHashMap<>();
     private final Map<String, TextView> profileStatusViews = new LinkedHashMap<>();
     private final Map<String, Runnable> profileActions = new LinkedHashMap<>();
@@ -136,13 +137,18 @@ public final class MainActivity extends Activity {
         final String profileId;
         final LinearLayout view;
         WebView web;
-        LinearLayout hostPill;
+        LinearLayout top, hostPill;
+        ImageView hostChevron;
+        View divider;
+        boolean dark;
         TextView hostName;
         View hostDot;
         String status = "";
         WorkspaceConnection.Ready ready;
         String origin;
         String cookieName;
+        boolean checkedService, checkingService, changingService;
+        int serviceCheckId;
         boolean loadFailed;
         int pageRetries;
         int pageReloads;
@@ -164,6 +170,9 @@ public final class MainActivity extends Activity {
     private FrameLayout workspaceHost;
     private final Map<String, WorkspacePage> pages = new LinkedHashMap<>();
     private WorkspacePage activePage;
+    // Home can have live WebViews. Only a host chosen by the user may leave it.
+    private boolean browsingHosts;
+    private String openingHost;
     private String pendingFileOpenHost;
     private String pendingFileOpenPayload;
     private Uri pendingFileDownload;
@@ -180,6 +189,7 @@ public final class MainActivity extends Activity {
                     tunnel.isReady(active.ready) && TextUtils.equals(active.status, tunnel.status(active.profileId));
             if (resumed) tunnel.foreground(null);
             tunnel.observe(MainActivity.this::tunnelChanged);
+            if (activePage == null) updateKey();
             if (wasReady && pages.get(active.profileId) == active && tunnel.isReady(active.ready)) {
                 resumeWorkspace(active, active.web, false);
             }
@@ -190,6 +200,7 @@ public final class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        browsingHosts = state != null && state.getBoolean("browsingHosts");
         profiles = new ConnectionProfiles(getSharedPreferences("workspace-connection", MODE_PRIVATE));
         try {
             PackageInfo installed = getPackageManager().getPackageInfo(getPackageName(), 0);
@@ -200,6 +211,7 @@ public final class MainActivity extends Activity {
         }
         try (InputStream input = getAssets().open("update.json")) {
             releases = new ReleaseFeed(input);
+            bundledWorkspace = java.util.Arrays.asList(getAssets().list("")).contains("workspace.json");
         } catch (Exception invalid) {
             updateMessage = Ui.text("更新信息无效");
         }
@@ -245,6 +257,11 @@ public final class MainActivity extends Activity {
                 runOnUiThread(() -> setStatus(Ui.text("无法生成 Android SSH 密钥：") + detail(failure), true));
             }
         });
+    }
+
+    @Override protected void onSaveInstanceState(Bundle state) {
+        state.putBoolean("browsingHosts", browsingHosts);
+        super.onSaveInstanceState(state);
     }
 
     @Override protected void onStart() {
@@ -314,6 +331,7 @@ public final class MainActivity extends Activity {
     }
 
     private void showSetup(String message, boolean error) {
+        workspaceBars(false);
         dismissSettings();
         screen.setVisibility(View.VISIBLE);
         workspaceHost.setVisibility(View.GONE);
@@ -328,6 +346,8 @@ public final class MainActivity extends Activity {
 
         ImageView icon = new ImageView(this);
         icon.setImageResource(R.drawable.ic_launcher);
+        icon.setBackground(rounded(0xff10151d, 11, 0));
+        icon.setClipToOutline(true);
         icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         body.addView(icon, new LinearLayout.LayoutParams(dp(50), dp(50)));
         LinearLayout title = new LinearLayout(this);
@@ -344,17 +364,17 @@ public final class MainActivity extends Activity {
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         add(server, status, 8);
         connectionAction = action(Ui.text("取消连接"), false, () -> {
-            if (tunnel != null && tunnel.hasSessions()) tunnel.stopAll(Ui.text("已取消连接"), false);
-            else {
-                ConnectionProfiles.Entry last = profiles.last();
-                if (last != null && last.shown) connect(last);
-            }
+            ConnectionProfiles.Entry last = profiles.last();
+            if (last == null || !last.shown) return;
+            if (tunnel != null && tunnel.isRunning(last.id) && !pages.containsKey(last.id))
+                tunnel.stopTunnel(last.id, Ui.text("已取消连接"), false);
+            else connect(last);
         });
         add(server, connectionAction, 8);
         for (ConnectionProfiles.Entry profile : profiles.entries) {
             if (!profile.shown) continue;
             Button entry = action(profile.name, connectionButtons.isEmpty(), () -> connect(profile));
-            connectionButtons.add(entry);
+            connectionButtons.put(profile.id, entry);
             add(server, entry, 8);
         }
         if (connectionButtons.isEmpty()) {
@@ -370,17 +390,29 @@ public final class MainActivity extends Activity {
     private void updateKey() {
         if (keyText != null) keyText.setText(deviceKey == null ? Ui.text("正在准备设备公钥…")
                 : deviceKey.fingerprint() + "\n\n" + deviceKey.authorizedKey());
-        boolean available = deviceKey != null && (tunnel == null || !tunnel.hasSessions());
-        for (Button entry : connectionButtons) entry.setEnabled(available);
+        for (String id : connectionButtons.keySet()) updateHostButton(id);
         updateConnectionAction();
         renderUpdate();
     }
 
+    private void updateHostButton(String id) {
+        Button button = connectionButtons.get(id);
+        ConnectionProfiles.Entry profile = profiles.find(id);
+        if (button == null || profile == null) return;
+        boolean running = tunnel != null && tunnel.isRunning(id);
+        WorkspacePage page = pages.get(id);
+        boolean ready = running && page != null && tunnel.isReady(page.ready);
+        String label = ready ? Ui.text("已连接") : running ? tunnel.status(id) : Ui.text("已断开");
+        button.setText(profile.name + " · " + label);
+        button.setEnabled(deviceKey != null && (!running || page != null));
+    }
+
     private void updateConnectionAction() {
         if (connectionAction == null) return;
-        boolean connecting = tunnel != null && tunnel.hasSessions();
         ConnectionProfiles.Entry last = profiles.last();
-        boolean retry = setupError && deviceKey != null && last != null && last.shown;
+        boolean available = last != null && last.shown && !pages.containsKey(last.id);
+        boolean connecting = available && tunnel != null && tunnel.isRunning(last.id);
+        boolean retry = available && setupError && deviceKey != null;
         connectionAction.setVisibility(connecting || retry ? View.VISIBLE : View.GONE);
         if (connecting) connectionAction.setText(Ui.text("取消连接"));
         else if (retry) connectionAction.setText(Ui.text("重试 · ") + last.name);
@@ -430,6 +462,7 @@ public final class MainActivity extends Activity {
     }
 
     private void showSettings() {
+        workspaceBars(false);
         if (settings == null) {
             screen.setVisibility(View.GONE);
             workspaceHost.setVisibility(View.GONE);
@@ -677,6 +710,9 @@ public final class MainActivity extends Activity {
         String details = (tunnel == null || profileId == null ? Ui.text("尚未连接") : tunnel.diagnostics(profileId))
                 + Ui.text("\n页面重载    ") + (page == null ? 0 : page.pageReloads) + Ui.text(" 次")
                 + Ui.text("\n终端恢复    ") + recoverySummary(stats)
+                + wakeTiming(stats, "wakeStatusMs", Ui.text("\n回前台 · 授权检查    "))
+                + wakeTiming(stats, "wakeHistoryMs", Ui.text("\n回前台 · 消息同步    "))
+                + wakeTiming(stats, "wakeTerminalMs", Ui.text("\n回前台 · 终端响应    "))
                 + Ui.text("\n连接通知    ") + (visible ? Ui.text("已允许") : Ui.text("已关闭，可在设置中开启"))
                 + Ui.text("\n客户端    ") + version + " (" + versionCode + ")";
         AlertDialog.Builder dialog = new AlertDialog.Builder(this).setTitle(Ui.text("连接详情"))
@@ -688,6 +724,11 @@ public final class MainActivity extends Activity {
             });
         }
         dialog.show();
+    }
+
+    private static String wakeTiming(JSONObject stats, String key, String label) {
+        int elapsed = stats == null ? -1 : stats.optInt(key, -1);
+        return elapsed < 0 ? "" : label + elapsed + " ms";
     }
 
     private static String recoverySummary(JSONObject stats) {
@@ -710,8 +751,8 @@ public final class MainActivity extends Activity {
 
     private void closeSettings() {
         dismissSettings();
-        if (pages.isEmpty()) showSetup(setupMessage, setupError);
-        else showPage(activePage != null ? activePage : pages.values().iterator().next());
+        if (activePage == null) showSetup(setupMessage, setupError);
+        else showPage(activePage);
     }
 
     private void showConnectionCount(TextView label) {
@@ -840,7 +881,7 @@ public final class MainActivity extends Activity {
             profiles.write();
         }
         if (settings != null) showSettings();
-        else if (pages.isEmpty()) showSetup(null, false);
+        else if (activePage == null) showSetup(null, false);
         return entry;
     }
 
@@ -1324,6 +1365,7 @@ public final class MainActivity extends Activity {
             return;
         }
         profiles.select(profile);
+        openingHost = profile.id;
         if (activePage != null || settings != null)
             Toast.makeText(this, Ui.text("正在连接 ") + profile.name + "…", Toast.LENGTH_SHORT).show();
         startConnection(profile);
@@ -1333,11 +1375,13 @@ public final class MainActivity extends Activity {
         if (deviceKey == null || (tunnel != null && tunnel.isRunning(profile.id))) return;
         profileErrors.remove(profile.id);
         updateProfileStatus(profile.id);
-        for (Button entry : connectionButtons) entry.setEnabled(false);
+        Button entry = connectionButtons.get(profile.id);
+        if (entry != null) entry.setEnabled(false);
         setStatus(Ui.text("正在连接 ") + profile.name + "…", false);
         try {
             startForegroundService(new Intent(this, TunnelService.class).putExtra(TunnelService.ROUTE, profile.id));
         } catch (IllegalStateException | SecurityException failure) {
+            if (profile.id.equals(openingHost)) openingHost = null;
             setStatus(Ui.text("系统未允许启动 SSH 连接，请回到前台后重试。"), true);
             updateKey();
         }
@@ -1348,6 +1392,9 @@ public final class MainActivity extends Activity {
         try {
             handleTunnelChange(profileId, ready, message, running, error);
         } finally {
+            if (!running && profileId.equals(openingHost)) openingHost = null;
+            updateHostButton(profileId);
+            updateConnectionAction();
             updateProfileStatus(profileId);
         }
     }
@@ -1394,10 +1441,8 @@ public final class MainActivity extends Activity {
             setPageStatus(page, message);
         } else if (page != null) {
             removePage(page, false);
-            if (pages.isEmpty()) showSetup(message, error);
-            else if (activePage == null) displayPage(pages.values().iterator().next());
-        } else if (pages.isEmpty()) {
-            updateKey();
+            if (pages.isEmpty() && settings == null) showSetup(message, error);
+        } else if (pages.isEmpty() || profileId.equals(openingHost)) {
             setStatus(message, error);
         }
     }
@@ -1412,18 +1457,37 @@ public final class MainActivity extends Activity {
     private void displayPage(WorkspacePage page) {
         dismissSettings();
         activePage = page;
+        applyWorkspaceTheme(page, getSharedPreferences("workspace-display", MODE_PRIVATE).getString("settings", ""));
+        workspaceBars(page.dark);
+        browsingHosts = false;
+        openingHost = null;
         screen.setVisibility(View.GONE);
         workspaceHost.setVisibility(View.VISIBLE);
         for (WorkspacePage item : pages.values()) {
             item.view.setVisibility(item == page ? View.VISIBLE : View.GONE);
         }
         if (tunnel != null) tunnel.setActiveProfile(page.profileId);
+        if (page.pageLoaded) inspectService(page, true);
     }
 
     private final class TabsBridge {
         private final WorkspacePage page;
 
         TabsBridge(WorkspacePage page) { this.page = page; }
+
+        @JavascriptInterface public void browserHTML(String markup) {
+            if (markup == null || markup.length() > 32 * 1024 * 1024) return;
+            runOnUiThread(() -> {
+                if (!canOpenReport(page)) return;
+                new AlertDialog.Builder(MainActivity.this)
+                    .setTitle(Ui.text("用默认浏览器打开 HTML？"))
+                    .setMessage(Ui.text("将打开临时副本，页面脚本可以访问网络。请只打开可信文件。"))
+                    .setNegativeButton(Ui.text("取消"), null)
+                    .setPositiveButton(Ui.text("打开"), (dialog, which) -> {
+                        if (canOpenReport(page)) openReport(page, markup);
+                    }).show();
+            });
+        }
 
         @JavascriptInterface public void interactiveHTML(String markup) {
             runOnUiThread(() -> previewHtml(page, markup));
@@ -1434,6 +1498,9 @@ public final class MainActivity extends Activity {
                 if (pages.get(page.profileId) == page) tabsMessage(page, message);
             });
         }
+
+        // The WebView inherits the light host Activity even when Android is in night mode.
+        @JavascriptInterface public boolean systemDark() { return systemNightMode(); }
 
         @JavascriptInterface public void displaySettings(String message) {
             runOnUiThread(() -> {
@@ -1483,8 +1550,51 @@ public final class MainActivity extends Activity {
         page.web.evaluateJavascript("window.workspaceApplyDisplaySettings?.(" + JSONObject.quote(payload) + ")", null);
     }
 
+    private boolean systemNightMode() {
+        return (getResources().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+                == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+    }
+
+    private void workspaceBars(boolean dark) {
+        int canvas = dark ? 0xff101722 : CANVAS;
+        root.setBackgroundColor(canvas);
+        getWindow().setStatusBarColor(canvas);
+        getWindow().setNavigationBarColor(canvas);
+        int flags = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+        View decor = getWindow().getDecorView();
+        int old = decor.getSystemUiVisibility();
+        decor.setSystemUiVisibility(dark ? old & ~flags : old | flags);
+    }
+
+    private void applyWorkspaceTheme(WorkspacePage page, String payload) {
+        JSONObject theme;
+        try { theme = new JSONObject(payload).optJSONObject("theme"); }
+        catch (org.json.JSONException invalid) { return; }
+        String mode = theme == null ? "light" : theme.optString("mode");
+        boolean dark = "dark".equals(mode) || ("system".equals(mode) && systemNightMode());
+        if (page.dark == dark) return;
+        page.dark = dark;
+        int paper = dark ? 0xff192231 : WHITE;
+        int muted = dark ? 0xffa9b8cd : MUTED;
+        page.top.setBackgroundColor(paper);
+        page.divider.setBackgroundColor(dark ? 0xff324156 : BORDER);
+        page.hostName.setTextColor(dark ? 0xffe5ebf5 : INK);
+        page.hostChevron.setImageTintList(ColorStateList.valueOf(muted));
+        page.hostPill.setBackground(new android.graphics.drawable.RippleDrawable(
+                ColorStateList.valueOf(0x248899aa), rounded(dark ? 0xff263346 : 0xfff3f6fa, 10, 0), null));
+        for (int i = 0; i < page.top.getChildCount(); i++) {
+            View child = page.top.getChildAt(i);
+            if (child instanceof ImageButton) ((ImageButton) child).setImageTintList(ColorStateList.valueOf(muted));
+        }
+        page.web.setBackgroundColor(dark ? 0xff101722 : CANVAS);
+        if (activePage == page && settings == null) workspaceBars(dark);
+    }
+
     private void broadcastDisplaySettings(String payload) {
-        for (WorkspacePage page : pages.values()) applyDisplaySettings(page, payload);
+        for (WorkspacePage page : pages.values()) {
+            applyWorkspaceTheme(page, payload);
+            applyDisplaySettings(page, payload);
+        }
     }
 
     private void deliverPendingFileOpen() {
@@ -1499,6 +1609,35 @@ public final class MainActivity extends Activity {
     }
 
     // Reports run in a disposable WebView without the workspace bridge or a network origin.
+    private boolean canOpenReport(WorkspacePage page) {
+        return !isFinishing() && !isDestroyed() && page == activePage && page.web != null
+                && page.origin != null && page.web.getUrl() != null && sameOrigin(Uri.parse(page.web.getUrl()), page.origin);
+    }
+
+    private void openReport(WorkspacePage page, String markup) {
+        background.execute(() -> {
+            byte[] html = markup.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            try (BrowserReport report = new BrowserReport()) {
+                runOnUiThread(() -> {
+                    if (!canOpenReport(page)) { report.close(); return; }
+                    new android.os.Handler(getMainLooper()).postDelayed(report::close, 30000);
+                    try {
+                        startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(report.url())).addCategory(Intent.CATEGORY_BROWSABLE));
+                    } catch (RuntimeException error) {
+                        report.close();
+                        Toast.makeText(this, Ui.text("无法打开浏览器"), Toast.LENGTH_LONG).show();
+                    }
+                });
+                report.serve(html);
+            } catch (java.io.IOException error) {
+                runOnUiThread(() -> {
+                    if (canOpenReport(page) && hasWindowFocus())
+                        Toast.makeText(this, Ui.text("无法打开浏览器"), Toast.LENGTH_LONG).show();
+                });
+            }
+        });
+    }
+
     private void previewHtml(WorkspacePage page, String markup) {
         if (isFinishing() || isDestroyed() || activePage != page || page.web == null
                 || page.report != null || markup == null || markup.length() > 32 * 1024 * 1024) return;
@@ -1610,13 +1749,13 @@ public final class MainActivity extends Activity {
         String name = pageHostName(page);
         String status = page.status == null ? "" : page.status;
         String summary = name;
-        if (!status.isEmpty() && !status.startsWith(Ui.text("SSH 已连接"))) {
+        if (!status.isEmpty() && !status.startsWith(Ui.text("SSH 已连接 · "))) {
             String shortStatus = status.length() > 14 ? status.substring(0, 14) + "…" : status;
             summary = name + " · " + shortStatus;
         }
         page.hostName.setText(summary);
         int color = 0xff8996aa;
-        if (status.startsWith(Ui.text("SSH 已连接"))) color = 0xff25825d;
+        if (status.startsWith(Ui.text("SSH 已连接 · "))) color = 0xff25825d;
         else if (Ui.isFailure(status)) color = ERROR;
         else if (!status.isEmpty()) color = 0xffc48727;
         GradientDrawable dot = new GradientDrawable();
@@ -1627,11 +1766,25 @@ public final class MainActivity extends Activity {
                 + Ui.text("，点击切换主机或查看连接"));
     }
 
-    private void workspaceBack(WorkspacePage page, boolean backgroundIfUnhandled) {
-        if (page == null || page.web == null) return;
+    private void workspaceBack(WorkspacePage page) {
+        if (page != activePage) return;
+        if (page.web == null) {
+            returnToHosts(page);
+            return;
+        }
         page.web.evaluateJavascript("window.workspaceBack ? window.workspaceBack() : false", handled -> {
-            if (backgroundIfUnhandled && !"true".equals(handled) && !isDestroyed()) moveTaskToBack(true);
+            if (!"true".equals(handled)) returnToHosts(page);
         });
+    }
+
+    private void returnToHosts(WorkspacePage page) {
+        // The asynchronous WebView response may arrive after switching hosts or opening settings.
+        if (isDestroyed() || isFinishing() || settings != null || page != activePage) return;
+        browsingHosts = true;
+        openingHost = null;
+        activePage = null;
+        page.view.setVisibility(View.GONE);
+        showSetup(null, false);
     }
 
     private void invokeWorkspaceAction(WorkspacePage page, String function) {
@@ -1669,8 +1822,8 @@ public final class MainActivity extends Activity {
                 boolean ready = open != null && tunnel != null && tunnel.isReady(open.ready);
                 String error = profileErrors.get(profile.id);
                 detail.setText(ready ? Ui.text("已连接") : running ? tunnel.status(profile.id) :
-                        error != null ? error : Ui.text("未连接 · ") + profile.description());
-                detail.setTextColor(ready ? 0xff197350 : !running && error != null ? ERROR : MUTED);
+                        error != null ? error : Ui.text("已断开") + " · " + profile.description());
+                detail.setTextColor(ready ? 0xff197350 : running ? 0xff946000 : error != null ? ERROR : MUTED);
                 action.setText(selected ? Ui.text("✓ 当前") : open != null ? Ui.text("切换") :
                         running ? Ui.text("连接中") : error != null ? Ui.text("重试") : Ui.text("连接"));
                 row.setBackground(new android.graphics.drawable.RippleDrawable(
@@ -1689,14 +1842,165 @@ public final class MainActivity extends Activity {
         picker.show();
     }
 
+    private WorkspaceConnection serviceConnection(WorkspacePage page) {
+        return tunnel == null || pages.get(page.profileId) != page || isFinishing() || isDestroyed()
+                ? null : tunnel.workspaceConnection(page.profileId, page.ready);
+    }
+
+    private void inspectService(WorkspacePage page, boolean automatic) {
+        if (page.changingService || page.checkingService || (automatic && page.checkedService)) return;
+        WorkspaceConnection ssh = serviceConnection(page);
+        if (ssh == null) {
+            if (!automatic) Toast.makeText(this, Ui.text("正在重新连接 SSH…"), Toast.LENGTH_SHORT).show();
+            return;
+        }
+        page.checkedService = page.checkingService = true;
+        if (!automatic) Toast.makeText(this, Ui.text("正在查询工作台版本…"), Toast.LENGTH_SHORT).show();
+        background.execute(() -> {
+            try {
+                JSONObject info = ssh.workspaceInfo();
+                String current = info.getString("current"), previous = info.getString("previous");
+                String token = info.getString("token");
+                boolean needsDesktop = info.optBoolean("legacy") && current.startsWith("0.2.") && version.contains("-rc.");
+                boolean newer = !needsDesktop && ReleaseFeed.canUpgrade(current, version);
+                runOnUiThread(() -> {
+                    page.checkingService = false;
+                    if (activePage != page || serviceConnection(page) != ssh || page.changingService
+                            || !resumed || (automatic && !newer)) return;
+                    String warning = Ui.text("工作台会重启，所有已连接的设备都会短暂断开。请先保存修改。");
+                    String source = releases == null ? Ui.text("更新信息无效") : Ui.text(bundledWorkspace
+                            ? "将通过 SSH 安装 App 内置的签名工作台包。" : "将从 GitHub 下载同版本的签名工作台包。");
+                    AlertDialog.Builder dialog = new AlertDialog.Builder(this)
+                            .setTitle(Ui.text("远程工作台") + " · " + pageHostName(page))
+                            .setMessage(Ui.text("远端工作台版本") + "   " + current + "\n" + Ui.text("本机 App 版本")
+                                    + "   " + version + "\n\n" + Ui.text("仅更改 Linux 远端工作台，本机 App 版本保持不变。")
+                                    + (newer ? "\n" + source : "")
+                                    + "\n" + (needsDesktop ? Ui.text("此工作台不支持从手机安装 RC。请先用同版 Mac 或 Windows 客户端升级一次。")
+                                            : newer ? warning : Ui.text("无需升级工作台。")))
+                            .setNegativeButton(Ui.text("关闭"), null);
+                    if (newer && releases != null) dialog.setPositiveButton(Ui.text("更新并重连"),
+                            (d, i) -> changeService(page, ssh, token, version, false));
+                    if (!previous.isEmpty()) dialog.setNeutralButton(Ui.text("回退工作台"), (d, i) ->
+                            new AlertDialog.Builder(this).setTitle(Ui.text("回退工作台") + " · " + previous)
+                                    .setMessage(warning + "\n" + Ui.text("回退到旧版后，可能需要电脑才能再次升级。"))
+                                    .setNegativeButton(Ui.text("取消"), null)
+                                    .setPositiveButton(Ui.text("回退工作台"),
+                                            (di, ix) -> changeService(page, ssh, token, previous, true)).show());
+                    dialog.show();
+                });
+            } catch (Exception error) {
+                String detail = Ui.text("无法查询工作台版本。请检查 SSH 连接。若远端为 0.2.x，请先用同版电脑端升级到 RC。");
+                runOnUiThread(() -> {
+                    page.checkingService = false;
+                    if (automatic || !resumed || activePage != page || serviceConnection(page) != ssh) return;
+                    new AlertDialog.Builder(this).setTitle(Ui.text("远程工作台") + " · " + pageHostName(page))
+                            .setMessage(Ui.text("本机 App 版本") + "   " + version + "\n" + detail)
+                            .setPositiveButton(Ui.text("关闭"), null).show();
+                });
+            }
+        });
+    }
+
+    private void changeService(WorkspacePage page, WorkspaceConnection ssh, String token, String target, boolean rollback) {
+        if (serviceConnection(page) != ssh || page.changingService || page.web == null) return;
+        page.changingService = true;
+        WebView browser = page.web;
+        // A normal checkpoint may discard a large editor buffer. Require a refresh-safe one before any change.
+        int check = ++page.serviceCheckId;
+        Runnable timedOut = () -> {
+            if (check != page.serviceCheckId) return;
+            page.serviceCheckId++;
+            page.changingService = false;
+            if (!isDestroyed()) Toast.makeText(this, Ui.text("草稿未能完整保存。请先保存编辑内容，再更新或回退远端工作台。"), Toast.LENGTH_LONG).show();
+        };
+        browser.postDelayed(timedOut, 5000);
+        browser.evaluateJavascript(REFRESH_SNAPSHOT, value -> {
+            browser.removeCallbacks(timedOut);
+            if (check != page.serviceCheckId) return;
+            if (!page.changingService || page.web != browser || serviceConnection(page) != ssh || activePage != page || !resumed) {
+                page.changingService = false;
+                return;
+            }
+            if (!saveCheckpoint(page, value)) { timedOut.run(); return; }
+            applyServiceChange(page, ssh, token, target, rollback);
+        });
+    }
+
+    private boolean saveCheckpoint(WorkspacePage page, String value) {
+        if (value == null || value.length() > TunnelService.SNAPSHOT_LIMIT || !value.startsWith("{")) return false;
+        try {
+            if (new JSONObject(value).optString("host").isEmpty()) return false;
+            tunnel.saveSnapshot(page.profileId, tunnel.lifetime(page.profileId), value);
+            return value.equals(tunnel.snapshot(page.profileId));
+        } catch (org.json.JSONException ignored) { return false; }
+    }
+
+    private void applyServiceChange(WorkspacePage page, WorkspaceConnection ssh, String token, String target, boolean rollback) {
+        AlertDialog progress = new AlertDialog.Builder(this).setTitle(Ui.text("远程工作台") + " · " + pageHostName(page))
+                .setMessage(Ui.text(rollback ? "回退工作台" : bundledWorkspace ? "正在验证内置工作台包…" : "正在下载并验证工作台…"))
+                .setCancelable(false).show();
+        background.execute(() -> {
+            String failure = null;
+            boolean sent = false;
+            try {
+                byte[] data = rollback ? null : releases.workspace(target, bundledWorkspace ? getAssets()::open : null);
+                if (!rollback) runOnUiThread(() -> progress.setMessage(Ui.text("正在通过 SSH 安装工作台…")));
+                sent = true;
+                boolean accepted;
+                try {
+                    accepted = ssh.workspaceCommand(rollback ? "rollback" : "upgrade", target, token, data).getBoolean("ok");
+                } catch (Exception lostReply) {
+                    // Never replay a mutation. Its reply may be lost during the restart.
+                    accepted = false;
+                }
+                String installed = ssh.workspaceInfo().getString("current");
+                if (!target.equals(installed)) {
+                    failure = Ui.text("远端工作台版本") + "   " + installed + "\n" +
+                            Ui.text(accepted ? "远端版本未切换到目标版本，请重新核对。"
+                                    : rollback ? "回退失败。请重新查询可回退版本。"
+                                    : "远端安装失败。请重新查询版本，并检查服务器的 OpenSSL 3 和磁盘空间。");
+                }
+            } catch (Exception error) {
+                if (sent) {
+                    failure = Ui.text("无法确认安装后的版本。请重新连接并核对远端工作台版本。");
+                } else if (error instanceof ReleaseFeed.NotFound) {
+                    failure = Ui.text("GitHub 上未找到此版本的工作台包。请等发布后再试，或用同版电脑端升级。");
+                } else if (bundledWorkspace || !(error instanceof IOException) || error instanceof ReleaseFeed.Invalid) {
+                    failure = Ui.text("工作台包读取或校验失败。请使用可信的完整安装包。");
+                } else {
+                    failure = Ui.text("无法从 GitHub 下载工作台包。请检查网络后重试，或用电脑端升级。");
+                }
+            }
+            String problem = failure;
+            boolean requested = sent;
+            runOnUiThread(() -> {
+                page.changingService = false;
+                if (isDestroyed()) return;
+                progress.dismiss();
+                if (pages.get(page.profileId) != page || tunnel == null) return;
+                if (problem == null) {
+                    capturePage(page, true);
+                    Toast.makeText(this, pageHostName(page) + " · " + Ui.text("远端工作台版本") + " " + target, Toast.LENGTH_LONG).show();
+                } else if (resumed) {
+                    new AlertDialog.Builder(this).setTitle(Ui.text("远程工作台") + " · " + pageHostName(page))
+                            .setMessage(Ui.text("目标版本") + "   " + target + "\n\n" + problem
+                                    + (requested ? "" : "\n" + Ui.text("尚未向远端发送安装请求。")))
+                            .setPositiveButton(Ui.text("关闭"), null).show();
+                }
+                if (requested) tunnel.requestCheck(page.profileId);
+            });
+        });
+    }
+
     private void showMoreMenu(WorkspacePage page) {
         if (page == null) return;
         new AlertDialog.Builder(this)
                 .setTitle(Ui.text("更多"))
-                .setItems(new String[]{Ui.text("显示与输入设置"), Ui.text("连接详情"), Ui.text("连接与更新设置"), Ui.text("断开当前 SSH")}, (dialog, which) -> {
+                .setItems(new String[]{Ui.text("显示与输入设置"), Ui.text("连接详情"), Ui.text("远程工作台"), Ui.text("连接与更新设置"), Ui.text("断开当前 SSH")}, (dialog, which) -> {
                     if (which == 0) invokeWorkspaceAction(page, "workspaceOpenDisplaySettings");
                     else if (which == 1) showConnectionInfo(page);
-                    else if (which == 2) showSettings();
+                    else if (which == 2) inspectService(page, false);
+                    else if (which == 3) showSettings();
                     else confirmDisconnect(page);
                 })
                 .setNegativeButton(Ui.text("关闭"), null)
@@ -1763,7 +2067,7 @@ public final class MainActivity extends Activity {
         page.hostLabel = profile == null ? ready.route.label : profile.name;
         page.status = Ui.text("SSH 已连接 · ") + ready.route.label;
 
-        top.addView(toolbarAction("返回会话列表", R.drawable.ic_back, () -> workspaceBack(page, true)),
+        top.addView(toolbarAction("返回", R.drawable.ic_back, () -> workspaceBack(page)),
                 new LinearLayout.LayoutParams(dp(44), dp(44)));
 
         LinearLayout hostPill = new LinearLayout(this);
@@ -1796,6 +2100,8 @@ public final class MainActivity extends Activity {
         pillSize.leftMargin = dp(2);
         pillSize.rightMargin = dp(4);
         top.addView(hostPill, pillSize);
+        page.top = top;
+        page.hostChevron = hostChevron;
         page.hostPill = hostPill;
         page.hostName = hostName;
         page.hostDot = hostDot;
@@ -1813,6 +2119,7 @@ public final class MainActivity extends Activity {
         top.addView(toolbarAction("更多", R.drawable.ic_more, () -> showMoreMenu(page)),
                 new LinearLayout.LayoutParams(dp(44), dp(44)));
         View divider = new View(this);
+        page.divider = divider;
         divider.setBackgroundColor(BORDER);
         view.addView(divider, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
 
@@ -1900,6 +2207,7 @@ public final class MainActivity extends Activity {
                 if (view != page.web || page.loadFailed || url == null || page.origin == null
                         || !sameOrigin(Uri.parse(url), page.origin)) return;
                 page.pageRetries = 0;
+                if (page == activePage) inspectService(page, true);
                 if (page.pageLoaded) page.pageReloads++;
                 else page.pageLoaded = true;
                 broadcastTabs();
@@ -1916,7 +2224,7 @@ public final class MainActivity extends Activity {
             @Override public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
                 if (view == page.web) {
                     removePage(page, true);
-                    if (pages.isEmpty()) showSetup(Ui.text("正在恢复工作台…"), false);
+                    if (pages.isEmpty() && settings == null && !browsingHosts) showSetup(Ui.text("正在恢复工作台…"), false);
                     if (tunnel != null) tunnel.observe(MainActivity.this::tunnelChanged);
                 }
                 return true;
@@ -1928,7 +2236,8 @@ public final class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         view.setVisibility(View.GONE);
         // Pinned hosts restore concurrently. Only the requested host can replace an open page.
-        if (ConnectionProfiles.shouldDisplay(profileId, activePage != null, profiles.last())) displayPage(page);
+        if (ConnectionProfiles.shouldDisplay(profileId, activePage != null, profiles.last(),
+                browsingHosts, openingHost)) displayPage(page);
         CookieManager.getInstance().setCookie(origin,
                 page.cookieName + "=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict", cleared -> {
                     if (pages.get(profileId) == page && page.ready == ready && page.web == browser)
@@ -1950,7 +2259,7 @@ public final class MainActivity extends Activity {
         browser.evaluateJavascript(script, value -> {
             if (lifetime != service.lifetime(page.profileId)) return;
             if ("\"unsaved\"".equals(value)) {
-                Toast.makeText(this, Ui.text("请先保存 Markdown 修改，再刷新"), Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, Ui.text("请先保存编辑内容，再刷新工作台。"), Toast.LENGTH_SHORT).show();
                 return;
             }
             if (value != null && value.length() > TunnelService.SNAPSHOT_LIMIT) {
@@ -2262,7 +2571,7 @@ public final class MainActivity extends Activity {
 
     @Override public void onBackPressed() {
         if (settings != null) closeSettings();
-        else if (activePage != null && activePage.web != null) workspaceBack(activePage, true);
+        else if (activePage != null) workspaceBack(activePage);
         else if (tunnel != null && tunnel.hasSessions()) moveTaskToBack(true);
         else super.onBackPressed();
     }
@@ -2273,7 +2582,8 @@ public final class MainActivity extends Activity {
         updateConnectionAction();
         if (status == null) return;
         status.setText(message);
-        status.setTextColor(error ? ERROR : MUTED);
+        boolean pending = message != null && (message.startsWith(Ui.text("连接中")) || message.startsWith(Ui.text("自动重连中")));
+        status.setTextColor(error ? ERROR : pending ? 0xff946000 : MUTED);
         status.setVisibility(message == null ? View.GONE : View.VISIBLE);
     }
 

@@ -1,6 +1,7 @@
 import SwiftUI
 import AnywhereCore
 import WebKit
+import CryptoKit
 
 struct Browser: UIViewRepresentable {
     let page: WKWebView
@@ -29,6 +30,7 @@ private final class PageHandler: NSObject, WKScriptMessageHandler {
     private(set) var connectionTime: Int?
     private(set) var recoveryCount = 0
     private(set) var recoveryTime = 0
+    private(set) var wakeStats: [String: Int] = [:]
     private(set) var tabs: [LiveTab] = []
     private(set) var download: DownloadCursor?
     private(set) var paused = false
@@ -83,13 +85,96 @@ private final class PageHandler: NSObject, WKScriptMessageHandler {
             return
         }
         if ready {
-            monitor(immediate: true)
+            if serviceProgress == nil { monitor(immediate: true) }
         } else if RecoveryPolicy.canResume(issue) && work == nil && (page == nil || recovering) {
             start(keepPage: recovering)
         }
     }
 
-    func restart() { start() }
+    var serviceInfo: WorkspaceTunnel.ServiceInfo?
+    private(set) var serviceProgress: String?
+    @ObservationIgnored private var checkedService = false
+    @ObservationIgnored private var checkingService = false
+    var clientVersion: String { WorkspaceRelease.clientVersion }
+    var reconnecting: Bool { recovering || retry > 0 }
+    var failureTitle: String { l(connectedAt == nil && retry == 0 ? "Connection failed" : "Reconnect failed") }
+
+    func inspectService(automatic: Bool = false) {
+        guard let tunnel, ready, serviceProgress == nil, !clientVersion.isEmpty else { return }
+        if checkingService || (automatic && checkedService) { return }
+        checkingService = true
+        checkedService = true
+        if !automatic { serviceProgress = l("Checking workspace version…") }
+        let token = generation
+        Task {
+            defer { if generation == token { checkingService = false; serviceProgress = nil } }
+            do {
+                let info = try await tunnel.serviceInfo()
+                guard generation == token, !automatic || (info.canUpgrade(to: clientVersion) && active && desk?.current === self) else { return }
+                serviceInfo = info
+            } catch {
+                if !automatic && generation == token {
+                    desk?.notice = l("Installed app version") + " " + clientVersion + "\n" +
+                        l("Cannot check the workspace version. Check SSH. For 0.2.x, upgrade to the RC from the matching desktop app first.")
+                }
+            }
+        }
+    }
+
+    func changeService(_ info: WorkspaceTunnel.ServiceInfo, rollback: Bool) {
+        guard let tunnel, ready, serviceProgress == nil else { return }
+        let token = generation
+        let version = rollback ? info.previous : clientVersion
+        serviceProgress = rollback ? l("Restoring workspace…") : l("Preparing and verifying workspace…")
+        Task {
+            do {
+                let archive = rollback ? nil : try await WorkspaceRelease.fetch(version)
+                guard generation == token, ready else { return }
+                if !rollback { serviceProgress = l("Uploading and installing over SSH…") }
+                // Wait for a complete snapshot before a restart can interrupt the web view.
+                guard let page,
+                      let text = try? await page.evaluateJavaScript("""
+                        (() => {
+                          const snapshot = window.workspaceRefreshSnapshot?.();
+                          return snapshot?.host ? JSON.stringify(snapshot) : null;
+                        })()
+                        """) as? String,
+                      text.utf8.count <= 32 * 1024 * 1024 else {
+                    if generation == token {
+                        serviceProgress = nil
+                        desk?.notice = l("Save pending edits before changing the remote workspace.")
+                    }
+                    return
+                }
+                guard generation == token, ready else { return }
+                store(text)
+                probe?.cancel()
+                // A restart can lose the reply. Re-read state once, never replay the change.
+                try? await tunnel.changeService(info, version: version, archive: archive)
+                guard generation == token else { return }
+                let installed = try await tunnel.serviceInfo()
+                guard generation == token else { return }
+                guard installed.current == version else {
+                    serviceProgress = nil
+                    desk?.notice = l("Remote workspace version") + " " + installed.current + "\n" +
+                        l("Workspace change not confirmed. Check the server version and signed release before retrying.")
+                    monitor(immediate: true)
+                    return
+                }
+                start()
+            } catch {
+                guard generation == token else { return }
+                serviceProgress = nil
+                desk?.notice = l("Workspace change not confirmed. Check the server version and signed release before retrying.")
+                monitor(immediate: true)
+            }
+        }
+    }
+
+    func restart() {
+        guard serviceProgress == nil else { return }
+        start()
+    }
 
     func command(_ script: String, value: Any = "") {
         page?.callAsyncJavaScript("return " + script, arguments: ["value": value], in: nil, in: .page,
@@ -137,6 +222,9 @@ private final class PageHandler: NSObject, WKScriptMessageHandler {
 
     private func invalidate(keepPage: Bool = false) {
         generation = UUID()
+        checkingService = false
+        serviceProgress = nil
+        serviceInfo = nil
         work?.cancel()
         work = nil
         probe?.cancel()
@@ -204,6 +292,15 @@ private final class PageHandler: NSObject, WKScriptMessageHandler {
 
     func checkNow() { monitor(immediate: true) }
 
+    func readRecoveryStats() async {
+        guard let page,
+              let stats = try? await page.evaluateJavaScript("window.workspaceRecoveryStats?.()") as? [String: Int],
+              page === self.page else { return }
+        recoveryCount = stats["count"] ?? 0
+        recoveryTime = stats["lastMs"] ?? 0
+        wakeStats = stats
+    }
+
     private func monitor(immediate: Bool, refreshing: Bool = true) {
         probe?.cancel()
         guard active, let tunnel else { return }
@@ -223,10 +320,7 @@ private final class PageHandler: NSObject, WKScriptMessageHandler {
                         self.command("window.workspaceReconnected?.()")
                         self.resumeDownload()
                     }
-                    if let stats = try? await self.page?.evaluateJavaScript("window.workspaceRecoveryStats?.()") as? [String: Int] {
-                        self.recoveryCount = stats["count"] ?? 0
-                        self.recoveryTime = stats["lastMs"] ?? 0
-                    }
+                    await self.readRecoveryStats()
                     missed = false
                     wait = 35
                 } catch {
@@ -249,7 +343,7 @@ private final class PageHandler: NSObject, WKScriptMessageHandler {
         let handler = PageHandler()
         handler.owner = self
         for name in ["workspaceCheckpoint", "workspaceTabs", "workspaceDisplaySettings", "workspaceOpenFile",
-                     "interactiveHTML", "workspaceDropFailed"] {
+                     "interactiveHTML", "browserHTML", "workspaceDropFailed"] {
             config.userContentController.add(handler, name: name)
         }
         guard let cookie = HTTPCookie(properties: [
@@ -318,6 +412,10 @@ private final class PageHandler: NSObject, WKScriptMessageHandler {
         switch message.name {
         case "workspaceCheckpoint":
             store(body)
+        case "browserHTML":
+            guard desk?.current === self, desk?.browserReport == nil,
+                  body.utf8.count <= 32 * 1024 * 1024 else { return }
+            desk?.browserReport = Report(markup: body)
         case "interactiveHTML":
             guard desk?.current === self, body.utf8.count <= 32 * 1024 * 1024 else { return }
             desk?.report = Report(markup: body)
@@ -401,6 +499,7 @@ private final class PageHandler: NSObject, WKScriptMessageHandler {
         deliverFile()
         resumeDownload()
         monitor(immediate: true, refreshing: false)
+        inspectService(automatic: true)
     }
 
     private func reloadPage(_ token: UUID) {
@@ -514,5 +613,65 @@ extension Workspace {
                 }
             }
         }
+    }
+}
+
+private enum WorkspaceRelease {
+    static let clientVersion: String = {
+        struct Package: Decodable { let version: String }
+        guard let url = Bundle.main.url(forResource: "package", withExtension: "json"),
+              let data = try? Data(contentsOf: url),
+              let package = try? JSONDecoder().decode(Package.self, from: data) else { return "" }
+        return package.version
+    }()
+
+
+    static func fetch(_ version: String) async throws -> Data {
+        guard let resource = Bundle.main.url(forResource: "update", withExtension: "json"),
+              let config = try? JSONDecoder().decode([String:String].self, from: Data(contentsOf: resource)),
+              let repository = config["repository"], let encoded = config["publicKey"],
+              let key = Data(base64Encoded: encoded),
+              let base = URL(string: "https://github.com/\(repository)/releases/download/v\(version)/")
+        else { throw ClientIssue.incompatible }
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.invalidateAndCancel() }
+        func download(_ name: String, limit: Int) async throws -> Data {
+            let (file, response) = try await session.download(from: base.appendingPathComponent(name))
+            guard (response as? HTTPURLResponse)?.statusCode == 200, response.url?.scheme == "https",
+                  let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+                  size > 0, size <= limit else { throw ClientIssue.unavailable }
+            return try Data(contentsOf: file)
+        }
+        struct Envelope: Codable { let payload, signature: Data }
+        struct Release: Decodable {
+            struct Asset: Decodable { let size: Int, sha256: String }
+            let version, repository: String
+            let schema: Int
+            let remote: Asset
+        }
+        let manifest = Bundle.main.url(forResource: "workspace", withExtension: "json")
+        let bundle = Bundle.main.url(forResource: "workspace", withExtension: "zip")
+        guard (manifest == nil) == (bundle == nil) else { throw ClientIssue.incompatible }
+        func asset(_ resource: URL?, _ name: String, limit: Int) async throws -> Data {
+            guard let resource else { return try await download(name, limit: limit) }
+            guard let size = try resource.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+                  size > 0, size <= limit else { throw ClientIssue.incompatible }
+            return try Data(contentsOf: resource)
+        }
+        let raw = try await asset(manifest, "update.json", limit: 16384)
+        let signed = try JSONDecoder().decode(Envelope.self, from: raw)
+        let publicKey = try Curve25519.Signing.PublicKey(rawRepresentation: key)
+        guard publicKey.isValidSignature(signed.signature, for: signed.payload) else { throw ClientIssue.incompatible }
+        let metadata = try JSONDecoder().decode(Release.self, from: signed.payload)
+        guard metadata.schema == 1, metadata.repository == repository, metadata.version == version,
+              (1...32 * 1024 * 1024).contains(metadata.remote.size) else { throw ClientIssue.incompatible }
+        let archive = try await asset(bundle, "vibe-anywhere-\(version)-remote.zip", limit: metadata.remote.size)
+        guard archive.count == metadata.remote.size,
+              SHA256.hash(data: archive).map({ String(format: "%02x", $0) }).joined() == metadata.remote.sha256
+        else { throw ClientIssue.incompatible }
+        var message = try JSONEncoder().encode(signed)
+        message.append(10)
+        message.append(archive)
+        return message
     }
 }

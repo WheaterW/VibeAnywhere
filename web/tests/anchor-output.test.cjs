@@ -15,6 +15,7 @@ function dom(tag, css = "", text = "") {
     replaceChildren(...nodes) { this.children = [...nodes]; },
     setAttribute(name, value) { this.attributes.set(name, String(value)); },
     getAttribute(name) { return this.attributes.get(name) ?? null; },
+    querySelectorAll() { return []; },
     focus() {},
     close() { this.open = false; },
   };
@@ -29,7 +30,7 @@ function setup(api) {
   elements.set("anchor-search", dom("input"));
   elements.set("anchor-dialog", Object.assign(dom("dialog"), {open: true}));
   const sandbox = {
-    clearTimeout, setTimeout,
+    clearTimeout, setTimeout, queueMicrotask,
     $: element,
     element: (tag, css, text) => dom(tag, css, text),
     button(text, css, callback, glyph) {
@@ -65,7 +66,7 @@ test("anchor output spans the replies between this input and the next one", () =
     [{role: "assistant", text: "回答"}, {role: "assistant", text: "再回答"}]);
 });
 
-function fixture({pageSize = 64} = {}) {
+function fixture({pageSize = 64, favorites} = {}) {
   const page = {
     id: "s1", revision: "r1", offset: 0, end: 6, total: 6,
     messages: [
@@ -83,7 +84,8 @@ function fixture({pageSize = 64} = {}) {
     goals: [],
   };
   const calls = [];
-  const api = async (path, {params} = {}) => {
+  const api = async (path, {params, data} = {}) => {
+    if (path === "/api/input-favorites") return favorites(data);
     calls.push({path, params: JSON.parse(JSON.stringify(params || {}))});
     const after = Number(params?.after ?? 0);
     const end = Math.min(page.total, after + pageSize);
@@ -156,4 +158,106 @@ test("the anchor dialog only scrolls its input list, not the outer dialog", () =
   assert.match(style, /#anchor-dialog\[open\]\s*\{[^}]*display:\s*flex;[^}]*flex-direction:\s*column;[^}]*overflow:\s*hidden;/);
   assert.match(style, /\.anchor-body\s*\{[^}]*display:\s*flex;[^}]*flex-direction:\s*column;[^}]*flex:\s*1 1 auto;[^}]*min-height:\s*0;/);
   assert.match(style, /\.anchor-entries\s*\{[^}]*flex:\s*1 1 auto;[^}]*min-height:\s*0;[^}]*max-height:\s*53dvh;[^}]*overflow-y:\s*auto;/);
+});
+
+test("reply-only and combined favorites survive collapse, filtering and partial removal", async () => {
+  const ids = new Set(), replies = new Set();
+  const {chat, elements} = fixture({favorites(change) {
+    if (change) {
+      const {anchor, output, action} = change;
+      assert.equal(anchor, "u1");
+      const set = output ? replies : ids;
+      if (action.startsWith("add")) set.add(output || anchor);
+      else set.delete(output || anchor);
+    }
+    return {favorites: [...ids], outputs: replies.size ? {u1: [...replies]} : {}, notes: {}};
+  }});
+  await chat.loadAnchorFavorites();
+  const list = elements.get("anchor-entries"), filter = elements.get("anchor-favorites");
+  const star = () => list.children[0].children[0].children[2];
+  const checkStar = (input, reply) => {
+    assert.equal(star().glyph, "star");
+    assert.equal(Boolean(star().dataset.inputStar), input);
+    assert.equal(Boolean(star().dataset.replyStar), reply);
+  };
+  checkStar(false, false);
+  const output = index => list.children[0].children[1].children[index].children[1];
+  await chat.toggleAnchorOutput(chat.inputAnchors()[0]);
+  await output(1).click();
+  checkStar(false, true);
+  assert.equal(star().getAttribute("aria-pressed"), "false");
+  assert.equal(output(1).getAttribute("aria-pressed"), "true");
+  assert.equal(output(1).dataset.replyStar, "true");
+  assert.equal(output(1).dataset.inputStar, undefined);
+  await output(0).click();
+  filter.setAttribute("aria-pressed", "true");
+  await chat.toggleAnchorOutput(chat.inputAnchors()[0]);
+  assert.equal(list.children.length, 1);
+  checkStar(false, true);
+  await star().click();
+  checkStar(true, true);
+  await star().click();
+  checkStar(false, true);
+  assert.equal(replies.size, 2);
+  await chat.toggleAnchorOutput(chat.inputAnchors()[0]);
+  await output(1).click();
+  checkStar(false, true);
+  await star().click();
+  await output(0).click();
+  checkStar(true, false);
+  assert.equal(star().getAttribute("aria-pressed"), "true");
+  await star().click();
+  assert.equal(list.children[0].className, "list-message");
+});
+
+test("notes are searchable without starring, failed edits stay editable and clearing removes the note", async () => {
+  let notes = {}, fail = false;
+  const {chat, elements} = fixture({favorites(change) {
+    if (fail) throw Error("conflict");
+    if (change) {
+      assert.equal(change.action, "note");
+      assert.equal(change.previous, notes.u2 || "");
+      notes = change.note ? {u2: change.note} : {};
+    }
+    return {favorites: [], outputs: {}, notes};
+  }});
+  await chat.loadAnchorFavorites();
+  const list = elements.get("anchor-entries");
+  const edit = () => list.children.at(-1).children[0].children[3].click();
+  edit();
+  const field = elements.get("anchor-note");
+  field.value = "核对样本范围";
+  chat.updateNoteAction();
+  await chat.saveAnchorNote();
+  elements.get("anchor-search").value = "样本";
+  chat.renderAnchors();
+  assert.deepEqual(list.children.map(item => item.dataset.anchor), ["u2"]);
+  assert.equal(chat.anchorFavorites.ids.size, 0);
+  edit();
+  assert.equal(field.value, notes.u2);
+  field.value = "新草稿";
+  fail = true;
+  chat.updateNoteAction();
+  await chat.saveAnchorNote();
+  assert.equal(field.value, "新草稿");
+  assert.equal(field.readOnly, false);
+  assert.equal(elements.get("anchor-note-save").disabled, false);
+  assert.equal(elements.get("anchor-favorite-error").hidden, false);
+  fail = false;
+  field.value = "";
+  chat.updateNoteAction();
+  await chat.saveAnchorNote();
+  assert.equal(list.children[0].className, "list-message");
+  assert.equal(chat.anchorFavorites.notes.size, 0);
+});
+
+test("a new saved reply is available while the last turn stays expanded", async () => {
+  const {chat, page} = fixture();
+  await chat.toggleAnchorOutput(chat.inputAnchors()[1]);
+  assert.equal(chat.anchorOutputs.get("u2").messages.length, 1);
+  page.messages.push({id: "a4", role: "assistant", text: "最后更新", time: 7});
+  page.end = page.total = 7;
+  chat.renderAnchors();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(chat.anchorOutputs.get("u2").messages.at(-1).id, "a4");
 });

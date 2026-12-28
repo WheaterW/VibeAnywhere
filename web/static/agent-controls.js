@@ -85,17 +85,55 @@ function agyPicker(rows) {
     selected:options.findIndex(o => o.selected), key:JSON.stringify(["agy", names])};
 }
 
+const agentPromptRisk = /(?:approv|permission|allow |proceed|trust |run this|confirm action|would you like|do you want)/i;
+
+// On a short terminal Claude's title scrolls out and the scope hint wraps.
+// Never fall back to Enter (changes the default) on a partial session hint.
+function claudeModelRows(rows) {
+  const start = rows.findLastIndex(row => /^(?:[❯›>]\s*)?1[.)]\s+Default\b/i.test(row));
+  const footer = rows.findLastIndex(row => /^Enter to set\b/i.test(row));
+  if (footer < 0 || footer < rows.length - 5) return rows;
+  const hint = rows.slice(footer).join(" ").replace(/\s+/g, " ");
+  if (!/^Enter to set as default\b/i.test(hint)) return rows;
+  if (!/^Enter to set as default\s*[·•](?:\s*s to use this session only\s*[·•])?\s*Esc to cancel$/i.test(hint)) return null;
+  const heading = rows.findLastIndex(row => /^(?:select|choose|switch) (?:a )?model\b/i.test(row));
+  if (heading < 0 && (start < 0 || start >= footer ||
+      !rows.slice(start,footer).some(row => /\beffort\b.*to adjust|\bCustom (?:Opus|Sonnet|Haiku)\b/i.test(row)))) return null;
+  if (heading < 0 && rows.slice(0,start).some(row => agentPromptRisk.test(row))) return null;
+  return ["Select model", ...rows.slice(heading >= 0 ? heading + 1 : start, footer), hint];
+}
+
 function agentMenu(lines, kind) {
   if (kind === "claude" || kind === "agy") {
     const gauge = effortGauge(lines);
     if (gauge) return gauge;
   }
-  const rows = lines.slice(-50).map(line => line.trim().replace(/^[│┃]\s*|\s*[│┃]$/g, ""));
+  let rows = lines.slice(-50).map(line => line.trim().replace(/^[│┃]\s*|\s*[│┃]$/g, ""));
   while (rows.length && !rows.at(-1)) rows.pop();
+  if (kind === "claude") {
+    const question = claudeConfirmation(lines);
+    if (question) {
+      const switchTarget = /^Yes, switch to (.{1,150})$/i.exec(question.options[0].label)?.[1];
+      if (!/^Switch model\?$/i.test(question.title) || !switchTarget ||
+          !/^No, go back$/i.test(question.options[1].label) || agentPromptRisk.test(question.body)) return null;
+      return {...question, type:"model", switchTarget};
+    }
+    rows = claudeModelRows(rows);
+    if (!rows) return null;
+  }
   if (kind === "agy" && rows.some(row => /^switch model$/i.test(row))) return agyPicker(rows);
   const title = /^(?:(?:select|choose|switch|change|set|pick)\s+(?:(?:a|your|the)\s+)?(?:(?:more|advanced|additional)\s+)?|more\s+)(models?|(?:reasoning\s+)?efforts?|(?:reasoning|thinking)(?: levels?| options?)?|fast mode)\b/i;
   const compact = /^(?:advanced reasoning|reasoning (?:level|effort)|(?:more )?models?)(?: for .+)?$/i;
   const heading = rows.findLast(row => title.test(row) || (kind === "codex" && compact.test(row)));
+  // In short terminals the Codex title can be above the viewport. Require
+  // the complete numbered GPT list, a current badge and the exact footer.
+  if (!heading && kind === "codex" && /^enter select [·•] esc back$/i.test(rows.at(-1))) {
+    const items = rows.slice(0, -1).filter(row => row && !/^[↑↓]$/.test(row));
+    if (items.every(row => /^[›»]?\s*\d{1,2}\. GPT-[\w.-]+\b/i.test(row)) &&
+        items.filter(row => /\(current\)/i.test(row)).length === 1) {
+      return agentMenu(["Models", ...items, rows.at(-1)], kind);
+    }
+  }
   if (!heading) return null;
   const category = (title.exec(heading)?.[1] || heading.replace(/^more /i,"")).toLowerCase();
   const advanced = /^advanced reasoning\b/i.test(heading);
@@ -105,7 +143,7 @@ function agentMenu(lines, kind) {
   if (!/\besc(?:ape)?\b.*(?:back|cancel|close|exit)\b/i.test(footer) ||
       !/\b(?:enter|return)\b/i.test(body.slice(-3).join(" ")) || /interrupt|submit answer/i.test(footer)) return null;
   const part = body.slice(0, -1);
-  if (/(?:approv|permission|allow |proceed|trust |run this|confirm action|would you like|do you want)/i.test(part.join(" "))) return null;
+  if (agentPromptRisk.test(part.join(" "))) return null;
   const options = [];
   const unnumbered = kind === "agy" && type === "model" && /↑.*↓/u.test(footer) &&
     !part.some(row => /^[›»❯>→▸▶]?\s*\d+[.)]\s+/.test(row));
@@ -118,25 +156,42 @@ function agentMenu(lines, kind) {
     const number = unnumbered ? options.length + 1 : Number(m[2]);
     const label = m.at(-1);
     if (options.length && number !== options.at(-1).number + 1) return null;
-    const name = label.split(/\s{2,}/)[0].replace(/\s*\((?:current|default|recommended)\)/gi, "").replace(/\s*[✔✓]$/u, "").trim();
+    const model = kind === "claude" && type === "model";
+    const optionText = model ? label.replace(/\s+Custom (?:Opus|Sonnet|Haiku)\b.*$/i, "") : label;
+    const checked = model && /[✔✓✅]\uFE0F?(?:\s|$)/u.test(optionText);
+    const name = optionText.split(/\s{2,}/)[0].replace(/\s*\((?:current|default|recommended)\)/gi, "").replace(/\s*[✔✓✅]\uFE0F?$/u, "").trim();
     const more = /^more\s+(?:reasoning|thinking|effort|models?|levels?|options?)\b/i.test(name) ||
       /^(?:show |see )?more(?:\s*(?:…|\.{3}|[›→>]))?$/i.test(name);
     const back = /^(?:←\s*)?(?:go )?back(?: to (?:models?|reasoning levels?))?$/i.test(name);
-    options.push({label, name, more, back, number, selected: !!m[1]});
+    options.push({label, name, more, back, number, checked, selected: !!m[1]});
   }
   if (options.length < 2 || options.filter(o => o.selected).length !== 1) return null;
   // Status badges and the description column change while the TUI redraws.
   // Keep full labels for ambiguous rows so distinct choices never alias.
   const unique = new Set(options.map(o => o.name)).size === options.length;
+  const checked = options.filter(o => o.checked);
+  if (checked.length > 1) return null;
   const sessionOnly = kind === "claude" && type === "model" && /\bs to use this session only\b/i.test(footer);
-  return {heading, type, advanced, options, sessionOnly, selected: options.findIndex(o => o.selected),
+  return {heading, type, advanced, options, sessionOnly, current:checked[0], selected: options.findIndex(o => o.selected),
     key: JSON.stringify([heading, sessionOnly, options.map(o => [o.number, unique ? o.name : o.label])])};
 }
 
 function agentChild(parent, menu) {
   if (!parent || parent.key === menu.key) return false;
+  if (menu.switchTarget) return parent.type === "model" && !parent.switchTarget &&
+    parent.options[parent.selected].name === menu.switchTarget;
   return parent.options[parent.selected].more ? menu.type === parent.type :
     parent.type === "model" && menu.type === "effort";
+}
+
+// A confirmed effort may return to the model list before the composer.
+// Match the same parent and its current badge even if the panel already closed.
+function codexAppliedParent(ctx, menu) {
+  if (ctx.session.kind !== "codex" || ctx.phase !== "confirm" || ctx.stalled ||
+      ctx.menu?.type !== "effort" || menu.type !== "model" || menu.key !== ctx.parents?.at(-1)) return false;
+  const chosen = ctx.menu.options[ctx.menu.selected];
+  const row = menu.options[menu.selected];
+  return !chosen.more && !chosen.back && row.name === ctx.effortModel && /\(current\)/i.test(row.label);
 }
 
 function matchesEffort(menu, footer, parentModel) {
@@ -217,6 +272,7 @@ function agyQuotaPage(lines) {
   const footer = body.slice(counter >= 0 ? counter+1 : -3).join(" ");
   if (/approv|permission|interrupt|allow |trust |would you|do you|enter to (?:select|submit)/i.test(footer)) return null;
   const paging = counter >= 0 && /↑\s*\/\s*↓\s+Scroll.*\bpgup\/pgdown\s+Page\b/i.test(footer);
+  if (counter >= 0 && !paging) return null;
   const [first,last,total] = paging ? body[counter].match(/\d+/g).map(Number) : [];
   if (paging && !(first > 0 && last >= first && total >= last && total <= 500)) return null;
   if (title < 0 && !(paging && first > 1) || title > 0 && body.slice(0,title).some(s => s.trim())) return null;
@@ -236,7 +292,7 @@ function fastUnavailable(lines) {
   const tail = lines.filter(s => s.trim()).slice(-10).map(s => s.trim());
   const start = tail.findLastIndex(s => /^↯?\s*Fast mode(?: \(research preview\))?$/i.test(s));
   return start >= 0 && /^esc to (?:cancel|close)$/i.test(tail.at(-1)) &&
-    tail.slice(start).some(s => /^fast mode is (?:currently )?unavailable\.?$/i.test(s)) &&
+    /\bfast mode is (?:currently )?unavailable\b/i.test(tail.slice(start + 1, -1).join(" ")) &&
     !/enter to|allow |approv|interrupt|trust |do you|would you/i.test(tail.slice(start).join(" "));
 }
 
@@ -282,7 +338,7 @@ const AgentControls = {
     model.title = name + " · " + uiText("模型 / 思考强度");
     if (chat && !view.sideChat) model.disabled = false;
     if (chat) $("shortcut-usage").disabled = false;
-    const fast = view.agentFast ?? /\bfast\b/i.test(view.agentModel || "");
+    const fast = view.agentFast ?? (session.kind === "codex" && /\bfast\b/i.test(view.agentModel || ""));
     $("shortcut-fast").classList.toggle("enabled", fast);
     $("shortcut-fast").setAttribute("aria-pressed", String(fast));
     $("agent-running").hidden = !chat || !view.agentBusy || !!view.submission || !!view.terminalAttention;
@@ -293,12 +349,29 @@ const AgentControls = {
     if (!footer.classList.contains("compact-agent")) return;
     const show = Boolean(Conversation.anchored);
     $("previous-anchor").hidden = $("next-anchor").hidden = !show;
-    const page = Conversation.page;
-    $("latest-messages").hidden = !page || (page.end === page.total && Conversation.nearBottom());
   },
   info(view) {
     const info = view.agentInfo;
     return info?.id === state.current?.id && info?.kind === state.current?.kind ? info : null;
+  },
+  async queryUsage(ctx) {
+    if (!this.valid(ctx) || ctx.loading || ctx.waitingUsage || ctx.command || ctx.quota) return;
+    const kind = ctx.session.kind;
+    const command = usageCommands.get(kind);
+    if (!command) return;
+    ctx.refreshNote = ctx.error = "";
+    // Check the writer RPC or account CLI first, even while a task runs.
+    // Claude's history only has model metadata, so go straight to /usage.
+    if (kind === "agy" || (kind === "codex" && ctx.id)) {
+      const result = await this.load(ctx,true);
+      if (result !== "unverified" || !this.valid(ctx) || ctx.command || ctx.quota) return;
+    } else {
+      const old = this.info(ctx.view);
+      if (old?.live) ctx.view.agentInfo = {...old,live:false};
+    }
+    ctx.waitingUsage = true;
+    this.render(ctx);
+    this.start(ctx, command, {automatic:true});
   },
   async load(ctx, refresh) {
     if (!this.valid(ctx) || ctx.loading) return;
@@ -335,8 +408,9 @@ const AgentControls = {
       await Promise.all(live ? [read(false), read(true)] : [read(kind === "agy")]);
       if (!this.valid(ctx) || ctx.command || ctx.quota) return;
       if (expired) ctx.error = uiText("连接授权已过期，请在 App 中重新连接。");
-      else if (!received) ctx.error = signal.aborted ? uiText("读取超时，请刷新或向 CLI 查询。") : uiText("读取失败，请重试。");
-      else if ((live || kind === "agy") && !verified && !this.info(ctx.view)?.windows?.length) ctx.refreshNote = uiText("当前会话未提供额度，可向 CLI 查询。");
+      else if (!received) ctx.error = signal.aborted ? uiText("读取超时，请刷新重试。") : uiText("读取失败，请重试。");
+      else if ((live || kind === "agy") && !verified && !this.info(ctx.view)?.windows?.length) ctx.refreshNote = uiText("未获取到实时额度，请稍后刷新。");
+      if (!expired) return verified ? "live" : "unverified";
     }
     finally {
       clearTimeout(timeout);
@@ -344,22 +418,34 @@ const AgentControls = {
       if (this.valid(ctx)) { this.toolbar(); this.render(ctx); }
     }
   },
+  resumeCodexPicker() {
+    if (state.current?.kind !== "codex" || activeView.terminalWrites || Approval.current ||
+        activeView.terminalTitleAttention || this.exiting || this.current) return false;
+    const menu = agentMenu(terminalScreen(), "codex");
+    if (!menu || menu.type === "fast") return false;
+    this.open("model");
+    return true;
+  },
   open(tab) {
     if (this.current?.trigger === tab) return this.close(true);
     if (this.current) this.close(true);
     if (!state.current?.attached || !activeView || this.exiting) return;
     const ctx = this.current = {session: state.current, host: state.current.host, view: activeView,
       token: state.current.token, id: state.current.id, socket: activeView.socket, trigger: tab,
-      tab: ["fast", "effort"].includes(tab) ? "model" : tab};
+      tab: tab === "effort" ? "model" : tab};
     const dialog = $("agent-dialog");
     const anchor = $(tab === "more" ? "agent-more" : "shortcut-" + tab);
     $("agent-body").replaceChildren();
     showActionPanel(dialog, anchor, () => this.close(true));
-    if (ctx.session.kind === "agy" && tab === "usage" && !ctx.view.terminalWrites && this.readQuota(ctx,terminalScreen())) return;
-    const existing = (tab === "model" || tab === "effort") && ["codex","agy"].includes(ctx.session.kind) &&
+    if (tab === "usage") {
+      if (ctx.session.kind === "agy" && !ctx.view.terminalWrites && this.readQuota(ctx,terminalScreen())) return;
+      void this.queryUsage(ctx);
+      return;
+    }
+    const existing = (tab === "model" || tab === "effort" || tab === "fast") &&
       this.canControl(ctx) && agentMenu(terminalScreen(), ctx.session.kind);
-    if (existing && existing.type !== "fast") {
-      ctx.command = existing.type === "effort" && ctx.session.kind === "agy" ? "effort" : "model";
+    if (existing && (existing.type === "fast") === (tab === "fast")) {
+      ctx.command = existing.type === "effort" && ctx.session.kind === "codex" ? "model" : existing.type;
       ctx.view.agentLock = true;
       this.showMenu(ctx, existing);
     } else if (ctx.session.kind === "agy" && tab === "model") {
@@ -368,7 +454,7 @@ const AgentControls = {
       this.start(ctx, tab);
     } else {
       this.render(ctx);
-      if (tab !== "more") void this.load(ctx, tab === "usage");
+      if (tab !== "more") void this.load(ctx, false);
     }
   },
   close(cancel = false) {
@@ -415,6 +501,9 @@ const AgentControls = {
     const usage = ctx.command === "usage" || ctx.command === "status";
     if (usage && /\besc to interrupt\b/i.test(lines.filter(Boolean).slice(-4).join(" "))) return this.finishExit();
     const phase = ctx.stalled || ctx.phase;
+    // A footerless confirmation never advertises Escape. Closing the panel
+    // must leave that decision to the user.
+    if (menu?.switchTarget) return this.finishExit();
     if (menu && !usage && phase !== "echo" && this.accepts(ctx, menu)) {
       if (phase === "confirm" && menu.key === ctx.previous && !ctx.dismissed.size) return true;
       if (ctx.dismissed.has(menu.key)) return true;
@@ -423,7 +512,7 @@ const AgentControls = {
       const parents = ctx.parents ??= [];
       const same = menu.key === original?.key && (menu.selected === original.selected ||
         (phase === "moving" && menu.selected === ctx.next));
-      if (ctx.dismissed.size) {
+      if (ctx.dismissed.size || codexAppliedParent(ctx, menu)) {
         if (menu.key !== parents.at(-1)) return this.finishExit();
         parents.pop();
       } else if (child) parents.push(ctx.previous);
@@ -472,13 +561,19 @@ const AgentControls = {
     return ctx.socket?.readyState === WebSocket.OPEN && !ctx.view.firstFrameTimer &&
       !(ctx.id && ctx.view.observedCodexId && ctx.view.observedCodexId !== ctx.id) &&
       !ctx.view.nativeLocked && !ctx.view.submission && !ctx.view.slashInFlight &&
-      !ctx.view.codexUpdate && !ctx.view.codexSide && !ctx.view.sideChat && !Approval.controlsOpen;
+      !ctx.view.codexUpdate && !ctx.view.codexSide && !ctx.view.sideChat && !Approval.edit;
   },
-  readQuota(ctx, lines) {
+  readQuota(ctx, lines, autoPage = ctx.command === "usage") {
     const page = agyQuotaPage(lines);
     if (!page) return false;
     const previous = ctx.quota;
     if (!previous && page.first > 1) return false;
+    // A pending PageDown may repaint the old range many times. Wait for
+    // contiguous forward progress before accepting another automatic step.
+    if (previous?.auto && previous.total) {
+      if (previous.total !== page.total || page.first > previous.last + 1) return false;
+      if (page.last < previous.last || (page.last === previous.last && previous.pending)) return true;
+    }
     if (previous && previous.total !== page.total && page.first !== 1) return false;
     if (previous && previous.first === page.first && previous.last === page.last &&
         previous.content.join("\n") === page.content.join("\n") && previous.canClose === page.canClose) return true;
@@ -491,39 +586,49 @@ const AgentControls = {
     if (!windows.length && !page.first) return false;
     ctx.abort?.abort();
     clearTimeout(ctx.timer);
-    ctx.quota = {...page, history};
+    const auto = previous?.auto ?? autoPage;
+    ctx.quota = {...page, history, auto};
     ctx.phase = "result";
     ctx.error = ctx.refreshNote = "";
     ctx.stalled = null;
     ctx.usageOverlay = page.canClose;
     ctx.view.agentInfo = {id:ctx.id, kind:"agy", windows, updated:Date.now(), live:true};
+    if (auto && page.last < page.total) {
+      const current = ctx.quota;
+      ctx.timer = setTimeout(() => this.nextQuota(ctx, current), 120);
+    }
     this.render(ctx);
     return true;
   },
   nextQuota(ctx, page) {
-    if (!this.canControl(ctx) || ctx.quota !== page || page.pending || !(page.last < page.total)) return;
+    if (!this.valid(ctx) || ctx.quota !== page || page.pending || !(page.last < page.total)) return;
+    const stop = () => {
+      if (!this.valid(ctx) || ctx.quota !== page) return;
+      page.pending = page.auto = false;
+      ctx.error = uiText("未检测到翻页，请在终端核对。");
+      this.render(ctx);
+    };
+    clearTimeout(ctx.timer);
+    if (!this.canControl(ctx)) return stop();
     const lines = terminalScreen();
     const live = agyQuotaPage(lines);
     if (live?.first !== page.first || live.last !== page.last || live.total !== page.total ||
-        live.content.join("\n") !== page.content.join("\n") || readTerminalApproval(lines,"agy",ctx.view.terminal)) return;
-    if (!inputBytes("\x1b[6~")) return;
-    page.pending = true;
+        live.content.join("\n") !== page.content.join("\n") || readTerminalApproval(lines,"agy",ctx.view.terminal)) return stop();
+    if (!inputBytes("\x1b[6~")) return stop();
+    page.pending = page.auto = true;
+    ctx.error = "";
+    ctx.timer = setTimeout(stop, 3000);
     this.render(ctx);
-    ctx.timer = setTimeout(() => {
-      if (!this.valid(ctx) || ctx.quota !== page) return;
-      page.pending = false;
-      ctx.error = uiText("未检测到翻页，请在终端核对。");
-      this.render(ctx);
-    }, 3000);
   },
-  start(ctx, command, retries = 12) {
-    if (!this.valid(ctx) || ctx.command) return;
+  start(ctx, command, {retries = 12, automatic = false} = {}) {
+    if (!this.valid(ctx) || ctx.command || ctx.quota) return;
     // Let xterm finish an outstanding write before inspecting its cursor.
     if (ctx.view.terminalWrites && retries > 0) {
       clearTimeout(ctx.timer);
-      ctx.timer = setTimeout(() => this.start(ctx, command, retries - 1), 40);
+      ctx.timer = setTimeout(() => this.start(ctx, command, {retries:retries - 1, automatic}), 40);
       return;
     }
+    if (automatic) ctx.waitingUsage = false;
     if (ctx.session.kind === "agy" && command === "model" && this.canControl(ctx)) {
       const existing = agentMenu(terminalScreen(),"agy");
       if (existing?.combined) {
@@ -532,17 +637,27 @@ const AgentControls = {
         return this.showMenu(ctx,existing);
       }
     }
-    if (ctx.session.kind === "agy" && command === "usage" && this.readQuota(ctx,terminalScreen())) return;
-    const canRun = ctx.session.kind === "codex" && ["model", "fast", "status"].includes(command);
-    ctx.duringTurn = this.streaming() || this.busy(terminalScreen());
+    if (ctx.session.kind === "agy" && command === "usage" && !ctx.view.terminalWrites &&
+        this.readQuota(ctx,terminalScreen(),!automatic)) return;
+    const lines = terminalScreen();
+    const canRun = !automatic && ctx.session.kind === "codex" && ["model", "fast", "status"].includes(command);
+    ctx.refreshNote = "";
+    ctx.duringTurn = this.streaming() || this.busy(lines);
     if (!this.canControl(ctx) || !emptyNativePrompt() || Approval.current || ctx.view.terminalTitleAttention ||
-        (ctx.duringTurn && !canRun) || waitingForAgy()) {
+        (ctx.duringTurn && !canRun) || waitingForAgy() ||
+        (automatic && ($("message")?.value || ctx.view.agentBusy || ctx.view.agentLock ||
+          usageOverlay(lines) || terminalPromptNeedsAttention(lines.slice(-12)) ||
+          readTerminalApproval(lines, ctx.session.kind, ctx.view.terminal)))) {
+      if (automatic) {
+        ctx.refreshNote = uiText("会话忙或有待处理的输入，已跳过自动查询。");
+        return this.render(ctx);
+      }
       ctx.error = canRun ? uiText("请先处理终端提示或未提交的输入。") : uiText("请等当前任务结束，并确认终端输入框为空。");
       return this.render(ctx);
     }
     ctx.abort?.abort();
     ctx.command = command;
-    ctx.before = terminalScreen().join("\n");
+    ctx.before = lines.join("\n");
     ctx.error = "";
     ctx.view.agentLock = true;
     ctx.phase = "echo";
@@ -594,6 +709,10 @@ const AgentControls = {
     ctx.apply = false;
     ctx.target = null;
     if (menu.type === "model") ctx.effortModel = null;
+    if (menu.current && menu.current.name !== ctx.view.agentModel) {
+      ctx.view.agentModel = menu.current.name;
+      this.toolbar();
+    }
     if (menu.type === "effort") ctx.effortModel = menu.heading.split(/ for /i)[1] || ctx.effortModel ||
       ctx.view.agentModel?.replace(/\s+(?:minimal|low|medium|extra high|high|xhigh|max|ultra|default)(?: fast)?$/i, "");
     ctx.menu = menu;
@@ -811,7 +930,7 @@ const AgentControls = {
       if (menu && ctx.menu.key === menu.key) {
         clearTimeout(ctx.timer);
         ctx.timer = null;
-        if (menu.selected !== ctx.menu.selected || JSON.stringify(menu.effort) !== JSON.stringify(ctx.menu.effort)) this.showMenu(ctx, menu);
+        if (menu.selected !== ctx.menu.selected || menu.current?.name !== ctx.menu.current?.name || JSON.stringify(menu.effort) !== JSON.stringify(ctx.menu.effort)) this.showMenu(ctx, menu);
         else if (ctx.pendingClick) {
           const run = ctx.pendingClick;
           clearTimeout(ctx.clickTimer);
@@ -830,18 +949,32 @@ const AgentControls = {
     } else if (menu) {
       const parents = ctx.parents ??= [];
       if ((phase === "back" || phase === "confirm") && menu.key === parents.at(-1)) {
+        const applied = codexAppliedParent(ctx, menu);
         parents.pop();
         this.showMenu(ctx, menu);
+        if (applied) this.close(true);
       } else if (phase === "confirm" && agentChild(ctx.menu, menu)) {
         parents.push(ctx.previous);
         this.showMenu(ctx, menu);
       } else if (phase === "response") this.showMenu(ctx, menu);
+      else if (menu.switchTarget && menu.key !== ctx.menu?.key) {
+        // A different target belongs to a separate prompt. Let the generic
+        // confirmation controls display its actual choices without replay.
+        this.close();
+        return false;
+      }
     } else if ((phase === "confirm" || (phase === "response" && ctx.command === "fast")) && lines.join("\n") !== ctx.before) {
-      const response = ctx.command === "fast" ?
+      const declined = ctx.menu?.switchTarget && ctx.menu.selected === 1;
+      const response = declined ? /^(?:[•●⎿]\s*)?kept model as .{1,220}$/i :
+        ctx.command === "fast" ?
         /^(?:[•●⎿]\s*)?(?:fast mode(?: is(?: now)?)?|service tier set to) .{1,100}$/i :
         /^(?:[•●⎿]\s*)?(?:set (?:model|effort(?: level)?) to|(?:model|effort) changed to|switched model to|reasoning effort set to) .{1,220}$/i;
-      const feedback = lines.slice(-14).map(s => s.trim()).findLast(s => response.test(s) && !ctx.before.includes(s) &&
+      const recent = lines.slice(-14).map(s => s.trim());
+      // The last /model can repeat a previous "Kept model as ..." receipt.
+      const feedback = recent.slice(declined ? recent.findLastIndex(s => /^❯\s*\/model$/u.test(s))+1 : 0)
+        .findLast(s => response.test(s) && (declined || !ctx.before.includes(s)) &&
         !/unavailable|not available|research preview/i.test(s));
+      if (declined && !feedback) return false;
       if (ctx.command === "fast" && feedback) {
         if (/\b(?:priority|on|enabled)\b/i.test(feedback)) view.agentFast = true;
         else if (/\b(?:default|standard|off|disabled)\b/i.test(feedback)) view.agentFast = false;
@@ -905,11 +1038,15 @@ const AgentControls = {
       if (source.hidden || source.disabled) return;
       action(source.textContent.trim(), () => { this.close(); source.click(); });
     };
-    $("agent-heading").textContent = ctx.tab === "model" ? uiText("模型 / 思考强度") :
+    $("agent-heading").textContent = ctx.tab === "fast" ? uiText("快速模式") :
+      ctx.tab === "model" ? uiText("模型 / 思考强度") :
       ctx.tab === "usage" ? uiText("额度与上下文") : uiText("更多操作");
-    if (ctx.tab === "usage") note(kindName[kind] + " · " + hostLabel(ctx.host));
+    if (ctx.tab === "usage") {
+      const fresh = info?.live && info.windows?.length && !ctx.error && (!ctx.command || ctx.phase === "result") &&
+        !(ctx.quota && ctx.quota.last < ctx.quota.total);
+      note(kindName[kind] + " · " + hostLabel(ctx.host) + (fresh ? " · " + uiText("实时额度") : ""));
+    }
     if (ctx.tab === "more") {
-      if (kind !== "shell") action(uiText("操作当前提示"), () => { this.close(); Approval.toggleControls(true); });
       for (const id of ["shortcut-agy-fork","fork-current"]) shortcut(id);
       if (this.canInterrupt(ctx)) {
         action(uiText("中断当前任务（Ctrl+C）"), () => {
@@ -918,12 +1055,21 @@ const AgentControls = {
           interruptSession();
         }, "quiet agent-interrupt");
       }
-    } else if (ctx.tab === "model") {
-      if (!ctx.command) {
+    } else if (ctx.tab === "model" || ctx.tab === "fast") {
+      if (!ctx.command && ctx.tab === "model") {
         if (ctx.view.agentModel) nodes.push(element("strong", "", ctx.view.agentModel));
         action(uiText("选择模型"), () => this.start(ctx, "model"), "primary");
-        if (kind !== "agy") action(uiText("切换 Fast 模式"), () => this.start(ctx, "fast"));
         if (kind !== "codex") action(uiText("思考强度"), () => this.start(ctx, "effort"));
+      } else if (ctx.phase === "menu" && ctx.menu.switchTarget) {
+        const menu = ctx.menu;
+        $("agent-heading").textContent = uiText("切换模型？");
+        nodes.push(element("strong", "", menu.switchTarget));
+        const warning = "Your next response will be slower and use more tokens This conversation is cached for the current model. Switching to " +
+          menu.switchTarget + " means the full history gets re-read on your next message.";
+        if (menu.body) note(menu.body === warning ?
+          uiText("切换后，下一条消息将重新读取全部对话历史，回复会更慢，也会消耗更多 token。") : menu.body);
+        action(uiText("确认切换"), () => this.applyChoice(ctx,menu,0), "primary");
+        action(uiText("返回"), () => this.applyChoice(ctx,menu,1));
       } else if (ctx.phase === "menu") {
         const menu = ctx.menu;
         if (menu.sessionOnly) note(uiText("模型选择仅对当前会话生效。"));
@@ -986,7 +1132,7 @@ const AgentControls = {
             const row = button(menu.advanced ? option.label.replace(/\s{2,}/g, " · ") : option.name,
               "agent-option quiet", () => this.applyChoice(ctx, menu, i));
             row.title = option.label;
-            row.setAttribute("aria-pressed", option.selected);
+            row.setAttribute("aria-pressed", menu.current ? option === menu.current : option.selected);
             nodes.push(row);
           }
         });
@@ -1008,21 +1154,33 @@ const AgentControls = {
           else if (w.resetText) note(w.resetText);
         }
         if (kind !== "codex" && info.updated) note(uiText("数据时间 {0}", new Date(info.updated).toLocaleString()));
-        if (!info.live) note(ctx.loading && !ctx.command ? uiText("正在刷新实时额度，当前显示上次记录。") :
+        if (!info.live) note(ctx.loading || ["echo","response"].includes(ctx.phase) ? uiText("正在刷新实时额度，当前显示上次记录。") :
           uiText("来自最近一次会话记录，实际余量可能已变化。"));
-      } else if (!ctx.loading && !ctx.error && !ctx.cost && !ctx.quota) note(ctx.refreshNote || uiText("暂无可用的账号额度数据。"));
+      } else if (!ctx.loading && !ctx.command && !ctx.error && !ctx.cost && !ctx.quota && !ctx.refreshNote) note(uiText("暂无可用的账号额度数据。"));
+      if (ctx.refreshNote && !ctx.command && !ctx.quota) note(ctx.refreshNote);
       if (ctx.quota) {
         const page = ctx.quota;
         if (page.last < page.total) {
-          if (page.pending) note(uiText("正在读取下一页…"));
+          if (page.auto) note(uiText("正在读取额度（{0}/{1} 行）…", page.last, page.total));
           else action(uiText("读取下一页（{0}/{1} 行）", page.last, page.total), () => this.nextQuota(ctx,page));
         }
         if (!ctx.error && (!page.canClose || !info?.windows?.length)) action(uiText("在终端操作"), () => { this.close(); displayMode("terminal"); }, "quiet");
       }
       if (info?.context) note(uiText("上次上下文用量 {0} / {1} tokens", info.context.tokens, info.context.size));
-      if (!ctx.command && !ctx.quota) {
-        if (!ctx.loading && (ctx.id || kind === "agy")) action(uiText("刷新"), () => this.load(ctx, true));
-        action(uiText("向 CLI 查询 /{0}", usageCommands.get(kind)), () => this.start(ctx, usageCommands.get(kind)));
+      // A native overlay owns the terminal until dismissed. Never replay its command.
+      const pending = ctx.loading || ctx.waitingUsage || ["echo","response"].includes(ctx.phase);
+      const completed = ctx.phase === "result" && !ctx.usageOverlay;
+      if (!ctx.quota && (!ctx.command || completed || pending)) {
+        const refresh = button(pending ? uiText("刷新中…") : uiText("刷新"), "secondary", () => {
+          if (pending || !this.valid(ctx)) return;
+          if (ctx.phase === "result" && !ctx.usageOverlay) {
+            ctx.command = ctx.phase = null;
+            ctx.view.agentLock = false;
+          }
+          void this.queryUsage(ctx);
+        });
+        refresh.disabled = Boolean(pending);
+        nodes.push(refresh);
       }
     }
     if (!ctx.error && !ctx.quota && ((ctx.loading && !ctx.command && !info?.windows?.length) ||

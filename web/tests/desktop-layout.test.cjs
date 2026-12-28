@@ -44,11 +44,13 @@ test("a vertical wheel moves overflowing actions and leaves zoom and trackpad ge
 });
 
 function fixture() {
-  const commits = [], restored = [], styles = {};
+  const commits = [], guides = new Set(), frames = new Map();
+  let serial = 0;
   function element() {
     return {
-      classList: {add() {}, remove() {}}, style: {setProperty(k, v) { styles[k] = v; }},
-      getBoundingClientRect: () => ({top: 0}), setPointerCapture() {}, hasPointerCapture: () => false,
+      classList: {add() {}, remove() {}}, style: {setProperty(k, v) { this[k] = v; }},
+      getBoundingClientRect: () => ({top: 0, left: 0, right: 640, height: 600}),
+      append(node) { guides.add(node); }, remove() { guides.delete(this); }, setPointerCapture() {}, hasPointerCapture: () => false,
       addEventListener(type, fn) { this[type] = fn; },
     };
   }
@@ -60,33 +62,77 @@ function fixture() {
   $("sidebar").offsetWidth = 320;
   $("session-scroll").scrollTop = 0;
   $("sidebar-project-controls").offsetHeight = 200;
+  $("file-sidebar").offsetWidth = 400;
+  const FileBrowser = {hideNameTooltip() {}, commitWidth(size) { commits.push(["files", size]); }};
   const context = {
-    $, window, mobileWorkspace: element(), document: {documentElement: element()},
+    $, window, FileBrowser, mobileWorkspace: element(), document: {createElement: element, documentElement: element()},
     ResizeObserver: class { observe() {} }, Conversation: {syncScroll() {}}, dimensions() {},
-    requestAnimationFrame(fn) { fn(); return 1; }, cancelAnimationFrame() {},
-    commitDisplaySize: (...args) => commits.push(args), applyDisplaySize: name => restored.push(name),
+    requestAnimationFrame(fn) { frames.set(++serial, fn); return serial; },
+    cancelAnimationFrame(id) { frames.delete(id); },
+    commitDisplaySize: (...args) => commits.push(args),
   };
   vm.runInNewContext(section("const widthRanges =", "const initialNativeDisplaySettings =") +
     section("function initWidthGrips(", "function commitDisplaySize(") + "initWidthGrips()", context);
   const event = clientX => ({clientX, clientY: 60, button: 0, isPrimary: true, pointerId: 4, preventDefault() {}});
-  return {$, window, event, commits, restored, styles};
+  const flush = () => {
+    assert.equal(frames.size, 1);
+    for (const fn of frames.values()) fn();
+    frames.clear();
+    return [...guides].map(line => line.style.transform);
+  };
+  return {$, window, event, commits, guides, frames, flush, FileBrowser, root: context.document.documentElement};
 }
 
-test("preview a sidebar drag locally, commit once on release and undo on Escape", () => {
-  const {$, window, event, commits, restored, styles} = fixture();
+test("sidebar preview only moves the guide, coalesces moves and cancels on Escape", () => {
+  const {$, window, event, commits, guides, flush, root} = fixture();
   const divider = $("sidebar-resizer");
   divider.pointerdown(event(320));
-  divider.pointermove(event(317));
-  assert.equal(styles["--sidebar-width"], "317px");
+  for (let i = 1; i <= 30; i++) divider.pointermove(event(320 - i));
+  assert.deepEqual(flush(), ["translate3d(-30px, 0, 0)"]);
+  assert.equal(root.style["--sidebar-width"], undefined);
   assert.deepEqual(commits, []);
   window.keydown({key: "Escape", preventDefault() {}, stopPropagation() {}});
   divider.pointerup(event(317));
-  assert.deepEqual(restored, ["sidebar-width"]);
+  assert.equal(guides.size, 0);
   assert.deepEqual(commits, []);
   divider.pointerdown(event(320));
   divider.pointerup(event(1100));
   divider.lostpointercapture(event(1100));
   assert.deepEqual(commits, [["sidebar-width", 816]]);
+});
+
+test("chat previews both edges without touching the history, then uses the release position", () => {
+  const {$, event, commits, frames, guides, flush, root} = fixture();
+  const left = $("chat-resizer-left");
+  left.pointerdown(event(500));
+  left.pointermove(event(533));
+  assert.deepEqual(flush().sort(), ["translate3d(-33px, 0, 0)", "translate3d(33px, 0, 0)"]);
+  assert.equal(root.style["--chat-width"], undefined);
+  left.pointermove(event(540));
+  left.pointerup(event(550));
+  assert.equal(frames.size + guides.size, 0);
+  assert.deepEqual(commits, [["chat-width", 540]]);
+});
+
+test("file sidebar stages width until release and discards interrupted drags", () => {
+  const {$, window, event, commits, frames, guides, flush, FileBrowser} = fixture();
+  const grip = $("file-sidebar-resizer");
+  for (const cancel of [window.blur, window.resize, () => FileBrowser.cancelResize(),
+    () => grip.pointercancel(event(420)), () => grip.lostpointercapture(event(420))]) {
+    grip.pointerdown(event(400));
+    grip.pointermove(event(420));
+    cancel();
+    assert.equal(frames.size + guides.size, 0);
+    assert.equal(FileBrowser.cancelResize, null);
+  }
+  grip.pointerdown(event(400));
+  grip.pointermove(event(480));
+  assert.deepEqual(flush(), ["translate3d(80px, 0, 0)"]);
+  assert.equal($("workspace").style["--file-sidebar-width"], undefined);
+  assert.deepEqual(commits, []);
+  grip.pointerup(event(900));
+  grip.keydown({key: "ArrowLeft", preventDefault() {}});
+  assert.deepEqual(commits, [["files", 816], ["files", 376]]);
 });
 
 test("both chat edges move symmetrically and respect the available space", () => {
@@ -109,7 +155,7 @@ test("only an explicit Mac Focus action requests a full-screen transition", () =
     $, window, document: {querySelector: () => null}, focusLayout: false, displayClient: "mac",
     setFocusLayout(enabled) { context.focusLayout = enabled; calls.push(enabled); },
   };
-  vm.runInNewContext(section('$("focus-enter").addEventListener(', '$("close-terminal").addEventListener('), context);
+  vm.runInNewContext(section('$("focus-enter").addEventListener(', '$("reconnect").addEventListener('), context);
   window.workspaceToggleFocus();
   window.workspaceExitFocus();
   assert.deepEqual(calls, [true, "present", false]);
@@ -117,4 +163,30 @@ test("only an explicit Mac Focus action requests a full-screen transition", () =
   context.displayClient = "android";
   window.workspaceToggleFocus();
   assert.deepEqual(calls, [true]);
+});
+
+test("one sidebar toggle moves between the window titlebar and focused tab strip", () => {
+  for (const displayClient of ["mac", "windows"]) {
+    const button = {hidden: false}, classes = new Set(), calls = [];
+    const workspace = {hidden: false, classList: {contains: key => classes.has(key)}};
+    const context = {window: {}, displayClient, mobileWorkspace: {matches: false},
+      $: id => id === "workspace" ? workspace : button};
+    vm.runInNewContext(section("function syncNativeSidebar(", "function applyWorkspaceLayout("), context);
+    context.syncNativeSidebar();
+    assert.equal(button.hidden, false);
+    context.window.webkit = {messageHandlers: {workspaceSidebar: {postMessage: v => calls.push(v)}}};
+    context.syncNativeSidebar();
+    assert.equal(button.hidden, true);
+    classes.add("project-collapsed");
+    context.syncNativeSidebar();
+    classes.add("focus-layout");
+    context.syncNativeSidebar();
+    assert.equal(button.hidden, false);
+    classes.delete("focus-layout");
+    context.syncNativeSidebar();
+    assert.equal(button.hidden, true);
+    workspace.hidden = true;
+    context.syncNativeSidebar();
+    assert.deepEqual(calls, ["expanded", "collapsed", "hidden", "collapsed", "hidden"]);
+  }
 });

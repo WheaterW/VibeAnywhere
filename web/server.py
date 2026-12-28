@@ -41,6 +41,9 @@ CATALOG_DETAILS: dict = {}
 CATALOG_TASKS: dict = {}
 DETAIL_TASKS: dict = {}
 CATALOG_LOCKS: dict = {}
+GOAL_CHANNELS: dict = {}
+CATALOG_CHANNELS: dict = {}
+USAGE_CHANNELS: dict = {}
 DIRECTORY_CHANNELS: dict = {}
 HISTORY_CHANNELS: dict = {}
 HISTORY_PREVIEW_CHANNELS: dict = {}
@@ -240,7 +243,8 @@ class ReadChannel:
                 *worker_command(operation, {}),
                 stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.DEVNULL)
-            marker = {"directory": "BRIDGE-DIRECTORIES", "launch": "BRIDGE-LAUNCH",
+            marker = {"catalog": "BRIDGE-CATALOG", "usage": "BRIDGE-USAGE",
+                      "goal": "BRIDGE-GOAL", "directory": "BRIDGE-DIRECTORIES", "launch": "BRIDGE-LAUNCH",
                       "resume": "BRIDGE-RESUME"}.get(self.stream, "BRIDGE-HISTORY")
             await self.proc.stdout.readuntil(marker.encode() + b"\n")
         if args is None:
@@ -267,6 +271,8 @@ class ReadChannel:
                         if codex_full:
                             timeout = 240
                         elif self.starts_terminal or (args and args.get("file")):
+                            timeout = 30
+                        elif self.stream == "goal":
                             timeout = 30
                         elif self.history:
                             timeout = 20 if attempt else 8
@@ -314,6 +320,15 @@ async def work(host, operation, args):
             elif operation == "terminal-history":
                 args = {**args, "terminal_history": True}
             result = await channel.request(args)
+        elif operation in ("catalog", "capabilities"):
+            result = await reader(CATALOG_CHANNELS, host, "catalog").request({"operation": operation})
+        elif operation == "agent-info" and args.get("refresh") and args.get("kind") == "codex":
+            # Keep network-bound quota RPCs away from history, goals and launches.
+            result = await reader(USAGE_CHANNELS, host, "usage").request(
+                {"id": args["id"], "live_only": bool(args.get("live_only"))})
+        elif operation == "codex-goal" and args.get("action") == "get":
+            # Only reads can be retried. Keep slow CLI fallbacks off history streams.
+            result = await goal_channel(host).request({"id": args["id"]})
         elif operation == "agent-info" and not args.get("refresh"):
             # Reuse the session's history process, including its CLI home.
             # Never hold the streaming reader while waiting on a live RPC.
@@ -345,6 +360,22 @@ async def work(host, operation, args):
         raise web.HTTPGatewayTimeout(text=f"{host} 响应超时")
     except (OSError, ValueError) as exc:
         raise web.HTTPBadRequest(text=str(exc)[-1800:])
+
+
+def reader(channels, host, stream):
+    if host not in channels:
+        channels[host] = ReadChannel(host, stream)
+    return channels[host]
+
+
+def goal_channel(host):
+    return reader(GOAL_CHANNELS, host, "goal")
+
+
+def warm_codex_readers(host):
+    goal_channel(host).prewarm()
+    reader(USAGE_CHANNELS, host, "usage").prewarm()
+    reader(HISTORY_PREVIEW_CHANNELS, host, "history-preview").prewarm()
 
 
 def history_channel(host, args):
@@ -686,6 +717,17 @@ async def resolve_favorites(host, kind, sid, trail=()):
     return saved
 
 
+def valid_favorite_id(value):
+    return (isinstance(value, str) and 1 <= len(value) <= 260
+            and not re.search(r"[\x00-\x1f\x7f-\x9f\ud800-\udfff]", value))
+
+
+def update_star(ids, value, add):
+    if add:
+        return ids if value in ids else [*ids, value]
+    return [item for item in ids if item != value]
+
+
 async def input_favorites(req):
     host = get_host(req)
     args = req.query if req.method == "GET" else await parse_body(req)
@@ -697,19 +739,46 @@ async def input_favorites(req):
     saved = await resolve_favorites(host, kind, sid)
     key = title_key(host, kind, sid)
     ids = saved.get(key, [])
+    # Older clients and fork snapshots store just a list of input IDs.
+    # Keep per-session annotations separate so those clients can still edit it.
+    details_key = "annotations:" + key
+    details = saved.get(details_key, {})
+    outputs, notes = details.get("outputs", {}), details.get("notes", {})
     if req.method == "POST":
         action, anchor = args.get("action"), args.get("anchor")
-        if (action not in ("add", "remove") or not isinstance(anchor, str) or not 1 <= len(anchor) <= 260
-                or re.search(r"[\x00-\x1f\x7f-\x9f\ud800-\udfff]", anchor)):
+        if not valid_favorite_id(anchor):
             raise web.HTTPBadRequest(text="输入收藏标识无效")
-        if action == "add" and anchor not in ids:
-            ids = [*ids, anchor]
-        elif action == "remove" and anchor in ids:
-            ids = [item for item in ids if item != anchor]
-        # An empty selection is deliberate. Never reimport a removed star.
-        saved[key] = ids
+        if action in ("add", "remove"):
+            # An empty selection is deliberate. Never reimport a removed star.
+            ids = update_star(ids, anchor, action == "add")
+            saved[key] = ids
+        elif action in ("add-output", "remove-output"):
+            output = args.get("output")
+            if not valid_favorite_id(output) or output == anchor:
+                raise web.HTTPBadRequest(text="回复收藏标识无效")
+            stars = update_star(outputs.get(anchor, []), output, action == "add-output")
+            if stars:
+                outputs[anchor] = stars
+            else:
+                outputs.pop(anchor, None)
+        elif action == "note":
+            note = args.get("note")
+            if not isinstance(note, str) or len(note) > 2000 or re.search(r"[\x00\ud800-\udfff]", note):
+                raise web.HTTPBadRequest(text="批注内容无效")
+            if "previous" in args and args["previous"] != notes.get(anchor, ""):
+                raise web.HTTPConflict(text="批注已在其他设备修改，请复制草稿并重新打开我的输入。")
+            if note.strip():
+                notes[anchor] = note.strip()
+            else:
+                notes.pop(anchor, None)
+        else:
+            raise web.HTTPBadRequest(text="输入收藏操作无效")
+        if outputs or notes:
+            saved[details_key] = {"outputs": outputs, "notes": notes}
+        else:
+            saved.pop(details_key, None)
         write_state_json(INPUT_FAVORITES, saved)
-    return reply({"favorites": ids, "pending": "fork:" + key in saved})
+    return reply({"favorites": ids, "outputs": outputs, "notes": notes, "pending": "fork:" + key in saved})
 
 
 def with_session_title(host, row, titles):
@@ -911,6 +980,7 @@ async def catalog(req):
             session_launch_channel(host, "new").prewarm()
         if any(item["kind"] == "codex" for item in result["sessions"]):
             session_launch_channel(host, "resume").prewarm()
+            warm_codex_readers(host)
         response = reply(result)
         if len(response.body) >= 8192:
             response.enable_compression()
@@ -1029,6 +1099,9 @@ async def history(req):
     host = get_host(req)
     if (args["kind"], args["id"]) in trashed_sessions(host):
         raise web.HTTPNotFound(text="该会话已移入回收站")
+    if args["kind"] == "codex" and args["tail"] == "1":
+        # Rewarm after idle expiry when a long-running thread resumes output.
+        warm_codex_readers(host)
     response = reply(await work(host, "history", args))
     if len(response.body) >= 8192:
         response.enable_compression()
@@ -1131,6 +1204,11 @@ async def file_actions(req):
     if any(not isinstance(path, str) or not path.startswith("/") or "\0" in path or
            len(path) > 4096 or posixpath.normpath(path) in ("/", "//") for path in paths):
         raise web.HTTPBadRequest(text="文件路径无效")
+    folder = args.get("folder", False)
+    if not isinstance(folder, bool) or (folder and (
+            action not in ("rename", "delete") or len(paths) != 1 or
+            paths[0] != posixpath.normpath("/" + paths[0].lstrip("/")))):
+        raise web.HTTPBadRequest(text="无法修改此文件夹")
     paths = list(dict.fromkeys(posixpath.normpath("/" + path.lstrip("/")) for path in paths))
     name = args.get("name")
     if action == "rename" and (len(paths) != 1 or not isinstance(name, str) or not name.strip() or
@@ -1140,6 +1218,8 @@ async def file_actions(req):
     if action == "delete" and args.get("confirmed") is not True:
         raise web.HTTPBadRequest(text="请确认删除")
     operation = {"action": action, "paths": paths, "name": name}
+    if folder:
+        operation.update(folder=True, confirmed=args.get("confirmed") is True)
     if action == "move":
         destination = args.get("destination")
         if (not isinstance(destination, str) or not destination.startswith("/") or
@@ -1159,6 +1239,9 @@ async def file_actions(req):
                 seen = set()
                 for item in favorites:
                     path = changes.get(item["path"], item["path"]) if item["host"] == host else item["path"]
+                    if folder and item["host"] == host and item["path"].startswith(paths[0] + "/"):
+                        parent = changes[paths[0]]
+                        path = parent + item["path"][len(paths[0]):] if parent else None
                     key = (item["host"], path)
                     if path is not None and key not in seen:
                         updated.append({**item, "path": path})
@@ -1561,7 +1644,8 @@ async def serve(app):
         print(f"Vibe Anywhere listening on 127.0.0.1:{PORT}", flush=True)
         await asyncio.Event().wait()
     finally:
-        for channels in (DIRECTORY_CHANNELS, HISTORY_CHANNELS, HISTORY_PREVIEW_CHANNELS, CODEX_HISTORY_CHANNELS,
+        for channels in (DIRECTORY_CHANNELS, GOAL_CHANNELS, CATALOG_CHANNELS, USAGE_CHANNELS,
+                         HISTORY_CHANNELS, HISTORY_PREVIEW_CHANNELS, CODEX_HISTORY_CHANNELS,
                          LAUNCH_CHANNELS, RESUME_CHANNELS, HISTORY_DETAIL_CHANNELS):
             for channel in channels.values():
                 channel.close()

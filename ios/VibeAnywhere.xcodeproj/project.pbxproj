@@ -8,10 +8,14 @@
 
 /* Begin PBXBuildFile section */
 		000000000000000000000016 /* AnywhereCore in Frameworks */ = {isa = PBXBuildFile; productRef = 000000000000000000000048 /* AnywhereCore */; };
+		000000000000000000000060 /* update.json in Resources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000050; };
+		000000000000000000000061 /* package.json in Resources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000051; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
 		00000000000000000000000D /* VibeAnywhere.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; path = VibeAnywhere.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		000000000000000000000050 /* update.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../packaging/update.json"; sourceTree = SOURCE_ROOT; };
+		000000000000000000000051 /* package.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../packaging/package.json"; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -38,6 +42,8 @@
 			isa = PBXGroup;
 			children = (
 				00000000000000000000000A /* App */,
+				000000000000000000000050 /* update.json */,
+				000000000000000000000051 /* package.json */,
 				000000000000000000000003 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -110,6 +116,8 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				000000000000000000000061 /* package.json in Resources */,
+				000000000000000000000060 /* update.json in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -158,7 +166,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 12;
+				CURRENT_PROJECT_VERSION = 35;
 
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = Anywhere;
@@ -167,7 +175,7 @@
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight UIInterfaceOrientationPortraitUpsideDown";
-				MARKETING_VERSION = 0.2.1;
+				MARKETING_VERSION = 0.3.0;
 				PRODUCT_BUNDLE_IDENTIFIER = app.vibeanywhere.ios;
 				PRODUCT_NAME = VibeAnywhere;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -181,7 +189,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 12;
+				CURRENT_PROJECT_VERSION = 35;
 
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = Anywhere;
@@ -190,7 +198,7 @@
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight UIInterfaceOrientationPortraitUpsideDown";
-				MARKETING_VERSION = 0.2.1;
+				MARKETING_VERSION = 0.3.0;
 				PRODUCT_BUNDLE_IDENTIFIER = app.vibeanywhere.ios;
 				PRODUCT_NAME = VibeAnywhere;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";

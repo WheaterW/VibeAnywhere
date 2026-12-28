@@ -10,6 +10,8 @@ import java.nio.file.Paths;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.Base64;
+import java.util.Arrays;
+import java.util.zip.ZipFile;
 import org.bouncycastle.crypto.params.Ed25519PrivateKeyParameters;
 import org.bouncycastle.crypto.signers.Ed25519Signer;
 import org.json.JSONArray;
@@ -35,6 +37,16 @@ public final class ReleaseFeedTest {
         check("1.0.0-beta.10".equals(ReleaseFeed.candidate(index, "1.0.0-beta.8")));
         check(ReleaseFeed.candidate(index, "0.9.0") == null);
         check(ReleaseFeed.candidate(index, "1.0.0-beta.10") == null);
+        check(ReleaseFeed.canUpgrade("0.3.0-rc.1", "0.3.0-rc.2"));
+        check(ReleaseFeed.canUpgrade("0.3.0-beta.999", "0.3.0-rc.1"));
+        check(!ReleaseFeed.canUpgrade("0.3.0", "0.3.0-rc.2"));
+        check(!ReleaseFeed.canUpgrade("0.3.0-rc.2", "0.3.0-rc.2"));
+        check(!ReleaseFeed.canUpgrade("unknown", "0.3.0-rc.2"));
+        JSONArray rc = new JSONArray().put(row("0.3.0-rc.10", false)).put(row("0.3.0-beta.999", false))
+                .put(row("0.4.0-rc.0", false)).put(row("0.4.0-rc.01", false)).put(row("0.2.0", false));
+        check("0.3.0-rc.10".equals(ReleaseFeed.candidate(rc.toString(), "0.3.0-rc.2")));
+        check(ReleaseFeed.candidate(rc.toString(), "0.2.0") == null);
+        check("0.3.0".equals(ReleaseFeed.candidate(rc.put(row("0.3.0", false)).toString(), "0.3.0-rc.10")));
         try { ReleaseFeed.candidate("[]", "1.0.0"); throw new AssertionError(); }
         catch (ReleaseFeed.Empty expected) {}
         try { ReleaseFeed.candidate(index.replace("update.json", "bad"), "1.0.0-beta.1"); throw new AssertionError(); }
@@ -58,6 +70,26 @@ public final class ReleaseFeedTest {
         catch (IOException expected) {}
         try { feed.verify(signed.toString(), "1.0.1", 1); throw new AssertionError(); }
         catch (IOException expected) {}
+        byte[] bundle = {3, 4, 5};
+        byte[] body = new JSONObject(new String(payload, StandardCharsets.UTF_8)).put("remote",
+                new JSONObject().put("size", bundle.length).put("sha256", String.format("%064x",
+                        new java.math.BigInteger(1, MessageDigest.getInstance("SHA-256").digest(bundle)))))
+                .toString().getBytes(StandardCharsets.UTF_8);
+        signer.init(true, key);
+        signer.update(body, 0, body.length);
+        byte[] header = new JSONObject().put("payload", base(body)).put("signature", base(signer.generateSignature()))
+                .toString().getBytes(StandardCharsets.UTF_8);
+        ReleaseFeed.WorkspaceAssets assets = name -> new ByteArrayInputStream(name.equals("workspace.json") ? header : bundle);
+        byte[] upload = feed.workspace("1.0.0", assets);
+        check(upload[upload.length-4] == 10 && Arrays.equals(Arrays.copyOfRange(upload, upload.length-3, upload.length), bundle));
+        try { feed.workspace("1.0.1", assets); throw new AssertionError(); }
+        catch (ReleaseFeed.Invalid expected) {}
+        for (byte[] bad : new byte[][]{{3,4}, {3,4,6}, {3,4,5,6}}) {
+            try {
+                feed.workspace("1.0.0", name -> new ByteArrayInputStream(name.endsWith(".json") ? header : bad));
+                throw new AssertionError();
+            } catch (ReleaseFeed.Invalid expected) {}
+        }
         payload[0] ^= 1;
         try { feed.verify(signed.put("payload", base(payload)).toString(), "1.0.0", 1); throw new AssertionError(); }
         catch (IOException expected) {}
@@ -70,6 +102,15 @@ public final class ReleaseFeedTest {
             StringBuilder hash = new StringBuilder();
             for (byte b : MessageDigest.getInstance("SHA-256").digest(apk)) hash.append(String.format("%02x", b & 255));
             check(data.getLong("size") == apk.length && data.getString("sha256").contentEquals(hash));
+            try (ZipFile installed = new ZipFile(Paths.get(path, ReleaseFeed.filename(version)).toFile())) {
+                if (installed.getEntry("assets/workspace.json") != null) {
+                    byte[] wire = real.workspace(version, name -> installed.getInputStream(installed.getEntry("assets/" + name)));
+                    int start = 0;
+                    while (start < wire.length && wire[start] != 10) start++;
+                    check(start < ReleaseFeed.META_LIMIT && wire[start+1] == 'P' && wire[start+2] == 'K');
+                    System.out.println("Bundled signed Linux workspace verified, including SSH framing.");
+                }
+            }
         }
         System.out.println("GitHub release ordering, trust, manifest and package verification passed.");
     }

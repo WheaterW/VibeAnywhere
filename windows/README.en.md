@@ -1,4 +1,4 @@
-# Vibe Anywhere 0.2.0 · Windows x64
+# Vibe Anywhere · Windows x64
 
 [简体中文](README.md) · [Project](https://github.com/WheaterW/VibeAnywhere) · [Linux setup](https://github.com/WheaterW/VibeAnywhere/blob/master/docs/en/quickstart.md#manual)
 
@@ -12,7 +12,7 @@ Requires Windows 10/11 x64, .NET Framework 4.8, Windows OpenSSH Client and the W
 
 - Open the upper-left menu and choose Offline demo to browse two fictional histories in the real workspace. No live commands, files or models are available in demo mode.
 - In PowerShell, replace dev-linux with your alias or user@host. Run `ssh dev-linux` and verify the fingerprint through a trusted channel. Set up a key or ssh-agent so `ssh -o BatchMode=yes dev-linux true` works.
-- Choose SSH Hosts. Empty ports use OpenSSH settings and automatic service detection. The client runs the bundled bootstrap.py status probe over SSH. For eligible older versions, choose Update and connect, Keep current version, or Cancel. Startup groups updates into one prompt and applies approved updates one host at a time. An update briefly restarts the workspace. Background reconnects skip the prompt. You can also choose Upgrade remote workspace from the menu. The bundled bootstrap resolves the base Python interpreter before switching releases. Confirm before installing or upgrading the Linux user service in ~/.vibe-anywhere. The installer uses the same 0.2.0 Linux service as macOS and may offer to download Python.
+- Choose SSH Hosts. Empty ports use OpenSSH settings and automatic service detection. The client runs the bundled bootstrap.py status probe over SSH. For eligible older versions, choose Update and connect, Keep current version, or Cancel. Startup groups updates into one prompt and applies approved updates one host at a time. An update briefly restarts the workspace. Background reconnects skip the prompt. You can also choose Upgrade remote workspace from the menu. The bundled bootstrap resolves the base Python interpreter before switching releases. Confirm before installing or upgrading the Linux user service in ~/.vibe-anywhere. The installer uses the same Linux service as macOS and may offer to download Python.
 - Phone QR supports Android, iPhone and iPad over direct connections and one ProxyJump. Use a trusted LAN. The invitation listens on a private interface for two minutes. Check the code and fingerprint before granting access to files and commands. Retry LAN pairing or switch to manual public key entry if needed.
 
 ## Desktop
@@ -21,7 +21,7 @@ Disconnect on a session card keeps the session tab. The tab’s × closes the vi
 
 Drag the sidebar or either edge of the conversation to adjust its width. Double-click to reset. F11 toggles focus mode.
 
-Ctrl+T selects a host. Click × or middle-click a host tab to close it. Ctrl+W closes the current host. Ctrl+Shift+[ and ] switch hosts. Ctrl+R restores a snapshot after reload. Ctrl+Shift+B hides the bar. Ctrl+, opens settings. Save work before closing. Click the status for recovery and DPI details. The window follows the monitor work area using Per-Monitor V2.
+Ctrl+T selects a host. Click × or middle-click a host tab to close it. Ctrl+W closes the current host. Ctrl+Shift+[ and ] switch hosts. Ctrl+R restores a snapshot after reload. Ctrl+Shift+B collapses or expands the connection actions. Ctrl+, opens settings. Save work before closing. Click the status for recovery and DPI details. The window follows the monitor work area using Per-Monitor V2.
 
 The layout targets common displays starting at 1280×720. On smaller work areas the project sidebar or session details collapse automatically. You can expand them manually.
 
@@ -36,17 +36,17 @@ Each host uses a separate private browser profile. Host selections, paths, setti
 - The client probes on wake and network changes, then every minute. Two failures two seconds apart trigger a reconnect. Renewal uses an extra SSH command while keeping the data tunnel. Click the status for interface information, verification time, recovery counts and a manual check.
 - The active page takes in-memory snapshots every 15 seconds, when switching tabs and when the window loses focus. Renderer recovery can lose changes after the last snapshot. Disconnecting, closing a host or quitting discards the snapshot.
 - Confirm a cross-host file request to connect to a saved host and queue the file until its page loads. Each transfer shows progress, average speed and a cancel button. Resumable transfers allow three retries. Oversized HTML can be downloaded and opened externally after confirmation.
-- Windows follows the same releases as macOS and Android. The Windows package was added to beta.24 later and requires a manual download. In-app downloads require a windows entry in the newer release's signed update.json. Connection prompts update the Linux workspace only.
+- Windows follows the same releases as macOS and Android. Stable builds skip beta releases. After an upgrade, the client reloads the workspace when the service version changes. Save edits before updating. In-app downloads require a windows entry in the newer release's signed update.json. Connection prompts update the Linux workspace only.
 
 ## Build and test
 
 Follow the [build guide](../docs/en/build.md) and run `bash scripts/build-remote.sh` from the root to prepare the same Linux bundle used by macOS. You can also copy dist/remote from a trusted build machine or pass `-RemoteDir` with a verified bundle of the same version. The build checks SHA256SUMS, protocol and version, then embeds both file hashes in the executable.
 
-Run the following commands from the repository root on Windows. The first build downloads and checks pinned dependencies. Outputs are dist/windows and dist/vibe-anywhere-0.2.0-windows-x64.zip.
+Run the following commands from the repository root on Windows. The first build downloads and checks pinned dependencies. Outputs are dist/windows and `dist/vibe-anywhere-<version>-windows-x64.zip`.
 
 ```powershell
 .\windows\build.ps1 -Test
 .\dist\windows\VibeAnywhere.exe
 ```
 
-Local tests use WebView2, simulated transports, workspace fixtures and pairing messages. Verify real deployments, mobile pairing and moving between physical monitors separately. For upstream beta.23 and beta.24 the Windows client supplies a matching local page, scripts, styles and icon and falls back to local pins. Updated server sources support a separate Windows client ID.
+Local tests use WebView2, simulated transports, workspace fixtures and pairing messages. Verify real deployments, mobile pairing and moving between physical monitors separately. For older servers without a Windows client ID, the Windows client supplies a matching local page, scripts, styles and icon and falls back to local pins. Updated server sources support a separate Windows client ID.

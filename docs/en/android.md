@@ -25,11 +25,15 @@ If LAN pairing is unavailable, check that both devices can reach each other on t
 - Copy the phone's public key and verify it on Mac under **Pair phone → Manual mode → Paste phone key**. Without a Mac, copy the target enrollment command from **Authorize** on Android. If you entered an SSH alias, run it on the computer that defines the alias. Otherwise log into the target account first. Review the account and key before running it.
 - If a central identity service shares keys between the destination and jump host and login fails, enable a separate target key under **Authorize** for that profile. Enroll the new key and confirm the connection before revoking the old grant.
 
+## Back navigation and host switching
+
+Use the top-left arrow or Android Back to dismiss open dialogs and files, return from a conversation to the session list, then return to the SSH host list. Choose a connected host to resume its tabs, or open another host. Android Back from the host list backgrounds the app.
+
 ## Verify and update
 
 Open a terminal in a test directory and run `pwd`. Change networks and return to the session. Check **⋯ → Connection details** for recovery information. Other useful tests include both PDF reading modes, keyboard input, uploads, downloads, and saving Markdown. Report sanitized OS and WebView versions, steps, and expected results.
 
-An in-place upgrade needs the same APK signature. In-app updates cover the APK. Update the remote service separately. Re-enroll after a fresh installation or loss of the original device key.
+An in-place upgrade needs the same APK signature. In-app updates cover the APK. After connecting, open **⋯ → Remote workspace** to [update the service separately](quickstart.md#updates). Re-enroll after a fresh installation or loss of the original device key.
 
 <a id="revoke"></a>
 ## Revoke a device
@@ -42,3 +46,5 @@ Sign in to the target account from a trusted computer. List devices first. Check
 ```
 
 Repeat for each authorized account. Revoke any jump-host or central identity grants in the corresponding systems.
+
+Android 0.3.0 build 75 includes a signed workspace. When the dialog shows the bundled source, only an SSH connection to the host is needed. Check the host and save edits first. Use the 0.3.0 desktop client or manual Linux installation to upgrade a 0.2.0 workspace. If SSH loses the confirmation, reconnect and check the installed version before retrying.

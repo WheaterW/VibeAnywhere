@@ -1,3 +1,3 @@
-<!-- Keep the outer corners of both letters inside the 66 dp safe circle. -->
+<!-- Match 75% of the adaptive icon's central 72 dp within the 108 dp canvas. -->
 <inset xmlns:android="http://schemas.android.com/apk/res/android"
-    android:drawable="@drawable/ic_va" android:inset="23.4375%" />
+    android:drawable="@drawable/ic_va" android:inset="25%" />

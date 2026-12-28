@@ -15,7 +15,7 @@ enum AppLanguage {
     static var english: Bool { resolve(choice, system: system) == "en" }
 
     static func connectionStatus(_ value: String, host: String?) -> String {
-        for key in ["尚未选择 SSH 主机", "未连接", "等待网络恢复…", "正在复查工作台连接…",
+        for key in ["尚未选择 SSH 主机", "未连接", "已断开", "等待网络恢复…", "正在复查工作台连接…",
                     "登录续期未完成，稍后重试", "工作台页面反复退出，请点击刷新", "页面加载失败，请点击刷新"] {
             if value == key || value == translations[key] { return L(key) }
         }
@@ -61,6 +61,19 @@ private let translations: [String: String] = [
     "文件预览": "File preview",
     "连接": "Connect",
     "已断开": "Disconnected",
+    "连接中": "Connecting",
+    "自动重连中": "Reconnecting",
+    "连接失败": "Connection failed",
+    "重连失败": "Reconnect failed",
+    "仍有未保存的内容": "Unsaved changes",
+    "无法确认草稿是否已保存": "Could not check for unsaved changes",
+    "断开 %@ 会关闭该主机的工作台，未发送的消息和未保存的修改可能丢失。": "Disconnecting %@ closes its workspace. Unsent messages and unsaved edits may be lost.",
+    "仍要断开": "Disconnect anyway",
+    "已断开 · %@": "Disconnected · %@",
+    "正在连接 · %@": "Connecting · %@",
+    "重新连接": "Reconnect",
+    "选择其他主机…": "Choose another host…",
+    "主机": "Hosts",
     "正在读取…": "Loading…",
     "HTML 动态预览 · 离线": "Interactive HTML · Offline",
     "用默认浏览器打开这份 HTML？": "Open this HTML in the default browser?",
@@ -158,6 +171,8 @@ private let translations: [String: String] = [
     "用 Android 扫码添加当前 SSH 连接": "Scan with Android to add this SSH connection",
     "选择 SSH 主机，打开远端会话与文件。": "Choose an SSH host to access sessions and files.",
     "选择 SSH 主机…": "Choose SSH host…",
+    "收起项目栏": "Hide projects",
+    "展开项目栏": "Show projects",
     "收起连接栏": "Hide connection bar",
     "展开连接栏": "Show connection bar",
     "选择要添加到手机的主机": "Choose a host to add to your phone",

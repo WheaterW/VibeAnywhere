@@ -176,3 +176,59 @@ test("Goal duration retains cumulative hours and distinguishes zero from missing
   assert.equal(duration(0), "00:00:00");
   assert.equal(duration(null), "—");
 });
+
+function goalFixture() {
+  const f = load();
+  const nodes = {"goal-dialog": {open: true, close() { this.open = false; }}, message: {value: "", focus() {}}};
+  const panel = {session: f.context.state.current, id: "thread-id"};
+  const ctx = {...f.context, goalPanel: panel, $: id => nodes[id] ??= {}, positionActionPanel() {},
+    resizeDraft() {}, uiLanguage: {locale: "zh-CN"}};
+  nodes["goal-form"] = {querySelectorAll: () => []};
+  const actions = vm.runInNewContext(app.slice(app.indexOf("function goalDuration("), app.indexOf("function openGoalPanel(")) +
+    app.slice(app.indexOf("function draftGoalReminder("), app.indexOf('$("goal-remind").addEventListener')) +
+    "\n({readGoalPanel, draftGoalReminder})", ctx);
+  const goal = {threadId: panel.id, revision: "v1", status: "active", objective: "检查实验"};
+  return {...f, ...actions, nodes, panel, ctx, goal};
+}
+
+test("reopening Goal shares reads, displays the verified result immediately and rechecks old data", async () => {
+  const f = goalFixture();
+  const first = f.readGoalPanel(f.panel, true);
+  const panel = f.ctx.goalPanel = {...f.panel, busy: false};
+  const second = f.readGoalPanel(panel, true);
+  assert.equal(f.calls.api.length, 1);
+  f.api.resolve({goal: f.goal});
+  await Promise.all([first, second]);
+  assert.equal(panel.mode, "summary");
+  await f.readGoalPanel(panel, true);
+  assert.equal(f.calls.api.length, 1);
+  f.ctx.activeView.goalCache.at -= 5000;
+  const checking = f.readGoalPanel(panel, true);
+  assert.equal(f.nodes["goal-objective"].textContent, f.goal.objective);
+  assert.equal(panel.busy, true);
+  assert.equal(f.nodes["goal-receipt"].hidden, true);
+  f.api.resolve({goal: null});
+  await checking;
+  assert.equal(panel.mode, "compose");
+  assert.equal(f.calls.api.length, 2);
+});
+
+test("a Goal reminder stays a draft, preserves existing input and cannot cross threads", async () => {
+  const f = goalFixture();
+  const reading = f.readGoalPanel(f.panel);
+  f.api.resolve({goal: f.goal});
+  await reading;
+  assert.equal(f.nodes["goal-receipt"].hidden, false);
+  f.nodes.message.value = "已有草稿";
+  f.draftGoalReminder();
+  assert.equal(f.nodes.message.value, "已有草稿");
+  f.nodes.message.value = "";
+  f.ctx.state.current = {...f.panel.session, id: "other"};
+  f.draftGoalReminder();
+  assert.equal(f.nodes.message.value, "");
+  f.ctx.state.current = f.panel.session;
+  f.draftGoalReminder();
+  assert.match(f.nodes.message.value, /核对当前目标.*\n\n检查实验/);
+  assert.equal(f.nodes["goal-dialog"].open, false);
+  assert.equal(f.calls.api.length, 1);
+});

@@ -128,6 +128,8 @@ struct WorkspacePreferences {
         return object
     }
 
+    var themeMode: String? { (displayPayload["theme"] as? [String: String])?["mode"] }
+
     func currentDisplay(zoom: Int) -> WorkspaceDisplay {
         let sizes = displayPayload["sizes"] as? [String: Any] ?? [:]
         return WorkspaceDisplay(sizes: sizes.compactMapValues { $0 as? Int }, zoom: zoom)
@@ -168,13 +170,14 @@ struct WorkspacePreferences {
     }
 
     @discardableResult
-    func applyDisplay(_ display: WorkspaceDisplay, previewOnly: Bool = false, only: String? = nil) -> String? {
+    func applyDisplay(_ display: WorkspaceDisplay, previewOnly: Bool = false, only: String? = nil, theme: [String: String]? = nil) -> String? {
         var payload = displayPayload
         var sizes = payload["sizes"] as? [String: Any] ?? [:]
         for (key, _) in WorkspaceDisplay.fields where !previewOnly || key == "preview" || key == "pdf" {
             if only == nil || only == key { sizes[key] = display.sizes[key] }
         }
         payload["sizes"] = sizes
+        if let theme { payload["theme"] = theme }
         payload["action"] = "set"
         payload.removeValue(forKey: "seedLayout")
         guard let data = try? JSONSerialization.data(withJSONObject: payload) else { return nil }

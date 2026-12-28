@@ -67,3 +67,23 @@ test("a shared Mac layout closes an open file sidebar and invalid layout is igno
   assert.deepEqual(calls.filter(value => value === "close"), ["close"]);
   assert.equal(vm.runInContext("applySharedWorkspaceLayout({layout: 'bad'})", context), false);
 });
+
+test("focus broadcasts preserve an independent preview's manual zoom", () => {
+  const {context} = fixture();
+  const applied = [];
+  Object.assign(context, {
+    displaySizes: {}, displayChoices: {pdf: [100, 125]}, displayRevision: 0, receivedDisplay: true,
+    validDisplaySize: (_, choices, size) => choices.includes(size),
+    applyDisplaySize: () => applied.push(context.displaySizes.pdf ?? 100),
+  });
+  vm.runInContext(app.slice(app.indexOf("window.workspaceApplyDisplaySettings ="),
+    app.indexOf("async function restoreDisplaySizes(")), context);
+  const broadcast = (pdf, focusLayout) => context.window.workspaceApplyDisplaySettings({sizes: {pdf}, layout: {}, focusLayout});
+  broadcast(100, true);
+  broadcast(undefined, false);
+  assert.deepEqual(applied, []);
+  broadcast(125, true);
+  broadcast(125, false);
+  broadcast(undefined, true);
+  assert.deepEqual(applied, [125, 100]);
+});

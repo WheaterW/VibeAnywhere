@@ -46,3 +46,41 @@ test("a detached Mac file request pops out without changing the host session", a
   await context.window.workspaceOpenFileFromNative({path: "/work/report.md", cwd: "/work", detached: true});
   assert.deepEqual(calls, ["open", "popout"]);
 });
+
+test("folder actions target the clicked folder, guard host changes and preserve unrelated file selections", async () => {
+  const nodes = new Map(), requests = [];
+  const $ = id => {
+    if (!nodes.has(id)) nodes.set(id, {
+      focus() {}, setSelectionRange() {}, showModal() {this.open = true;}, close() {this.open = false;},
+      replaceChildren(...children) {this.children = children;}
+    });
+    return nodes.get(id);
+  };
+  const context = {host: "test", directory: "/work", listings: new Map()};
+  const FileBrowser = {context, opened: () => false};
+  const actions = vm.runInNewContext(readFileSync(join(__dirname, "../static/file-actions.js"), "utf8") + "\nFileActions", {
+    $, FileBrowser, hostLabel: s => s, uiText: (s, host) => s.replace("{0}", host),
+    element: (_, __, text) => text, notice() {},
+    async api(url, {host, data}) { requests.push({url, host, ...data}); return {deleted: data.paths}; }
+  });
+  const path = "/work/dir.v1";
+  const folder = {context, path, folder: {isConnected: true, dataset: {directoryPath: path}}};
+  const event = {preventDefault() {}};
+  actions.selected.add("/work/other.md");
+  actions.openMutation("rename", folder);
+  assert.equal($("file-mutation-name").value, "dir.v1");
+  FileBrowser.context = {...context, host: "different"};
+  await actions.mutate(event);
+  assert.equal(requests.length, 0);
+  $("file-mutation-dialog").close();
+  FileBrowser.context = context;
+  actions.openMutation("delete", folder);
+  assert.deepEqual($("file-mutation-paths").children, [path]);
+  assert.match($("file-mutation-location").textContent, /test.*隐藏文件/);
+  assert.equal(requests.length, 0);
+  await actions.mutate(event);
+  assert.deepEqual(JSON.parse(JSON.stringify(requests)), [
+    {url: "/api/file-actions", host: "test", action: "delete", name: "", paths: [path], confirmed: true, folder: true}
+  ]);
+  assert.deepEqual([...actions.selected], ["/work/other.md"]);
+});

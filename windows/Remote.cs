@@ -179,7 +179,9 @@ internal static class Remote {
                     throw new IOException(failure.Message+"\n"+ex.Message,failure);
                 }
                 ct.ThrowIfCancellationRequested();
-                if(failure!=null) {
+                if(failure==null && s.version!=Release)
+                    throw new IOException(w.Owner.L("未能确认远端工作台已切换到 ","Could not confirm workspace version ")+Release);
+                if(failure!=null && s.version!=Release) {
                     if(!Healthy(s))throw failure;
                     MessageBox.Show(w,w.Owner.L("安装未完成，将连接已验证可用的版本。","Installation failed. Connecting to the verified working version.")+
                         "\n"+s.version+"\n\n"+failure.Message,"Vibe Anywhere",MessageBoxButtons.OK,MessageBoxIcon.Warning);

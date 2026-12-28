@@ -405,6 +405,34 @@ final class WorkspaceConnection implements AutoCloseable {
         return channel;
     }
 
+    JSONObject workspaceInfo() throws Exception {
+        try {
+            return workspaceCommand("info", null, null, null);
+        } catch (JSONException unsupported) {
+            // Older forced commands close without JSON. The placeholder does not select a release.
+            return workspaceCommand("info", "0.0.0", null, null).put("legacy", true);
+        }
+    }
+
+    JSONObject workspaceCommand(String action, String version, String token, byte[] upload) throws Exception {
+        ChannelExec request = channel("vibe-anywhere-workspace-" + action + (version == null ? "" : ":" + version)
+                + (token == null ? "" : ":" + token));
+        ScheduledFuture<?> timeout = clock.schedule(request::disconnect, token == null ? 15 : 300, TimeUnit.SECONDS);
+        try {
+            InputStream reply = request.getInputStream();
+            OutputStream out = request.getOutputStream();
+            request.connect(10_000);
+            if (upload != null) {
+                out.write(upload);
+                out.flush();
+            }
+            return new JSONObject(ReleaseFeed.read(reply, 8192));
+        } finally {
+            timeout.cancel(false);
+            request.disconnect();
+        }
+    }
+
     void forward(Socket socket) {
         sockets.add(socket);
         if (closed.get()) {

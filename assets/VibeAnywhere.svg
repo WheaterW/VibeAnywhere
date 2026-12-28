@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1000" width="1024" height="1024">
+  <defs>
+    <linearGradient id="background" x1="0" y1="0" x2=".8" y2="1">
+      <stop offset="0" stop-color="#404854"/>
+      <stop offset="1" stop-color="#10151D"/>
+    </linearGradient>
+    <linearGradient id="shadow" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="325" y2="675">
+      <stop offset="0" stop-color="#FAFDFF"/>
+      <stop offset="0.57" stop-color="#E2F0FC"/>
+      <stop offset="1" stop-color="#7A99B3"/>
+    </linearGradient>
+    <linearGradient id="ice" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="325" y2="675">
+      <stop offset="0" stop-color="#FFF"/>
+      <stop offset="0.58" stop-color="#F1FAFF"/>
+      <stop offset="1" stop-color="#CBDAE5"/>
+    </linearGradient>
+    <linearGradient id="sea" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="325" y2="675">
+      <stop offset="0" stop-color="#005F9E"/>
+      <stop offset="0.28" stop-color="#007BB8"/>
+      <stop offset="1" stop-color="#0090D6"/>
+    </linearGradient>
+    <linearGradient id="sun" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="325" y2="675">
+      <stop offset="0" stop-color="#47C0FF"/>
+      <stop offset="0.75" stop-color="#1EAEF4"/>
+      <stop offset="1" stop-color="#0B9CEB"/>
+    </linearGradient>
+    <linearGradient id="bridge" gradientUnits="userSpaceOnUse" x1="633" y1="559.64" x2="676.592" y2="542.7">
+      <stop offset="0" stop-color="#087DC8"/>
+      <stop offset="0.55" stop-color="#036EB8"/>
+      <stop offset="1" stop-color="#004375"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#background)" d="M0 0H1000V1000H0Z"/>
+  <g class="va" transform="translate(500 500) scale(1.2096774193548387) translate(-500 -500)">
+    <path fill="url(#shadow)" d="M190 325L272 325L408 675L326 675Z"/>
+    <path fill="url(#ice)" d="M462 325L544 325L408 675L326 675Z"/>
+    <path fill="url(#bridge)" d="M550 542.7H716V600.7H550Z"/>
+    <path fill="url(#sea)" d="M592 325L674 325L538 675L456 675Z"/>
+    <path fill="url(#sun)" d="M592 325L674 325L810 675L728 675Z"/>
+  </g>
+</svg>

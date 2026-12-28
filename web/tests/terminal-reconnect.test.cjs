@@ -38,7 +38,7 @@ test("a clean WebSocket close keeps the Shell token and retries the same tab", (
   assert.equal(session.attached, true);
   assert.equal(view.socket, null);
   assert.equal(scheduled[0].delay, 1000);
-  assert.equal(events[0][1], "连接中断，正在重连…");
+  assert.equal(events[0][1], "自动重连中");
   scheduled[0].fn();
   assert.deepEqual(events.at(-1), ["reconnect", session]);
 });
@@ -49,7 +49,7 @@ test("manual reconnect uses the live token after retries run out, even for a sav
   view.retries = 3;
   terminalSocketClosed(session, view, connection, 1001, null);
   assert.equal(scheduled.length, 0);
-  assert.equal(events[0][1], "已断开，可重新连接");
+  assert.equal(events[0][1], "重连失败");
   primarySession(session);
   assert.deepEqual(events.at(-1), ["open", session.token, session.host]);
   assert.equal(view.retries, 0);
@@ -107,4 +107,43 @@ test("Codex chat has a stable canvas independent of phone size, visible terminal
   view.mode = "terminal";
   assert.equal(fit({kind:"codex"},view),false);
   assert.deepEqual(calls,[[112,100]]);
+});
+
+test("the heading refreshes saved or connected chat without attaching or restarting a terminal", () => {
+  const session = {kind: "codex", id: "saved", attached: false};
+  const events = [];
+  const button = {
+    addEventListener(_, action) { this.click = action; },
+    setAttribute(key, value) { this[key] = value; },
+  };
+  const context = {
+    state: {current: session}, activeView: {mode: "chat"}, socket: null,
+    WebSocket: {CONNECTING: 0, OPEN: 1}, $: () => button,
+    Conversation: {session, readLatest: () => events.push("read")},
+    connect: () => events.push("connect"), primarySession: () => events.push("resume"),
+  };
+  vm.runInNewContext(helper("canRefreshConversation", "function updateConnectionControls(") +
+    app.slice(app.indexOf('$("reconnect").addEventListener('), app.indexOf('$("view-conversation").addEventListener(')), context);
+  function check(action, outcome) {
+    context.updateRefreshAction();
+    assert.equal(button.hidden, false);
+    assert.equal(button.title, action);
+    assert.equal(button["aria-label"], action);
+    button.click();
+    assert.deepEqual(events.splice(0), [outcome]);
+  }
+  check("刷新对话", "read");
+  session.token = "background";
+  check("刷新对话", "read");
+  session.attached = true;
+  context.socket = {readyState: 1};
+  check("刷新对话", "read");
+  context.activeView.mode = "terminal";
+  check("重新连接", "connect");
+  context.activeView.mode = "chat";
+  context.socket.readyState = 3;
+  check("重新连接", "resume");
+  context.socket.readyState = 0;
+  context.updateRefreshAction();
+  assert.equal(button.disabled, true);
 });

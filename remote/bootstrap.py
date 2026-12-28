@@ -677,7 +677,7 @@ def installation_lock():
         yield
 
 
-def install(source, expected, bootstrap_source=None):
+def install(source, expected, bootstrap_source=None, *, guard=None, target=None):
     if not DIGEST_RE.fullmatch(expected):
         raise InstallError("无效的发行包 SHA-256。")
     if suitable_python() is None and python_download_available():
@@ -687,6 +687,8 @@ def install(source, expected, bootstrap_source=None):
         raise InstallError("\n".join(issues))
     with installation_lock():
         old = read_record()
+        if guard:
+            guard(old)
         current = old["current"] if old else None
         for location in ("bin", "releases", "state"):
             create_private_directory(ROOT / location)
@@ -713,6 +715,8 @@ def install(source, expected, bootstrap_source=None):
             unpacked.mkdir()
             extract(archive, unpacked)
             manifest = package_manifest(unpacked)
+            if target and manifest["version"] != target:
+                raise InstallError("服务端版本与已签名的目标版本不符。")
             entry = {
                 "version": manifest["version"], "protocol": PROTOCOL, "digest": expected,
                 "port": current["port"] if current else available_port(PORT),
@@ -762,9 +766,11 @@ def install(source, expected, bootstrap_source=None):
             return status(record, [])
 
 
-def rollback():
+def rollback(*, guard=None):
     with installation_lock():
         old = read_record()
+        if guard:
+            guard(old)
         if not old or not old.get("previous"):
             raise InstallError("没有可回退的发行版本。")
         previous = old["previous"]

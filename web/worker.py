@@ -404,7 +404,7 @@ def codex_blocked(screen):
     return "conversation is open in another app" in footer and ("retry" in footer or "continue here" in footer)
 
 
-def codex_writer_daemon(sid):
+def codex_writer_daemon(sid, *, require_cli=True):
     proc = Path("/proc")
     try:
         lock = (CODEX / "thread-writer-locks" / f"{sid}.lock").stat()
@@ -423,7 +423,7 @@ def codex_writer_daemon(sid):
             break
     if not pid:
         return None
-    return codex_daemon_endpoint(pid)
+    return codex_daemon_endpoint(pid, require_cli=require_cli)
 
 
 @lru_cache(maxsize=1)
@@ -445,11 +445,11 @@ def codex_control_endpoint():
     return None
 
 
-def codex_daemon_endpoint(writer=None):
+def codex_daemon_endpoint(writer=None, *, require_cli=True):
     if writer is None:
         control = codex_control_endpoint()
         if control:
-            return control if codex_supports_remote() else None
+            return control if not require_cli or codex_supports_remote() else None
     path_pattern = rf"/tmp/codex-daemon-{os.getuid()}/[0-9a-f]{{64}}"
     endpoints = []
     try:
@@ -476,7 +476,7 @@ def codex_daemon_endpoint(writer=None):
                 endpoints.append("unix://" + match[0])
         except OSError:
             continue
-    return endpoints[0] if len(endpoints) == 1 and codex_supports_remote() else None
+    return endpoints[0] if len(endpoints) == 1 and (not require_cli or codex_supports_remote()) else None
 
 
 def codex_screen_id(screen):
@@ -1193,7 +1193,7 @@ def lock_directory(path):
     fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
-        yield
+        yield fd
     finally:
         os.close(fd)
 
@@ -1357,7 +1357,58 @@ def move_files(paths, destination):
     return {"moved": moved, "failures": failures}
 
 
+def mutate_folder(args):
+    paths = args["paths"]
+    action = args["action"]
+    if len(paths) != 1 or action not in ("rename", "delete"):
+        raise ValueError("无法修改此文件夹")
+    path = Path(paths[0])
+    if (not path.is_absolute() or len(path.parts) < 3 or path.anchor != "/" or
+            str(path) != paths[0] or ".." in path.parts or "\0" in paths[0]):
+        raise ValueError("无法修改此文件夹")
+    state = STATE.resolve()
+    if path in (HOME, state) or path in HOME.parents or path in state.parents or state in path.parents:
+        raise ValueError("无法修改此文件夹")
+    with lock_directory(path.parent) as parent:
+        if path.resolve(strict=True) != path or not os.path.samestat(path.parent.stat(), os.fstat(parent)):
+            raise ValueError("请直接选择文件夹，不能通过符号链接操作")
+        info = os.stat(path.name, dir_fd=parent, follow_symlinks=False)
+        if not stat.S_ISDIR(info.st_mode) or os.path.ismount(path):
+            raise ValueError("无法修改此文件夹")
+        if action == "rename":
+            name = args.get("name")
+            if upload_segments(name) != [name] or not name.strip() or any(ord(c) < 32 for c in name):
+                raise ValueError("请输入有效的新文件名")
+            if name != path.name:
+                try:
+                    os.stat(name, dir_fd=parent, follow_symlinks=False)
+                except FileNotFoundError:
+                    os.rename(path.name, name, src_dir_fd=parent, dst_dir_fd=parent)
+                else:
+                    raise ValueError("该目录已有同名文件或文件夹")
+            return {"path": str(path.with_name(name))}
+        if args.get("confirmed") is not True:
+            raise ValueError("请确认删除文件夹及其全部内容")
+        if not shutil.rmtree.avoids_symlink_attacks:
+            raise ValueError("无法修改此文件夹")
+        # Do not recurse into a mounted tree, including Linux bind mounts.
+        if sys.platform == "linux":
+            with open("/proc/self/mountinfo", "rb") as mounts:
+                for line in mounts:
+                    mount = re.sub(rb"\\([0-7]{3})", lambda m: bytes([int(m[1], 8)]), line.split()[4])
+                    if mount == os.fsencode(path) or mount.startswith(os.fsencode(path) + b"/"):
+                        raise ValueError("无法修改此文件夹")
+        if sys.version_info >= (3, 11):
+            shutil.rmtree(path.name, dir_fd=parent)
+        else:
+            # Python 3.10 has no rmtree(dir_fd=...) on the Linux workspace.
+            shutil.rmtree(f"/proc/self/fd/{parent}/{path.name}")
+        return {"deleted": [str(path)], "failures": []}
+
+
 def file_actions(args):
+    if args.get("folder") is True:
+        return mutate_folder(args)
     action = args["action"]
     if action == "move":
         return move_files(args["paths"], args["destination"])
@@ -1735,7 +1786,7 @@ def agent_session_info(args):
     # into a different account or use a different wrapper and proxy.
     if kind == "codex" and args.get("refresh"):
         try:
-            writer = codex_writer_daemon(sid)
+            writer = codex_writer_daemon(sid, require_cli=False)
             if writer:
                 response = codex_app_rpc(Path(writer.removeprefix("unix://")),
                                          "account/rateLimits/read", {}, timeout=4)
@@ -2064,8 +2115,11 @@ def codex_app_rpc(path, method, params, timeout=6):
 
 
 def codex_goal_endpoints(sid):
-    endpoints, seen = [], set()
-    for endpoint in (codex_writer_daemon(sid), codex_control_endpoint(), codex_daemon_endpoint()):
+    # Goal RPCs use the socket directly. Only CLI launches need --remote.
+    seen = set()
+    for discover in (lambda: codex_writer_daemon(sid, require_cli=False), codex_control_endpoint,
+                     lambda: codex_daemon_endpoint(require_cli=False)):
+        endpoint = discover()
         if not endpoint:
             continue
         try:
@@ -2075,8 +2129,7 @@ def codex_goal_endpoints(sid):
         except OSError:
             continue
         seen.add(path)
-        endpoints.append(path)
-    return endpoints
+        yield path
 
 
 def codex_goal_failure(message):
@@ -2510,6 +2563,25 @@ def main():
                 return terminal_history_snapshot(args)
             return preview_file(args) if args.get("file") else directories(args)
         read_stream(read_files, "BRIDGE-DIRECTORIES")
+        return
+    if operation == "catalog-stream":
+        def read_catalog(args):
+            if args.get("operation") == "capabilities":
+                return capabilities()
+            if args.get("operation") == "catalog":
+                return catalog()
+            raise ValueError("无效的目录查询")
+        read_stream(read_catalog, "BRIDGE-CATALOG")
+        return
+    if operation == "usage-stream":
+        def read_usage(args):
+            return agent_session_info({"kind": "codex", "id": args.get("id"),
+                                       "refresh": True, "live_only": bool(args.get("live_only"))})
+        read_stream(read_usage, "BRIDGE-USAGE")
+        return
+    if operation == "goal-stream":
+        # The channel may replay a read after a broken pipe. Never accept writes.
+        read_stream(lambda args: codex_goal({"id": args.get("id"), "action": "get"}), "BRIDGE-GOAL")
         return
     if operation == "history-stream":
         def read_history(args):

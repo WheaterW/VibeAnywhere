@@ -343,24 +343,36 @@ def codex_goal_events(path, stamp):
         try:
             with path.open("rb") as handle:
                 handle.seek(offset)
-                for index, line in enumerate(handle, ordinal):
-                    if not line.endswith(b"\n"):
+                # Skip whole blocks without Goal events. Finish a split line
+                # before advancing the checkpoint, and retry partial EOF on append.
+                while block := handle.read(1024 * 1024):
+                    if not block.endswith(b"\n"):
+                        block += handle.readline()
+                    end = block.rfind(b"\n") + 1
+                    if not end:
                         break
-                    position = offset
-                    offset += len(line)
-                    ordinal = index + 1
-                    if b'"thread_goal_updated"' not in line:
-                        continue
-                    try:
-                        row = json.loads(line)
-                    except (ValueError, UnicodeError):
-                        continue
-                    payload = row.get("payload") if isinstance(row, dict) else None
-                    if isinstance(payload, dict) and payload.get("type") == "thread_goal_updated":
-                        goal = payload.get("goal")
-                        if isinstance(goal, dict):
-                            row_ordinal = row.get("ordinal", index)
-                            events.append((row_ordinal, position, payload.get("threadId"), row.get("timestamp"), goal))
+                    marker = b'"thread_goal_updated"'
+                    cursor = 0
+                    while (hit := block.find(marker, cursor, end)) >= 0:
+                        start = max(cursor, block.rfind(b"\n", cursor, hit) + 1)
+                        ordinal += block.count(b"\n", cursor, start)
+                        cursor = block.index(b"\n", hit, end) + 1
+                        index = ordinal
+                        ordinal += 1
+                        try:
+                            row = json.loads(block[start:cursor])
+                        except (ValueError, UnicodeError):
+                            continue
+                        payload = row.get("payload") if isinstance(row, dict) else None
+                        if isinstance(payload, dict) and payload.get("type") == "thread_goal_updated":
+                            goal = payload.get("goal")
+                            if isinstance(goal, dict):
+                                events.append((row.get("ordinal", index), offset + start,
+                                               payload.get("threadId"), row.get("timestamp"), goal))
+                    ordinal += block.count(b"\n", cursor, end)
+                    offset += end
+                    if end < len(block):
+                        break
         except OSError:
             return events
     GOAL_EVENTS[path] = (stamp, offset, ordinal, events)

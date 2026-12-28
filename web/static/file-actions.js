@@ -46,6 +46,18 @@ const FileActions = {
       });
     }
     $("files-folder-pack").addEventListener("click", () => this.packFolder(FileBrowser.directoryDestination()));
+    $("files-folder-actions").addEventListener("click", event => {
+      const folder = FileBrowser.directoryDestination()?.folder;
+      if (!folder) return;
+      const rect = event.currentTarget.getBoundingClientRect();
+      this.openMenu(event, rect.left, rect.bottom, folder.firstElementChild);
+    });
+    for (const action of ["rename", "delete"]) {
+      $("files-folder-" + action).addEventListener("click", () => {
+        const target = this.menuDestination;
+        if (target?.folder && target.context === FileBrowser.context) this.openMutation(action, target);
+      });
+    }
     $("files-context-folder-pack").addEventListener("click", () => this.packFolder(this.menuDestination));
     $("folder-download-dialog").addEventListener("close", () => {
       if ($("folder-download-dialog").open) return;
@@ -140,7 +152,8 @@ const FileActions = {
 
   update() {
     const count = this.selected.size;
-    $("files-select-mode").textContent = this.choosing || count ? uiText("清除选择") : uiText("多选");
+    $("files-tools").classList.toggle("selecting", Boolean(this.choosing || count));
+    $("files-select-mode").textContent = this.choosing ? uiText("退出多选") : count ? uiText("清除选择") : uiText("多选");
     $("files-select-mode").setAttribute("aria-pressed", String(this.choosing));
     for (const row of this.rows()) {
       const selected = this.selected.has(row.dataset.filePath);
@@ -173,9 +186,9 @@ const FileActions = {
     }
   },
 
-  openMenu(event, x, y) {
-    const row = event.target.closest("[data-file-path]");
-    const destination = FileBrowser.directoryDestination(event.target, false);
+  openMenu(event, x, y, target = event.target) {
+    const row = target.closest("[data-file-path]");
+    const destination = FileBrowser.directoryDestination(target, false);
     const path = row?.dataset.filePath || destination?.path || FileBrowser.context?.directory;
     if (!path?.startsWith("/")) return;
     event.preventDefault();
@@ -193,10 +206,12 @@ const FileActions = {
     $("files-context-folder-pack").disabled = path === "/";
     $("files-context-copy").textContent = row || destination?.folder || destination?.crumb ? uiText("复制路径") : uiText("复制当前路径");
     $("files-context-actions").hidden = !row;
+    // Only a concrete directory row can be changed, never a breadcrumb or blank area.
+    $("files-folder-mutations").hidden = !!row || !destination?.folder || !target.closest("summary.files-row");
     menu.hidden = false;
     menu.style.left = Math.max(6, Math.min(x, innerWidth - menu.offsetWidth - 6)) + "px";
     menu.style.top = Math.max(6, Math.min(y, innerHeight - menu.offsetHeight - 6)) + "px";
-    menu.querySelector("button:not([hidden]):not(:disabled), a:not([hidden])")?.focus({preventScroll: true});
+    Array.from(menu.querySelectorAll("button:not(:disabled), a")).find(item => !item.closest("[hidden]"))?.focus({preventScroll: true});
   },
 
   closeMenu() {
@@ -260,23 +275,28 @@ const FileActions = {
     }
   },
 
-  openMutation(action) {
+  openMutation(action, folder = null) {
     const context = FileBrowser.context;
-    const paths = [...this.selected];
+    if (folder && (folder.context !== context || !folder.folder?.isConnected || folder.folder.dataset.directoryPath !== folder.path)) return;
+    const paths = folder ? [folder.path] : [...this.selected];
     const dialog = $("file-mutation-dialog");
     if (!context || !paths.length || dialog.open || this.mutating) return;
     if (paths.length > 200) return notice(uiText("每次最多处理 200 个文件。"), true);
     this.closeMenu();
-    this.mutation = {action, context, directory: context.directory, paths};
+    this.mutation = {action, context, directory: context.directory, paths, folder};
     const rename = action === "rename";
     const field = $("file-mutation-name");
     const submit = $("file-mutation-submit");
     field.required = rename;
     field.value = rename ? paths[0].split("/").pop() : "";
     $("file-mutation-name-group").hidden = !rename;
-    $("file-mutation-title").textContent = rename ? uiText("重命名文件") : uiText("删除 {0} 个文件", paths.length);
-    $("file-mutation-location").textContent = rename ? context.host + " · " + paths[0] :
-      uiText("将从 {0} 永久删除以下文件。", context.host);
+    $("file-mutation-label").textContent = folder ? uiText("新文件夹名") : uiText("新文件名");
+    $("file-mutation-title").textContent = folder ? (rename ? uiText("重命名文件夹") : uiText("删除文件夹")) :
+      rename ? uiText("重命名文件") : uiText("删除 {0} 个文件", paths.length);
+    const host = hostLabel(context.host);
+    $("file-mutation-location").textContent = rename ? host + " · " + paths[0] :
+      folder ? uiText("将从 {0} 永久删除以下文件夹及其全部内容（含隐藏文件）。", host) :
+      uiText("将从 {0} 永久删除以下文件。", host);
     const list = $("file-mutation-paths");
     list.hidden = rename;
     list.replaceChildren(...(rename ? [] : paths.map((path) => element("li", "", path))));
@@ -287,14 +307,14 @@ const FileActions = {
     if (rename) {
       field.focus();
       const dot = field.value.lastIndexOf(".");
-      field.setSelectionRange(0, dot > 0 ? dot : field.value.length);
+      field.setSelectionRange(0, !folder && dot > 0 ? dot : field.value.length);
     } else $("file-mutation-cancel").focus();
   },
 
   async mutate(event) {
     event.preventDefault();
     if (!this.mutation || this.mutating) return;
-    const {action, paths, context, directory} = this.mutation;
+    const {action, paths, context, directory, folder} = this.mutation;
     const name = $("file-mutation-name").value.trim();
     const dialog = $("file-mutation-dialog");
     const submit = $("file-mutation-submit");
@@ -303,8 +323,10 @@ const FileActions = {
     submit.disabled = true;
     feedback.textContent = "";
     try {
+      if (context !== FileBrowser.context || directory !== context.directory || (folder && !folder.folder.isConnected))
+        throw new Error(uiText("目录已变化，请重新选择。"));
       const result = await api("/api/file-actions", {host: context.host,
-        data: {action, paths, name, confirmed: action === "delete"}});
+        data: {action, paths, name, confirmed: action === "delete", folder: !!folder}});
       if (result.favorites) {
         FileFavorites.entries = result.favorites;
         FileFavorites.render();
@@ -313,11 +335,20 @@ const FileActions = {
       if (dialog.open) dialog.close();
       context.listings.clear();
       if (context === FileBrowser.context && directory === context.directory && FileBrowser.opened()) {
-        const renamed = action === "rename" && paths[0].slice(0, paths[0].lastIndexOf("/")) === directory
-          ? result.path.split("/").pop() : "";
-        await FileBrowser.navigate(directory, renamed);
+        const renamed = action === "rename" ? result.path.split("/").pop() : "";
+        if (folder) {
+          const parent = folder.folder.parentElement?.closest(".files-directory");
+          if (folder.folder.contains(context.uploadFocus)) FileBrowser.focusUploadFolder(context, null);
+          if (paths.some(path => [...this.selected].some(item => item.startsWith(path + "/")))) this.reset();
+          const path = paths[0].slice(0, paths[0].lastIndexOf("/")) || "/";
+          const row = await FileBrowser.refreshVisibleDirectory({context, folder:parent, path}, renamed);
+          if (row) row.focus({preventScroll:true});
+        } else {
+          await FileBrowser.navigate(directory, paths[0].slice(0, paths[0].lastIndexOf("/")) === directory ? renamed : "");
+        }
       }
       if (action === "rename") notice(uiText("已重命名"));
+      else if (folder) notice(uiText("文件夹已删除"));
       else if (!result.failures.length) notice(uiText("已删除 {0} 个文件", result.deleted.length));
       else notice(uiText("已删除 {0} 个文件，{1} 个失败 · {2}", result.deleted.length, result.failures.length, uiError(result.failures[0].error)), true);
     } catch (error) {

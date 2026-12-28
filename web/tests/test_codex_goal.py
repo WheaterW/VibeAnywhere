@@ -31,6 +31,7 @@ class FakeGoalDaemon:
     def __init__(self, extra=None):
         self.extra = extra or (lambda message: [])
         self.requests = []
+        self.client_reply = threading.Event()
         self.fail = {}
         self.goal = None
         self.directory = tempfile.TemporaryDirectory()
@@ -100,6 +101,8 @@ class FakeGoalDaemon:
                     continue
                 message = json.loads(payload.decode())
                 self.requests.append(message)
+                if "id" in message and "method" not in message:
+                    self.client_reply.set()
                 try:
                     for reply in self.answer(message):
                         self.push(conn, reply)
@@ -297,6 +300,7 @@ class CodexGoalWorkerTests(unittest.TestCase):
         self.addCleanup(daemon.close)
         with patch.object(worker, "codex_goal_endpoints", return_value=[daemon.path]):
             self.assertEqual(worker.codex_goal({"id": SID, "action": "get"}), {"goal": None})
+        self.assertTrue(daemon.client_reply.wait(2), "Daemon did not receive the client reply")
         self.assertIn({"id": 77, "error": {"code": -32601, "message": "Unsupported"}}, daemon.requests)
 
     def test_falls_back_to_the_next_endpoint_and_then_stdio(self):
@@ -330,16 +334,32 @@ class CodexGoalWorkerTests(unittest.TestCase):
                     patch.object(worker, "codex_goal_endpoints", self.real_endpoints), \
                     patch.object(worker, "codex_writer_daemon", return_value=None), \
                     patch.object(worker, "codex_daemon_endpoint", return_value=None):
-                endpoints = self.real_endpoints(SID)
+                endpoints = list(self.real_endpoints(SID))
             self.assertEqual(endpoints, [self.daemon.path.resolve()])
             endpoint = "unix://" + str(self.daemon.path.resolve())
             with patch.object(worker, "CODEX", Path(home)), \
                     patch.object(worker, "codex_supports_remote", return_value=True):
                 self.assertEqual(worker.codex_daemon_endpoint(), endpoint)
-                self.assertEqual(self.real_endpoints(SID), [self.daemon.path.resolve()])
+                self.assertEqual(list(self.real_endpoints(SID)), [self.daemon.path.resolve()])
             with patch.object(worker, "CODEX", Path(home)), \
                     patch.object(worker, "codex_supports_remote", return_value=False):
                 self.assertIsNone(worker.codex_daemon_endpoint())
+
+    def test_direct_goal_socket_does_not_require_cli_remote_flag(self):
+        with patch.object(worker, "codex_writer_daemon", return_value=None) as writer, \
+                patch.object(worker, "codex_control_endpoint", return_value=str(self.daemon.path)), \
+                patch.object(worker, "codex_supports_remote") as probe:
+            self.assertEqual(list(self.real_endpoints(SID)), [self.daemon.path.resolve()])
+            writer.assert_called_once_with(SID, require_cli=False)
+            probe.assert_not_called()
+
+    def test_goal_read_skips_cli_probe_if_control_socket_succeeds(self):
+        with patch.object(worker, "codex_goal_endpoints", self.real_endpoints), \
+                patch.object(worker, "codex_writer_daemon", return_value=None), \
+                patch.object(worker, "codex_control_endpoint", return_value=str(self.daemon.path)), \
+                patch.object(worker, "codex_daemon_endpoint") as fallback:
+            worker.codex_goal({"id": SID, "action": "get"})
+            fallback.assert_not_called()
 
     def test_semantic_rpcs_errors_become_actionable_messages(self):
         cases = [
@@ -396,6 +416,41 @@ class PostRequest:
 
 @unittest.skipUnless(HAS_AIOHTTP, "requires server dependencies")
 class CodexGoalRouteTests(unittest.IsolatedAsyncioTestCase):
+    async def test_catalog_and_usage_reuse_separate_readers(self):
+        calls = []
+
+        async def request(channel, args):
+            calls.append((channel, args))
+            return {"result": {}}
+
+        with patch.dict(server.CATALOG_CHANNELS, {}, clear=True), \
+                patch.dict(server.USAGE_CHANNELS, {}, clear=True), \
+                patch.object(server.ReadChannel, "request", request):
+            for op in ("catalog", "capabilities"):
+                await server.work("local", op, {})
+            for _ in range(2):
+                await server.work("local", "agent-info", {"kind": "codex", "id": SID,
+                                                           "refresh": True, "live_only": True})
+            self.assertIs(calls[0][0], calls[1][0])
+            self.assertIs(calls[2][0], calls[3][0])
+            self.assertIsNot(calls[1][0], calls[2][0])
+            self.assertEqual(calls[2][1], {"id": SID, "live_only": True})
+
+    async def test_only_get_reuses_the_read_channel(self):
+        with patch.dict(server.GOAL_CHANNELS, {}, clear=True), \
+                patch.object(server.ReadChannel, "request", new=AsyncMock(return_value={"result": {"goal": None}})) as read, \
+                patch.object(server, "capture", new=AsyncMock(return_value=(b'BRIDGE:{"result":{"goal":null}}', b"", 0))) as capture, \
+                patch.object(server, "worker_command", return_value=["worker"]):
+            for _ in range(2):
+                self.assertEqual(await server.work("local", "codex-goal", {"id": SID, "action": "get"}), {"goal": None})
+            self.assertEqual(server.goal_channel("local").stream, "goal")
+            self.assertEqual(read.await_count, 2)
+            read.assert_awaited_with({"id": SID})
+            capture.assert_not_awaited()
+            await server.work("local", "codex-goal", {"id": SID, "action": "pause"})
+            capture.assert_awaited_once()
+            self.assertEqual(read.await_count, 2)
+
     async def test_forwards_goal_actions_to_the_worker(self):
         payload = {"id": SID, "action": "set", "objective": "完成实验", "expected": "none"}
         with patch.object(server, "work", new=AsyncMock(return_value={"goal": {"status": "active"}})) as work:

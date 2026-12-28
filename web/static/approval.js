@@ -11,7 +11,7 @@ function readTerminalApproval(lines, kind, term) {
     /\n[ \t]*((?:tab to add notes\s*[|·]\s*)?enter to submit (?:answer|all)(?:\s*[|·]\s*(?:←\/→ to navigate questions|esc to interrupt))*)$/i.exec(screen);
   const review = kind === "claude" && /\n\s*Review your answers\b[\s\S]*Ready to submit your answers\?\s*(?:❯\s*)?1\. Submit answers\s*(?:❯\s*)?2\. Cancel$/i.test(screen);
   const footer = goalFooter || codexQuestion || (review && {index: screen.length, 1: ""}) || /\n[ \t]*((?:Press\s+enter\s+to\s+confirm\s+or\s+esc\s+to\s+cancel|Esc\s+to\s+cancel(?:\s*[·•|]\s*Tab\s+to\s+amend)?|(?:Enter|Return)\s+to\s+(?:select|submit|confirm|choose)[^\n]*)(?:\s*[·•|]\s*[^\n]+)?)$/i.exec(screen);
-  if (!footer) return null;
+  if (!footer) return kind === "claude" ? claudeConfirmation(lines) : null;
   const above = screen.slice(0, footer.index).split("\n");
   const numbered = /^[ \t]*([›»❯>→▸▶])?[ \t]*(\d{1,2})[.)][ \t]+(\S.*)$/;
   const menu = above.map((line, row) => ({row, match: numbered.exec(line)})).filter((line) => line.match);
@@ -51,6 +51,35 @@ function readTerminalApproval(lines, kind, term) {
   };
 }
 
+// Claude also draws binary questions without a keyboard legend. Require the
+// divider, title, both answers and exactly one cursor at the live screen tail.
+function claudeConfirmation(lines) {
+  const tail = lines.slice(-32).map(line => line.trimEnd());
+  while (tail.length && !tail.at(-1)) tail.pop();
+  const divider = tail.findLastIndex(line => /^\s*[─━]{6,}$/u.test(line));
+  if (divider < 0) return null;
+  const rows = tail.slice(divider+1).filter(Boolean);
+  const title = rows.shift()?.trim();
+  if (!title || !/^.{1,140}[?？]$/u.test(title)) return null;
+  const options = [], details = [];
+  let selected = -1;
+  for (const row of rows) {
+    const item = /^\s*(❯)?\s*(\d+)[.)]\s+(.+)$/u.exec(row);
+    if (item) {
+      if (+item[2] !== options.length+1 || options.length >= 2 || item[1] && selected >= 0) return null;
+      if (item[1]) selected = options.length;
+      options.push({number:item[2], label:item[3]});
+    } else if (/^\s*❯/u.test(row)) return null;
+    else if (!options.length) details.push(row.trim());
+    else if (/^\s{3,}\S/.test(row)) options.at(-1).label += " " + row.trim();
+    else return null;
+  }
+  if (selected < 0 || options.length !== 2 || !/^yes\b/i.test(options[0].label) ||
+      !/^no\b/i.test(options[1].label)) return null;
+  const body = details.join(" ");
+  return {title, body, options, selected, key:JSON.stringify(["claude",title,body,options])};
+}
+
 // Advertise shortcuts only in the live queue, never from an old transcript.
 function queueHint(lines, kind) {
   const last = (rows, pattern) => rows.lastIndexOf(rows.findLast(line => pattern.test(line)));
@@ -83,41 +112,26 @@ const Approval = {
   current: null,
   operation: null,
   timer: null,
-  controlsOpen: false,
-  lines: [],
+  edit: null,
 
   init() {
     $("approval-edit-apply").addEventListener("click", () => this.replaceQueued());
-    $("approval-edit-manual").addEventListener("click", () => this.closeEdit());
+    for (const id of ["attention-terminal", "approval-terminal", "approval-edit-manual"]) {
+      $(id).addEventListener("click", () => this.openTerminal());
+    }
     $("approval-details").addEventListener("click", () => this.extra("\x01"));
     $("approval-amend").addEventListener("click", () => this.extra("\t"));
     $("approval-cancel").addEventListener("click", () => this.extra("\x1b"));
-    $("approval-native-open").addEventListener("click", () => this.toggleControls());
-    $("approval-native-close").addEventListener("click", () => this.toggleControls(false));
-    $("approval-native-keys").addEventListener("click", (event) => {
-      const key = event.target.closest("button")?.dataset.approvalKey;
-      const value = {Up: "\x1b[A", Down: "\x1b[B", Left: "\x1b[D", Right: "\x1b[C",
-        Backspace: "\x7f", BackTab: "\x1b[Z", Tab: "\t", Esc: "\x1b", Space: " ", Enter: "\r"}[key];
-      if (!value || !this.canWrite() || this.operation || !inputBytes(value)) return;
-      if (key === "Enter" || key === "Esc") this.toggleControls(false);
-    });
-    $("approval-reply").addEventListener("submit", (event) => {
-      event.preventDefault();
-      const input = $("approval-input");
-      if (!input.value || !this.canWrite()) return;
-      terminal.paste(input.value);
-      input.value = "";
-    });
+  },
+
+  openTerminal() {
+    if (!state.current?.attached || this.edit?.busy) return;
+    this.closeEdit();
+    displayMode("terminal");
   },
 
   update(next, lines) {
-    this.lines = lines;
     if (next && this.edit) this.closeEdit();
-    if (this.controlsOpen && next && this.current?.key !== next.key && !$("approval-input").value) {
-      this.controlsOpen = false;
-      $("approval-native").hidden = true;
-      $("approval-native-open").textContent = uiText("更多操作");
-    }
     if (this.current?.key !== next?.key) {
       clearTimeout(this.timer);
       this.operation = null;
@@ -152,7 +166,7 @@ const Approval = {
         control.classList.toggle("secondary", index !== next.selected);
       }
     }
-    const hint = !next && !this.controlsOpen && lines.length && state.current?.attached && !activeView.agentLock
+    const hint = !next && !this.edit && lines.length && state.current?.attached && !activeView.agentLock
       ? queueHint(lines, state.current.kind) : null;
     const hints = $("approval-hints");
     const signature = JSON.stringify(hint);
@@ -172,44 +186,18 @@ const Approval = {
           if (!inputBytes(hint.key)) return;
           action.disabled = true;
           setTimeout(() => { action.disabled = false; }, 2500);
-          if (state.current.kind === "claude") {
-            this.toggleControls(true);
-            this.recall(channel, hint.queued);
-          }
+          if (state.current.kind === "claude") void this.recall(channel, hint.queued);
         });
         hints.append(action);
       }
     }
-    $("approval").hidden = !next && !this.controlsOpen && !hint;
-    if (this.controlsOpen) {
-      const preview = $("approval-native-preview");
-      const bottom = preview.scrollTop + preview.clientHeight >= preview.scrollHeight - 6;
-      preview.textContent = lines.join("\n").trimEnd();
-      if (bottom) preview.scrollTop = preview.scrollHeight;
-    }
+    $("approval").hidden = !next && $("approval-edit").hidden && !hint;
   },
 
   reset() {
     this.closeEdit();
-    this.controlsOpen = false;
-    $("approval-native").hidden = true;
-    $("approval-native-open").textContent = uiText("更多操作");
-    $("approval-input").value = "";
+    $("terminal-attention").hidden = true;
     this.update(null, []);
-  },
-
-  toggleControls(open = !this.controlsOpen) {
-    if (open && !this.canWrite()) return;
-    if (!open) this.closeEdit();
-    this.controlsOpen = open;
-    $("approval-native").hidden = !open;
-    $("approval-native-open").textContent = open ? uiText("收起操作键") : uiText("更多操作");
-    this.update(this.current, this.lines);
-    if (open) {
-      const preview = $("approval-native-preview");
-      preview.scrollTop = preview.scrollHeight;
-      $("approval").scrollTop = $("approval").scrollHeight;
-    }
   },
 
   canWrite() {
@@ -226,15 +214,14 @@ const Approval = {
     this.edit = null;
     $("approval-edit").hidden = true;
     $("approval-edit-text").value = "";
-    $("approval-reply").hidden = false;
-    $("approval-native-keys").hidden = false;
+    $("approval").hidden = !this.current && $("approval-hints").hidden;
   },
 
   // Recall is a native Up action. Never infer the contents of a folded paste,
   // offscreen queue, wrapped input, or a prompt whose cursor is not at the end.
   editBuffer(edit) {
     if (this.edit !== edit || this.current || !this.canWrite() || socket !== edit.channel ||
-        state.current.token !== edit.token || activeView.terminalWrites || !this.controlsOpen) return null;
+        state.current.token !== edit.token || activeView.terminalWrites) return null;
     const buffer = terminal.buffer.active;
     const lines = terminalScreen();
     const row = buffer.cursorY;
@@ -258,13 +245,18 @@ const Approval = {
   },
 
   async recall(channel, queued) {
-    if (!Intl.Segmenter || !queued || queued.length > 1024 || /\[Pasted text|…|\s$/u.test(queued)) return;
     const edit = this.edit = {channel, token: state.current.token, queued};
-    if (!await this.waitBuffer(edit, queued) || this.edit !== edit) return;
+    const readable = Intl.Segmenter && queued && queued.length <= 1024 && !/\[Pasted text|…|\s$/u.test(queued);
+    const verified = readable && await this.waitBuffer(edit, queued);
+    if (this.edit !== edit) return;
+    if (!verified) {
+      if (this.canWrite() && channel === socket && state.current.token === edit.token) this.openTerminal();
+      else this.closeEdit();
+      return;
+    }
     $("approval-edit-text").value = queued;
     $("approval-edit").hidden = false;
-    $("approval-reply").hidden = true;
-    $("approval-native-keys").hidden = true;
+    $("approval").hidden = false;
     $("approval").scrollTop = $("approval").scrollHeight;
   },
 
@@ -296,7 +288,11 @@ const Approval = {
         if (this.edit === edit) changed();
         return;
       }
-      this.closeEdit(); // Enter remains a separate user action.
+      // Keep confirmation in the live terminal, without sending Enter.
+      if (this.edit === edit) {
+        edit.busy = false;
+        this.openTerminal();
+      }
     } finally {
       edit.busy = false;
       input.readOnly = false;
@@ -309,9 +305,9 @@ const Approval = {
       notice(uiText("按键提示已变化，请重新核对。"));
       return;
     }
-    if (key === "\t") this.toggleControls(true);
     if (!inputBytes(key)) return;
     this.lockUntilChange();
+    if (key === "\t") this.openTerminal();
   },
 
   lockUntilChange() {
@@ -329,8 +325,9 @@ const Approval = {
       notice(uiText("审批已更新，请核对当前请求。"));
       return;
     }
-    if (key !== "\x1b") this.toggleControls(true);
-    if (inputBytes(key)) this.lockUntilChange();
+    if (!inputBytes(key)) return;
+    this.lockUntilChange();
+    if (key !== "\x1b") this.openTerminal();
   },
 
   setBusy(busy, status = "") {
@@ -381,13 +378,13 @@ const Approval = {
         this.setBusy(false, uiText("已选中，请确认提交"));
         return;
       }
-      if (/\b(?:type|tell|write|custom|other|feedback|amend)\b/i.test(final.options[index].label)) {
-        this.toggleControls(true);
-      }
       const toggle = final.multi && /^\[[ ✔✓xX]\]/u.test(final.options[index].label);
       if (!inputBytes(toggle ? " " : "\r")) return;
       submitted = true;
       this.lockUntilChange();
+      if (/\b(?:type|tell|write|custom|other|feedback|amend)\b/i.test(final.options[index].label)) {
+        this.openTerminal();
+      }
     } finally {
       if (active() && !submitted) {
         this.operation = null;
