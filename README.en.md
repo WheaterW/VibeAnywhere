@@ -10,9 +10,12 @@ Start a task or resume an existing session directly from your phone, tablet, or 
 
 **What you need.** Bring your own [Linux server and SSH account](docs/en/quickstart.md#linux). Install and sign in to your chosen agent on the server. **To connect directly over the internet, you must be able to log in over SSH using the server’s public IP address and SSH port.** You can also reach a private server through an SSH jump host.
 
-![The project sidebar and a Codex conversation with a test report and a terminal switch](docs/assets/workspace-en.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/workspace-0.3.0-en-dark.png">
+  <img src="docs/assets/workspace-0.3.0-en-light.png" alt="Vibe Anywhere 0.3.0 with project sessions, a Codex reply comparing search performance and the new chat controls" width="100%">
+</picture>
 
-*The screenshot uses fictional hosts, projects, and messages.*
+[Light](docs/assets/workspace-0.3.0-en-light.png) · [Dark](docs/assets/workspace-0.3.0-en-dark.png)　*The host, project, conversation and benchmark figures are fictional.*
 
 **Language**　The app supports English and Simplified Chinese. It follows the system by default. You can [choose a language](docs/en/quickstart.md#language) independently on each device.
 
