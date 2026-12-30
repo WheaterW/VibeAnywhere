@@ -26,7 +26,7 @@ Each device saves its own choice for all hosts in that client. Switching languag
 
 **Update from a phone or tablet**　Android, iPhone and iPad check the server version on connection. Open **⋯ → Remote workspace** to inspect versions, update or restore the previous installation. Save edits first. All devices on the same account will briefly disconnect.
 
-**From RC1–RC5 to 0.3.0** Install the new mobile app and choose **⋯ → Remote workspace → Update and reconnect**. The Android, iPhone and iPad apps include the signed Linux workspace. Only SSH access to the target host is needed. Builds without a bundle fetch the matching signed manifest and ZIP from GitHub Releases. Both ends verify the package. The server requires OpenSSL 3.
+**From 0.3.0 or RC1–RC5 to 0.4.0** Install the new mobile app and choose **⋯ → Remote workspace → Update and reconnect**. The Android, iPhone and iPad apps include the signed Linux workspace. Only SSH access to the target host is needed. Builds without a bundle fetch the matching signed manifest and ZIP from GitHub Releases. Both ends verify the package. The server requires OpenSSL 3.
 
 The app reads the current and previous versions and compares versions locally. It falls back to the older query on legacy workspaces. After an upgrade or rollback, it checks the installed version again. If confirmation fails, reconnect and check the version before retrying.
 
@@ -65,10 +65,10 @@ The Mac client requires noninteractive key login. Test with `ssh -o BatchMode=ye
 
 **Install the universal ZIP on macOS 14 or later.** One download supports Apple silicon and Intel. The Mac app uses an ad hoc signature and has not been notarized by Apple. It includes the Linux service bundle.
 
-Get `vibe-anywhere-0.3.0-macos-universal.zip` from the maintainer or the project’s release assets. With the ZIP in Downloads, run this command in Terminal.
+Get `vibe-anywhere-0.4.0-macos-universal.zip` from the maintainer or the project’s release assets. With the ZIP in Downloads, run this command in Terminal.
 
 ```bash
-shasum -a 256 "$HOME/Downloads/vibe-anywhere-0.3.0-macos-universal.zip"
+shasum -a 256 "$HOME/Downloads/vibe-anywhere-0.4.0-macos-universal.zip"
 ```
 
 Compare the result with the entry for that ZIP in the trusted release’s `SHA256SUMS`. Stop if they differ. Quit any older copy, unzip the archive, drag `Vibe Anywhere.app` into Applications, and open it.
@@ -125,7 +125,7 @@ For GitHub downloads, both clients verify the signed manifest, file size, and SH
 <a id="manual"></a>
 ## Manual Linux installation
 
-Skip this if the Mac or Windows client already installed the service. On a computer with SSH access, download `vibe-anywhere-0.3.0-remote.zip` and verify its digest against `SHA256SUMS` from the trusted release. Extract it, open a terminal in `remote-0.3.0`, and check that the three files below are present before uploading. Developers can run the same commands from a [locally built](build.md#linux) `dist/remote` directory.
+Skip this if the Mac or Windows client already installed the service. On a computer with SSH access, download `vibe-anywhere-0.4.0-remote.zip` and verify its digest against `SHA256SUMS` from the trusted release. Extract it, open a terminal in `remote-0.4.0`, and check that the three files below are present before uploading. Developers can run the same commands from a [locally built](build.md#linux) `dist/remote` directory.
 
 ```bash
 ssh dev-linux 'mkdir -p ~/vibe-remote'

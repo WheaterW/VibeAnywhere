@@ -82,9 +82,7 @@ function makeNode(tag, css = "", text = "") {
       return parent ? parent.children[parent.children.indexOf(this) - 1] || null : null;
     },
     get isConnected() {
-      let at = this;
-      while (at.parentNode) at = at.parentNode;
-      return at === tabs;
+      return tabs.contains(this);
     },
   };
   return node;
@@ -354,3 +352,144 @@ test("reordering local pinned tabs keeps foreign pinned tabs in their timestamp 
   assert.deepEqual(env.pinnedTabs.map((pin) => pin.pinnedAt), [100, 200, 300]);
 });
 
+
+test("restore the previous pinned session without reordering pins, preferring a matching folder if gone", () => {
+  for (const last of ["codex:first", "codex:missing"]) {
+    const env = fixture();
+    env.state.path = "/work";
+    env.inDirectory = path => path === "/work";
+    env.state.catalog.sessions = [
+      {kind:"codex", id:"first", cwd:"/work"},
+      {kind:"codex", id:"second", cwd:"/work"},
+      {kind:"agy", id:"third", cwd:"/other"},
+    ];
+    env.pinnedTabs = env.state.catalog.sessions.map((s, i) => ({...s, pinnedAt:i + 1}));
+    env.exports.restorePinnedTabs(last);
+    assert.deepEqual(env.opened.map(x => x.item.id), ["first", "second", "third"]);
+    assert.equal(env.state.current.id, last === "codex:first" ? "first" : "second");
+  }
+});
+
+test("initial selection and temporary parent lookup do not erase the per-host directory", async () => {
+  const nodes = {}, saved = new Map(), events = [];
+  const ctx = {
+    state:{}, displayClient:"mac", searchInputs(){}, render(){}, renderFavorites(){}, loadCatalog(){},
+    FileBrowser:{opened:()=>false}, $: key => nodes[key] ||= {},
+    stored:(k,v) => saved.get(k) ?? v, remember:(k,v)=>saved.set(k,v),
+    window:{workspaceLocation:()=>({path:ctx.state.path,host:ctx.state.host}),
+      webkit:{messageHandlers:{workspaceLocation:{postMessage: e=>events.push(e)}}}},
+  };
+  const code = app.slice(app.indexOf("async function selectHost("),app.indexOf("function currentFavorite("));
+  const {selectHost,setPath} = vm.runInNewContext(code+"\n({selectHost,setPath})",ctx);
+  await selectHost("local",{path:"/work/项目 + #1",descendants:false},false);
+  assert.equal(nodes["folder-label"].textContent,"/work/项目 + #1");
+  assert.equal(nodes.descendants.checked,false);
+  assert.equal(events.length,0);
+  setPath("/work/other");
+  setPath("",false);
+  assert.equal(events.length,1);
+  assert.equal(events[0].descendants,"0");
+  await selectHost("local",null,false);
+  assert.equal(ctx.state.path,"/work/other");
+  assert.equal(nodes.descendants.checked,false);
+  setPath("");
+  assert.equal(events[1].path,"");
+});
+
+function overflowStrip(remote = []) {
+  const env = fixture();
+  const sessions = Array.from({length: 10}, (_, i) =>
+    addSession(env, {kind: "codex", id: "tab"+i, host: "local", title: "会话 "+i}));
+  env.state.current = sessions.at(-1);
+  env.pinnedTabs = sessions.slice(0, 4).map((s, i) => ({...s, pinnedAt: i+1}));
+  env.window.workspaceForeignTabs(remote);
+  tabs.clientWidth = 320;
+  tabs.scrollWidth = tabs.children.length * 100;
+  tabs.scrollLeft = tabs.scrollWidth - tabs.clientWidth;
+  tabs.getBoundingClientRect = () => ({left: 250});
+  for (const node of tabs.children) {
+    node.getBoundingClientRect = () => ({left: 250 + tabs.children.indexOf(node)*100 - tabs.scrollLeft, width: 100});
+  }
+  return env;
+}
+
+test("switching tabs and syncing titles preserve a scrolled strip in WebKit", () => {
+  const remote = {kind: "codex", key: "r", host: "gpu", hostLabel: "Remote", title: "R"};
+  const env = overflowStrip([remote]);
+  const initial = tabs.scrollLeft;
+  const writes = [];
+  for (const node of tabs.children) {
+    const label = node.children[0];
+    const titles = node.classList.contains("remote") ? label.children : [label.lastElementChild];
+    for (const title of titles) {
+      let value = title.textContent;
+      Object.defineProperty(title, "textContent", {
+        get: () => value,
+        set(text) {
+          writes.push(text);
+          value = text;
+          // Simulate WebKit clamping the offset during text replacement.
+          tabs.scrollLeft = 0;
+        },
+      });
+    }
+  }
+  const next = [...env.openSessions.keys()].at(-2);
+  const node = env.openSessions.get(next).tab;
+  node.children[0].click();
+  env.window.workspaceForeignTabs([remote]);
+  assert.ok(node.classList.contains("active"));
+  assert.deepEqual(writes, []);
+  assert.equal(tabs.scrollLeft, initial);
+
+  next.title = "本地新标题";
+  const renamed = {...remote, title: "远端新标题"};
+  env.window.workspaceForeignTabs([renamed]);
+  assert.deepEqual(writes, [next.title, renamed.title]);
+  assert.equal(tabs.scrollLeft, initial);
+  tabs.scrollLeft = 155;
+  env.window.workspaceForeignTabs([renamed]);
+  assert.equal(tabs.scrollLeft, 155);
+});
+
+test("pin and unpin keep the current tab under the pointer on a long strip", () => {
+  const env = overflowStrip();
+  const me = env.state.current;
+  const node = tabs.children.at(-1);
+  const initial = node.getBoundingClientRect().left;
+  node.children[1].click();
+  assert.equal(tabs.children[4], node);
+  assert.equal(node.getBoundingClientRect().left, initial);
+  env.window.workspaceForeignTabs([]);
+  assert.equal(node.getBoundingClientRect().left, initial);
+  node.children[1].click();
+  assert.equal(tabs.children.at(-1), node);
+  assert.equal(node.getBoundingClientRect().left, initial);
+  assert.equal(env.state.current, me);
+  assert.deepEqual(env.activated, []);
+});
+
+test("pinning a partly visible tab reveals its full width without activating it", () => {
+  const env = overflowStrip();
+  const node = tabs.children[6];
+  node.children[1].click();
+  assert.equal(node.getBoundingClientRect().left, tabs.getBoundingClientRect().left);
+  assert.deepEqual(env.activated, []);
+  node.children[1].click();
+  assert.equal(node.getBoundingClientRect().left, tabs.getBoundingClientRect().left);
+});
+
+test("remote pin waits for the changed state and ignores subsequent background reorders", () => {
+  const remote = {kind: "codex", host: "other", key: "remote", pinned: false};
+  const env = overflowStrip([remote]);
+  const node = tabs.children.at(-1);
+  const initial = node.getBoundingClientRect().left;
+  node.children[1].click();
+  env.window.workspaceForeignTabs([remote]);
+  env.window.workspaceForeignTabs([{...remote, pinned: true, pinnedAt: 9}]);
+  assert.equal(node.getBoundingClientRect().left, initial);
+  tabs.scrollLeft = 55;
+  env.window.workspaceForeignTabs([remote]);
+  assert.equal(tabs.scrollLeft, 55);
+  assert.deepEqual(env.activated, []);
+});

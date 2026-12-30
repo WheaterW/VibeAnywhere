@@ -155,6 +155,19 @@ private struct UpgradeOffer {
     let port: Int
 }
 
+// AppKit can route Edit > Select All straight to WebKit without a DOM keydown.
+@MainActor
+final class WorkspaceWebView: WKWebView {
+    override func selectAll(_ sender: Any?) {
+        evaluateJavaScript("window.workspaceSelectPreview?.()") { [weak self] handled, _ in
+            guard let self, handled as? Bool != true else { return }
+            self.selectPage(sender)
+        }
+    }
+
+    private func selectPage(_ sender: Any?) { super.selectAll(sender) }
+}
+
 @MainActor
 final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandler {
     private struct DownloadTransfer {
@@ -184,9 +197,16 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
     private var remotePort: Int?
     private var connectionID = UUID()
     private weak var app: WorkbenchApp?
-    private(set) var window: NSWindow!
+    let window: NSWindow
+    private var root: NSView!
+    private let connectionAccessory = NSTitlebarAccessoryViewController()
+    private var sidebarState = "hidden"
+    var selected: Bool { window.delegate === self }
+    private func updateTitle() {
+        if selected { window.title = assignedHost.map { "Vibe Anywhere · " + $0 } ?? "Vibe Anywhere" }
+    }
     private(set) var assignedHost: String?
-    private let tabIndicator = NSImageView()
+    private(set) var hostConnected = false
     private var content: NSView!
     private var status: NSTextField!
     private var connectButton: NSButton!
@@ -237,30 +257,15 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
 
     var hostAlias: String? { activeHost ?? assignedHost }
 
-    init(app: WorkbenchApp) {
+    // All hosts share one frame. Each host keeps its own page, tunnel and controls.
+    init(app: WorkbenchApp, window: NSWindow) {
         self.app = app
+        self.window = window
         super.init()
-        let width: CGFloat = 1140
-        let height: CGFloat = 760
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: height),
-                          styleMask: [.titled, .closable, .miniaturizable, .resizable],
-                          backing: .buffered, defer: false)
-        window.title = "Vibe Anywhere"
-        window.tabbingMode = .preferred
-        window.collectionBehavior.insert(.fullScreenPrimary)
-        window.tabbingIdentifier = "vibe-anywhere.hosts"
-        window.isReleasedWhenClosed = false
-        window.delegate = self
-        window.minSize = NSSize(width: 620, height: 420)
-        window.center()
-        applyWindowTheme()
-        window.contentView = buildWindow()
+        root = buildWindow()
+        root.frame = window.contentView!.bounds
+        root.layoutSubtreeIfNeeded()
         addConnectionBarControl()
-        tabIndicator.image = NSImage(systemSymbolName: "circle.fill", accessibilityDescription: nil)
-        tabIndicator.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 8, weight: .medium)
-        window.tab.accessoryView = tabIndicator
-        tabIndicator.widthAnchor.constraint(equalToConstant: 12).isActive = true
-        tabIndicator.heightAnchor.constraint(equalToConstant: 12).isActive = true
         network.pathUpdateHandler = { [weak self] path in
             let route = path.status == .satisfied
                 ? path.availableInterfaces.filter { path.usesInterfaceType($0.type) }
@@ -275,26 +280,53 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
     }
 
     func show() {
-        window.tabGroup?.selectedWindow = window
-        window.makeKeyAndOrderFront(nil)
+        if !selected {
+            if let previous = window.delegate as? WorkspaceWindow {
+                previous.saveBackgroundPage()
+                window.makeFirstResponder(nil)
+                for (index, item) in window.titlebarAccessoryViewControllers.enumerated().reversed()
+                    where item === previous.sidebarAccessory || item === previous.connectionAccessory {
+                    window.removeTitlebarAccessoryViewController(at: index)
+                }
+            }
+            window.delegate = self
+            window.contentView = root
+            updateTitle()
+            applyWindowTheme()
+            connectionBarCollapsed = UserDefaults.standard.bool(forKey: "connectionBarCollapsed")
+            updateConnectionBar()
+            window.addTitlebarAccessoryViewController(connectionAccessory)
+            updateSidebar(sidebarState)
+            if let web { window.makeFirstResponder(web) }
+            if window.isKeyWindow { becameActive() }
+        }
+        if !window.isKeyWindow { window.makeKeyAndOrderFront(nil) }
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard sender === window, selected, let app else { return true }
+        return !app.closeHostIfMultiple(self)
     }
 
     func openHost(_ host: String, restoring: Bool = false) {
         guard assignedHost == nil || assignedHost == host else { return }
         assignedHost = host
-        window.title = "Vibe Anywhere · \(host)"
-        window.tab.title = host
+        updateTitle()
         if activeHost == nil { beginConnection(host, restoring: restoring) }
     }
 
-    func windowDidBecomeKey(_ notification: Notification) {
+    func windowDidBecomeKey(_ notification: Notification) { becameActive() }
+
+    private func becameActive() {
         if refreshButton.isEnabled, let activeHost {
             app?.preferences.rememberHost(activeHost)
         }
         seedSharedLayoutIfNeeded()
     }
 
-    func windowDidResignKey(_ notification: Notification) {
+    func windowDidResignKey(_ notification: Notification) { saveBackgroundPage() }
+
+    private func saveBackgroundPage() {
         guard let browser = web, reconnect == nil, !browser.isLoading else { return }
         capture(browser, background: true)
     }
@@ -439,6 +471,8 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
     }
 
     private func updateSidebar(_ state: String) {
+        sidebarState = state
+        guard selected else { return }
         let index = window.titlebarAccessoryViewControllers.firstIndex { $0 === sidebarAccessory }
         guard state == "expanded" || state == "collapsed" else {
             if let index { window.removeTitlebarAccessoryViewController(at: index) }
@@ -474,7 +508,7 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         strip.addSubview(sidebarButton)
         sidebarAccessory.view = strip
 
-        let accessory = NSTitlebarAccessoryViewController()
+        let accessory = connectionAccessory
         accessory.layoutAttribute = .right
         connectionBarButton = NSButton(title: "", target: self, action: #selector(toggleConnectionBar))
         connectionDot.image = NSImage(systemSymbolName: "circle.fill", accessibilityDescription: nil)
@@ -494,7 +528,6 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         }
         accessory.view = connectionStrip
         updateConnectionBar()
-        window.addTitlebarAccessoryViewController(accessory)
     }
 
     private func updateConnectionBar() {
@@ -506,13 +539,15 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         let color: NSColor = connectionFailure != nil ? .systemRed :
             connected ? .systemGreen : activeHost == nil ? .secondaryLabelColor : .systemOrange
         connectionDot.contentTintColor = color
-        tabIndicator.contentTintColor = color
+        if hostConnected != connected {
+            hostConnected = connected
+            app?.broadcastTabs()
+        }
         if let failure = connectionFailure { status.stringValue = L(failure) }
         else if connected && detail.hasPrefix(L("SSH 已连接")) { status.stringValue = L("SSH 已连接") }
         else if !connected && activeHost != nil {
             status.stringValue = web == nil ? L("连接中") : L("自动重连中")
         } else { status.stringValue = detail.replacingOccurrences(of: "\n", with: " · ") }
-        tabIndicator.setAccessibilityLabel(status.stringValue)
         func action(_ button: NSButton, _ symbol: String, _ title: String, help: String? = nil, hide: Bool) {
             button.isHidden = hide
             button.title = title
@@ -573,7 +608,32 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
     }
 
     @objc func chooseHost() {
-        presentHostPicker(forPhone: false)
+        guard pageLoaded, let web, !focusLayout else { chooseHostNatively(); return }
+        web.evaluateJavaScript("window.workspaceToggleHosts?.()") { [weak self, weak web] result, _ in
+            guard let self, self.selected, web === self.web, result as? Bool != true else { return }
+            self.chooseHostNatively()
+        }
+    }
+
+    // Older servers, focus mode and disconnected pages have no visible host rail.
+    private func chooseHostNatively() {
+        guard selected, let app, window.attachedSheet == nil else { return }
+        let others = app.openHosts.filter { $0 != assignedHost }
+        guard !others.isEmpty else { presentHostPicker(forPhone: false); return }
+        let menu = NSMenu()
+        for alias in others {
+            let item = menu.addItem(withTitle: alias, action: #selector(selectHost(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = alias
+        }
+        menu.addItem(.separator())
+        menu.addItem(withTitle: L("连接其他主机…"), action: #selector(selectHost(_:)), keyEquivalent: "").target = self
+        menu.popUp(positioning: nil, at: NSPoint(x: 16, y: root.bounds.maxY - 8), in: root)
+    }
+
+    @objc private func selectHost(_ item: NSMenuItem) {
+        if let alias = item.representedObject as? String { app?.window(for: alias)?.show() }
+        else { presentHostPicker(forPhone: false) }
     }
 
     @objc func showPhoneCode() {
@@ -585,14 +645,11 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         }
     }
 
-    private func presentHostPicker(forPhone: Bool, failure: String? = nil) {
+    private func presentHostPicker(forPhone: Bool) {
         guard window.attachedSheet == nil, phoneEnrollment == nil, phoneRequest == nil, let app else { return }
         let dialog = NSAlert()
         dialog.messageText = forPhone ? L("选择要添加到手机的主机") : L("选择 SSH 主机")
         dialog.informativeText = forPhone ? L("选择 Mac 已核验过的主机，无需先连接。") : L("从 SSH 配置选择主机，也可以手动输入别名。")
-        if let failure {
-            dialog.informativeText = L("%@\n可重试或选择其他主机。", failure)
-        }
         dialog.addButton(withTitle: forPhone ? L("生成二维码") : L("打开"))
         if !forPhone { dialog.addButton(withTitle: L("手机扫码")) }
         dialog.addButton(withTitle: L("取消")).keyEquivalent = "\u{1B}"
@@ -663,7 +720,7 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
             let result = await work.result
             guard !Task.isCancelled, let self else { return }
             self.finishPhoneRequest()
-            guard self.window.isVisible, self.window.attachedSheet == nil else { return }
+            guard self.selected, self.window.isVisible, self.window.attachedSheet == nil else { return }
             switch result {
             case .success(let (profile, text)):
                 let enrollment = PhoneEnrollment(window: self.window, profile: profile, text: text)
@@ -691,7 +748,6 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
     private func updateConnectionStatus(_ message: String) {
         status.stringValue = message.replacingOccurrences(of: "\n", with: " · ")
         status.toolTip = message
-        window.tab.toolTip = message
         updateConnectionBar()
     }
 
@@ -972,18 +1028,10 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
     }
 
     private func connectionFailed(_ message: String) {
-        let failedHost = restoringOnLaunch ? activeHost : nil
         let retry = web != nil || restoringOnLaunch
         disconnect(message)
         connectionFailure = retry ? "重连失败" : "连接失败"
         updateConnectionBar()
-        guard let failedHost else { return }
-        // Let any installation sheet finish dismissing. A new attempt supersedes this one.
-        let id = connectionID
-        DispatchQueue.main.async { [weak self] in
-            guard let self, self.connectionID == id, self.window.isVisible else { return }
-            self.presentHostPicker(forPhone: false, failure: L("无法恢复 %@ · %@", failedHost, message.prefix(240)))
-        }
     }
 
     private func pathChanged(_ route: String) {
@@ -1147,7 +1195,7 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
             config.userContentController.add(self, name: "interactiveHTML")
             config.userContentController.add(self, name: "browserHTML")
             config.userContentController.add(self, name: "browserHTMLFile")
-            browser = WKWebView(frame: .zero, configuration: config)
+            browser = WorkspaceWebView(frame: .zero, configuration: config)
             browser.translatesAutoresizingMaskIntoConstraints = false
             browser.navigationDelegate = self
             browser.uiDelegate = self
@@ -1169,8 +1217,14 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         if let host = activeHost {
             query.append(URLQueryItem(name: "label", value: host))
             query.append(URLQueryItem(name: "hostKey", value: host))
-            if let path = app?.preferences.path(for: host) {
-                query.append(URLQueryItem(name: "path", value: path))
+            if let prefs = app?.preferences {
+                if let path = prefs.path(for: host) {
+                    query.append(URLQueryItem(name: "path", value: path))
+                }
+                query.append(URLQueryItem(name: "descendants", value: prefs.includesDescendants(for: host) ? "1" : "0"))
+                if let tab = prefs.lastTab(for: host) {
+                    query.append(URLQueryItem(name: "lastTab", value: tab))
+                }
             }
         }
         if let settings = app?.preferences.displaySettingsJSON {
@@ -1206,12 +1260,8 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         finishStartup()
         interactivePreview.close()
         previewWindow?.close()
-        if restoringOnLaunch {
-            restoringOnLaunch = false
-            assignedHost = nil
-            window.title = "Vibe Anywhere"
-            window.tab.title = window.title
-        }
+        // Keep the failed host available for an explicit retry in the switcher.
+        restoringOnLaunch = false
         phoneEnrollment?.cancel()
         phoneRequest?.cancel()
         finishPhoneRequest()
@@ -1275,7 +1325,7 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         app?.broadcastTabs()
     }
 
-    // MARK: Session tabs shared across host windows
+    // MARK: Session tabs shared across hosts
 
     private func jsString(_ value: String) -> String {
         guard let data = try? JSONEncoder().encode(value), let text = String(data: data, encoding: .utf8) else {
@@ -1284,11 +1334,11 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         return text
     }
 
-    func setForeignTabs(_ tabs: [[String: Any]]) {
+    func setForeignTabs(_ tabs: [[String: Any]], hosts: [[String: Any]]) {
         guard let browser = web,
-              let data = try? JSONSerialization.data(withJSONObject: tabs),
+              let data = try? JSONSerialization.data(withJSONObject: [tabs, hosts]),
               let json = String(data: data, encoding: .utf8) else { return }
-        browser.evaluateJavaScript("window.workspaceForeignTabs?.(\(json))", completionHandler: nil)
+        browser.evaluateJavaScript("window.workspaceForeignTabs?.(...\(json))", completionHandler: nil)
     }
 
     func updateLanguage() {
@@ -1488,7 +1538,7 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
               target.path == "/", URLComponents(url: target, resolvingAgainstBaseURL: false)?
                 .queryItems?.contains(URLQueryItem(name: "previewWindow", value: "1")) == true else { return nil }
         previewWindow?.close()
-        let browser = WKWebView(frame: .zero, configuration: configuration)
+        let browser = WorkspaceWebView(frame: .zero, configuration: configuration)
         browser.pageZoom = app?.pageZoom ?? 1
         browser.navigationDelegate = self
         browser.uiDelegate = self
@@ -1602,30 +1652,39 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         case "workspaceSidebar":
             if let state = message.body as? String { updateSidebar(state) }
         case "workspaceFocus":
-            if message.body as? String == "present", focusLayout {
+            if message.body as? String == "present", selected, focusLayout {
                 app?.presentFocusWindow(window)
                 return
             }
             guard let enabled = message.body as? Bool else { return }
             focusLayout = enabled
             updateConnectionBar()
-            if !enabled { app?.dismissFocusWindow(window) }
+            if selected && !enabled { app?.dismissFocusWindow(window) }
         case "workspaceLocation":
             guard let location = message.body as? [String: String],
                   let host = activeHost, let path = location["path"] else { return }
-            app?.preferences.rememberPath(path, for: host)
+            app?.preferences.rememberPath(path, for: host, descendants: location["descendants"] != "0")
         case "workspaceTabs":
             guard let text = message.body as? String, let data = text.data(using: .utf8),
                   let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let action = payload["action"] as? String else { return }
-            if action == "sync" {
+            if action == "switchHost", selected, window.isKeyWindow, window.attachedSheet == nil,
+               let host = payload["host"] as? String, let target = app?.window(for: host) {
+                target.show()
+            } else if action == "hosts", selected, window.isKeyWindow, window.attachedSheet == nil {
+                presentHostPicker(forPhone: false)
+            } else if action == "sync" {
                 guard let host = payload["host"] as? String, host == activeHost else { return }
                 tabReport = payload["tabs"] as? [[String: Any]] ?? []
+                if let current = tabReport.first(where: { $0["active"] as? Bool == true }) {
+                    app?.preferences.rememberActiveTab(current, for: host)
+                }
                 tabHostLabel = payload["hostLabel"] as? String ?? host
                 hasPinnedTabs = payload["pinned"] as? Bool ?? false
                 app?.rememberPinnedHost(hasPinnedTabs, for: host)
                 app?.broadcastTabs()
             } else if let host = payload["host"] as? String, let key = payload["key"] as? String {
+                if action == "activate" && (!selected || window.attachedSheet != nil) { return }
                 app?.tabAction(action, host: host, key: key)
             }
         case "workspaceOpenFile":
@@ -1641,10 +1700,9 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
                 target.pendingFileOpen = payload
                 target.flushPendingFileOpen()
             } else {
-                app?.open(host, from: self)
+                app?.open(host, from: self, background: true)
                 guard let target = app?.window(for: host) else { return }
                 target.pendingFileOpen = payload
-                self.show()
                 target.flushPendingFileOpen()
             }
         default:
@@ -1878,7 +1936,7 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         guard web === webView, reconnect == nil, tunnel?.isLive == true, webView.url?.port == origin?.port else { return }
         if pageLoaded { pageReloads += 1 } else { pageLoaded = true }
         restoringOnLaunch = false
-        if window.isKeyWindow, let activeHost { app?.preferences.rememberHost(activeHost) }
+        if selected, window.isKeyWindow, let activeHost { app?.preferences.rememberHost(activeHost) }
         recovery.connected()
         lastVerified = Date()
         pageRecoveryNeeded = false
@@ -1900,7 +1958,7 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
                 } catch { }
             }
         }
-        // A freshly loaded page needs the tabs other host windows already reported.
+        // A freshly loaded page needs the tabs already reported by other hosts.
         app?.broadcastTabs()
         flushPendingFileOpen()
         seedSharedLayoutIfNeeded()
@@ -2097,7 +2155,7 @@ final class WorkbenchApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        NSWindow.allowsAutomaticWindowTabbing = true
+        NSWindow.allowsAutomaticWindowTabbing = false
         if let saved = preferences.displayDefaults {
             preferences.applyDisplay(saved)
             zoomPercent = saved.zoom
@@ -2128,7 +2186,15 @@ final class WorkbenchApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
             }
             return nil
         }
-        let first = WorkspaceWindow(app: self)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1140, height: 760),
+                              styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                              backing: .buffered, defer: false)
+        window.tabbingMode = .disallowed
+        window.collectionBehavior.insert(.fullScreenPrimary)
+        window.isReleasedWhenClosed = false
+        window.minSize = NSSize(width: 620, height: 420)
+        window.center()
+        let first = WorkspaceWindow(app: self, window: window)
         windows.append(first)
         first.show()
         NSApp.activate(ignoringOtherApps: true)
@@ -2172,7 +2238,7 @@ final class WorkbenchApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         defer { upgradePromptScheduled = false }
         let pending = upgrades.waiting
         guard upgrades.ready, let first = pending.first else { return }
-        // An application-modal decision stays visible across native window tabs.
+        // Keep one upgrade prompt across hosts.
         let dialog = NSAlert()
         dialog.messageText = L("更新 %@ 台主机的工作台？", pending.count)
         let list = pending.map { "\($0.0)    \($0.1.installed)" }.joined(separator: "\n")
@@ -2191,12 +2257,12 @@ final class WorkbenchApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         }
     }
 
-    func open(_ alias: String, from current: WorkspaceWindow, restoring: Bool = false) {
+    func open(_ alias: String, from current: WorkspaceWindow, restoring: Bool = false, background: Bool = false) {
         guard SSHHost.valid(alias), windows.contains(where: { $0 === current }) else { return }
         UserDefaults.standard.set(Array(([alias] + recentHosts.filter { $0 != alias }).prefix(12)),
                                   forKey: recentPreference)
         if let existing = windows.first(where: { $0.assignedHost == alias }) {
-            existing.show()
+            if !restoring && !background { existing.show() }
             existing.openHost(alias, restoring: restoring)
             return
         }
@@ -2204,11 +2270,11 @@ final class WorkbenchApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
             current.openHost(alias, restoring: restoring)
             return
         }
-        let next = WorkspaceWindow(app: self)
+        let next = WorkspaceWindow(app: self, window: current.window)
         windows.append(next)
-        current.window.addTabbedWindow(next.window, ordered: .above)
-        next.show()
+        if !restoring && !background { next.show() }
         next.openHost(alias, restoring: restoring)
+        broadcastTabs()
     }
 
     func window(for host: String) -> WorkspaceWindow? {
@@ -2224,11 +2290,13 @@ final class WorkbenchApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         preferences.rememberPinned(pinned, for: alias)
     }
 
-    // Session tabs are shared across host windows: every window sees the tabs of the others.
+    // Share session tabs with the other hosts, including inactive pages.
     func broadcastTabs() {
-        let groupOrder = windows.first?.window.tabGroup?.windows ?? []
-        func rank(_ window: WorkspaceWindow) -> Int { groupOrder.firstIndex { $0 === window.window } ?? Int.max }
-        let ordered = windows.sorted { rank($0) < rank($1) }
+        let ordered = windows
+        let hosts = ordered.compactMap { item -> [String: Any]? in
+            guard let host = item.hostAlias else { return nil }
+            return ["key": host, "connected": item.hostConnected]
+        }
         var all: [[String: Any]] = []
         for window in ordered {
             guard let host = window.hostAlias else { continue }
@@ -2242,7 +2310,7 @@ final class WorkbenchApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         }
         for window in ordered {
             guard let host = window.hostAlias else { continue }
-            window.setForeignTabs(all.filter { ($0["host"] as? String) != host })
+            window.setForeignTabs(all.filter { ($0["host"] as? String) != host }, hosts: hosts)
         }
     }
 
@@ -2269,7 +2337,24 @@ final class WorkbenchApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
 
     private var activeWindow: WorkspaceWindow? {
         let key = NSApp.keyWindow?.sheetParent ?? NSApp.keyWindow ?? NSApp.mainWindow
-        return windows.first { $0.window === key }
+        return windows.first { $0.selected && $0.window === key }
+    }
+
+    var openHosts: [String] { windows.compactMap(\.hostAlias) }
+
+    func closeHostIfMultiple(_ current: WorkspaceWindow) -> Bool {
+        guard windows.count > 1, let index = windows.firstIndex(where: { $0 === current }) else { return false }
+        windows.remove(at: index)
+        windows[min(index, windows.count - 1)].show()
+        current.shutdown()
+        broadcastTabs()
+        return true
+    }
+
+    @objc private func cycleHost(_ sender: NSMenuItem) {
+        guard let current = activeWindow, current.window.attachedSheet == nil,
+              let index = windows.firstIndex(where: { $0 === current }) else { return }
+        windows[(index + sender.tag + windows.count) % windows.count].show()
     }
 
     @objc private func openHostDialog() { activeWindow?.chooseHost() }
@@ -2278,10 +2363,10 @@ final class WorkbenchApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
     @objc private func reloadActivePage() { activeWindow?.reloadPage() }
     @objc private func toggleFocus() { activeWindow?.toggleFocus() }
 
-    // Native full screen belongs to the host tab group. A pre-existing full screen belongs to the user.
+    // Only dismiss full screen if focus mode initiated it for this window.
     private func ownsFocusWindow(_ window: NSWindow) -> Bool {
         guard let focusWindow else { return false }
-        return window === focusWindow || window.tabGroup?.windows.contains(focusWindow) == true
+        return window === focusWindow
     }
 
     func presentFocusWindow(_ window: NSWindow) {
@@ -2342,6 +2427,8 @@ final class WorkbenchApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
+        case #selector(cycleHost(_:)):
+            return windows.count > 1 && activeWindow != nil && activeWindow?.window.attachedSheet == nil
         case #selector(toggleFocus):
             return activeWindow?.window === NSApp.keyWindow && zoomTarget(NSApp.keyWindow)
         case #selector(zoomIn), #selector(zoomOut), #selector(resetZoom), #selector(saveCurrentDisplay):
@@ -2472,11 +2559,15 @@ final class WorkbenchApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         let phone = view.addItem(withTitle: L("手机扫码添加连接…"), action: #selector(exportPhoneCode), keyEquivalent: "")
         phone.target = self
         view.addItem(.separator())
-        let previous = view.addItem(withTitle: L("上一台主机"), action: #selector(NSWindow.selectPreviousTab(_:)), keyEquivalent: "[")
+        let previous = view.addItem(withTitle: L("上一台主机"), action: #selector(cycleHost(_:)), keyEquivalent: "[")
+        previous.target = self
+        previous.tag = -1
         previous.keyEquivalentModifierMask = [.command, .shift]
-        let next = view.addItem(withTitle: L("下一台主机"), action: #selector(NSWindow.selectNextTab(_:)), keyEquivalent: "]")
+        let next = view.addItem(withTitle: L("下一台主机"), action: #selector(cycleHost(_:)), keyEquivalent: "]")
+        next.target = self
+        next.tag = 1
         next.keyEquivalentModifierMask = [.command, .shift]
-        let close = view.addItem(withTitle: L("关闭主机标签页"), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        let close = view.addItem(withTitle: L("关闭当前主机"), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         close.keyEquivalentModifierMask = [.command]
         NSApp.mainMenu = main
     }

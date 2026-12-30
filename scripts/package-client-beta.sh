@@ -4,10 +4,18 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 app=${1:?Provide the built .app}
 remote=${2:?Provide the verified remote bundle directory}
+mode=${3:---all}
+case "$mode" in
+    --all|--mac-android) ;;
+    *) echo "Expected --all or --mac-android" >&2; exit 1 ;;
+esac
 tool="${ANDROID_SDK_ROOT:?}/build-tools/35.0.1"
 plist="$app/Contents/Info.plist"
 version=$(plutil -extract VibeClientVersion raw "$plist")
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-(beta|rc)\.[1-9][0-9]{0,8})?$ ]]
+[[ "$version" == "$(node -p "require('./packaging/package.json').version")" ]] || {
+    echo "Mac version differs from packaging/package.json" >&2; exit 1
+}
 [[ $(plutil -extract CFBundleIdentifier raw "$plist") == app.vibeanywhere.standalone.mac ]]
 codesign --verify --strict --all-architectures "$app"
 # Some Xcode versions parse a second architecture as another input file.
@@ -44,13 +52,15 @@ ditto --norsrc --noextattr --noacl -c -k --keepParent "$app" "$stage/beta/$zip"
 ditto -x -k "$stage/beta/$zip" "$stage/check"
 codesign --verify --strict --all-architectures "$stage/check/Vibe Anywhere.app"
 install -m 644 "$apk" "$stage/beta/vibe-anywhere-$version-android.apk"
-if [[ "${3:-}" == --all ]]; then
+if [[ "$mode" == --all ]]; then
     win="vibe-anywhere-$version-windows-x64.zip"
     ipa="vibe-anywhere-ios-$version-unsigned.ipa"
     install -m 644 "dist/$win" "dist/ios-v$version/$ipa" "$stage/beta"
     python3 - "$stage/beta" "$remote" "$version" "$win" "$ipa" <<'PY'
 from pathlib import Path
 import hashlib
+import io
+import os
 import plistlib
 import re
 import sys
@@ -64,6 +74,17 @@ with ZipFile(dest / ipa) as app:
     info = plistlib.loads(app.read(plist))
     if info["VibeClientVersion"] != version or sorted(info["UIDeviceFamily"]) != [1, 2]:
         sys.exit("Expected a matching iPhone and iPad build")
+for filename, root in [(ipa, plist.removesuffix("Info.plist")), (f"vibe-anywhere-{version}-android.apk", "assets/")]:
+    with ZipFile(dest / filename) as app:
+        if not {root + "workspace.zip", root + "workspace.json"}.intersection(app.namelist()):
+            if os.environ.get("VIBE_REQUIRE_EMBEDDED_WORKSPACE") == "1":
+                sys.exit(f"{filename} is missing its embedded workspace")
+            continue
+        app.getinfo(root + "workspace.json")
+        with ZipFile(io.BytesIO(app.read(root + "workspace.zip"))) as embedded:
+            for name in ("server.tar.gz", "bootstrap.py", "SHA256SUMS"):
+                if embedded.read(f"remote-{version}/{name}") != (remote / name).read_bytes():
+                    sys.exit(f"{filename} and Linux differ at {name}")
 with ZipFile(dest / win) as desktop:
     # Compress-Archive may use backslashes in archive member names.
     members = {name.replace("\\", "/"): name for name in desktop.namelist()}

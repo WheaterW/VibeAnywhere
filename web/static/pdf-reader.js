@@ -85,6 +85,7 @@ class PdfReader {
 
   destroy() {
     this.abort.abort();
+    for (const pending of this.pendingPages.values()) pending.controller.abort();
     this.observe.disconnect();
     clearTimeout(this.detailTimer);
     cancelAnimationFrame(this.frame);
@@ -343,8 +344,19 @@ class PdfReader {
     if (input !== document.activeElement) input.value = page;
     $("file-prev").disabled = page === 1;
     $("file-next").disabled = page === this.count;
-    const start = Math.max(1, page - 4, this.visiblePage(0) - 1);
-    const stop = Math.min(this.count, page + 4, this.visiblePage(this.height) + 1);
+    this.firstVisible = this.visiblePage(0);
+    this.lastVisible = this.visiblePage(this.height);
+    const start = Math.max(1, page - 4, this.firstVisible - 1);
+    const stop = Math.min(this.count, page + 4, this.lastVisible + 1);
+    // Release both network slots on a distant jump. An in-flight next page
+    // becomes the foreground request when the reader advances.
+    for (const [key, pending] of this.pendingPages) {
+      const n = Math.abs(key);
+      if (n < start || n > stop || (key < 0 && (this.zoom <= 1.1 || n < page || n > page + 1))) {
+        pending.controller.abort();
+        this.pendingPages.delete(key);
+      }
+    }
     for (const [n, sheet] of this.sheets) {
       if (n >= start && n <= stop) continue;
       this.sheets.delete(n);
@@ -367,11 +379,23 @@ class PdfReader {
 
   pump() {
     if (this.abort.signal.aborted) return;
-    const priority = sheet => Math.abs(sheet.page - this.file.page);
+    // Visible sheets first, then the first unread one. On a tie, a forward
+    // turn should not wait behind the previous page just because it came first.
+    const page = this.file.page;
+    const priority = ({page:n}) => {
+      if (n === page) return 0;
+      if (n > this.lastVisible) return 10;
+      if (n < this.firstVisible) return 11;
+      return 2 * Math.abs(n - page) + Number(n < page);
+    };
     const order = [...this.sheets.values()].sort((a, b) => priority(a) - priority(b));
     for (const sheet of order) {
       if (this.requests >= 2) break;
-      const detail = sheet.ready && sheet.page === this.detailPage && !sheet.detailed;
+      const detail = sheet.ready && this.detailPage === page && !sheet.detailed &&
+        (sheet.page === page || sheet.page === page + 1);
+      if (sheet.prefetchFailed && sheet.page >= this.firstVisible && sheet.page <= this.lastVisible) {
+        sheet.failed = sheet.prefetchFailed = false;
+      }
       if (!sheet.loading && !sheet.failed && (!sheet.ready || detail)) this.load(sheet, detail);
     }
   }
@@ -382,19 +406,21 @@ class PdfReader {
     const cached = PdfReader.cachedPage(key);
     if (cached) return cached;
     const pendingKey = detail ? -page : page;
-    if (this.pendingPages.has(pendingKey)) return this.pendingPages.get(pendingKey);
+    if (this.pendingPages.has(pendingKey)) return this.pendingPages.get(pendingKey).request;
+    const controller = new AbortController();
     const params = {path, page};
     if (detail) params.detail = 1;
-    const request = api("/api/file-preview", {host, params, signal: this.abort.signal}).then(result => {
+    const request = api("/api/file-preview", {host, params, signal: controller.signal}).then(result => {
+      if (controller.signal.aborted) throw new DOMException("Cancelled", "AbortError");
       if (revision && result.revision !== revision) throw new Error(uiText("PDF 文件已更新，请刷新预览"));
       PdfReader.cachePage(key, result.image);
       return result.image;
     });
-    this.pendingPages.set(pendingKey, request);
+    this.pendingPages.set(pendingKey, {request, controller});
     try {
       return await request;
     } finally {
-      this.pendingPages.delete(pendingKey);
+      if (this.pendingPages.get(pendingKey)?.request === request) this.pendingPages.delete(pendingKey);
     }
   }
 
@@ -424,8 +450,12 @@ class PdfReader {
       }
     } catch (error) {
       if (this.sheets.get(page) !== sheet) return;
+      if (error.name === "AbortError") return;
       if (sheet.ready) sheet.detailed = true; // Keep the standard page on a failed upgrade.
-      else {
+      else if (page < this.firstVisible || page > this.lastVisible) {
+        // Retry once in the foreground rather than displaying a speculative error.
+        sheet.failed = sheet.prefetchFailed = true;
+      } else {
         sheet.failed = true;
         const retry = button(uiText("第 ") + page + uiText(" 页加载失败 · 重试"), "secondary pdf-retry", () => {
           sheet.failed = false;

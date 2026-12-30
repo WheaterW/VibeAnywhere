@@ -11,11 +11,11 @@ Start a task or resume an existing session directly from your phone, tablet, or 
 **What you need.** Bring your own [Linux server and SSH account](docs/en/quickstart.md#linux). Install and sign in to your chosen agent on the server. **To connect directly over the internet, you must be able to log in over SSH using the server’s public IP address and SSH port.** You can also reach a private server through an SSH jump host.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/workspace-0.3.0-en-dark.png">
-  <img src="docs/assets/workspace-0.3.0-en-light.png" alt="Vibe Anywhere 0.3.0 with project sessions, a Codex reply comparing search performance and the new chat controls" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/workspace-0.3.1-en-dark.png">
+  <img src="docs/assets/workspace-0.3.1-en-light.png" alt="Vibe Anywhere 0.3.1 with project sessions, a Codex reply comparing search performance and the new chat controls" width="100%">
 </picture>
 
-[Light](docs/assets/workspace-0.3.0-en-light.png) · [Dark](docs/assets/workspace-0.3.0-en-dark.png)　*The host, project, conversation and benchmark figures are fictional.*
+[Light](docs/assets/workspace-0.3.1-en-light.png) · [Dark](docs/assets/workspace-0.3.1-en-dark.png)　*The host, project, conversation and benchmark figures are fictional.*
 
 **Language**　The app supports English and Simplified Chinese. It follows the system by default. You can [choose a language](docs/en/quickstart.md#language) independently on each device.
 
@@ -23,16 +23,18 @@ Start a task or resume an existing session directly from your phone, tablet, or 
 
 Choose your platform on [GitHub Releases](https://github.com/WheaterW/VibeAnywhere/releases). iPhone and iPad share one IPA that you sign locally. Use the matching Linux workspace for all four clients.
 
-**[Download 0.3.0](https://github.com/WheaterW/VibeAnywhere/releases/tag/v0.3.0)**　Choose a light or dark workspace and six accents, manage Codex goals in chat, and download or organize folders. See the [changelog](CHANGELOG.md) and [test checklist](docs/en/release-checklist.md).
+Release builds include additional modules such as the AI multi-agent collaboration engine. These modules are not currently open source.
 
-**Device testing**　Tested on macOS and Android devices. Windows and iOS / iPadOS have not yet been tested on physical devices. [Report any issues on GitHub](https://github.com/WheaterW/VibeAnywhere/issues).
+**[Download 0.4.0](https://github.com/WheaterW/VibeAnywhere/releases/tag/v0.4.0)** Update the Linux workspace as well. See the [changelog](CHANGELOG.md) and [test checklist](docs/en/release-checklist.md).
+
+**Device testing**　Version 0.3.0 was tested on macOS and Android devices. Physical device testing is pending for 0.4.0 on all platforms. [Report an issue](https://github.com/WheaterW/VibeAnywhere/issues).
 
 | Platform | Status | Start here |
 | --- | --- | --- |
-| macOS 14+ · Apple Silicon / Intel | 0.3.0 | [Install the universal ZIP and connect](docs/en/quickstart.md#macos) |
-| Android 9+ | 0.3.0 | [Pair by QR code or connect manually](docs/en/quickstart.md#android) |
-| iOS / iPadOS 17+ | 0.3.0 | [Download, sign and install the IPA](ios/README.en.md#ipa) |
-| Windows 10/11 x64 | 0.3.0 | [Download ZIP](https://github.com/WheaterW/VibeAnywhere/releases/download/v0.3.0/vibe-anywhere-0.3.0-windows-x64.zip) · [Install and connect](windows/README.en.md) |
+| macOS 14+ · Apple Silicon / Intel | 0.4.0 | [Install the universal ZIP and connect](docs/en/quickstart.md#macos) |
+| Android 9+ | 0.4.0 | [Pair by QR code or connect manually](docs/en/quickstart.md#android) |
+| iOS / iPadOS 17+ | 0.4.0 | [Download, sign and install the IPA](ios/README.en.md#ipa) |
+| Windows 10/11 x64 | 0.4.0 | [Download ZIP](https://github.com/WheaterW/VibeAnywhere/releases/download/v0.4.0/vibe-anywhere-0.4.0-windows-x64.zip) · [Install and connect](windows/README.en.md) |
 
 The Mac and Windows clients can install the workspace service on the server, or you can [install it manually](docs/en/quickstart.md#manual). It listens only on `127.0.0.1`. Keep the workspace port private. An authorized device can edit files and run commands as that user. See the [access model](SECURITY.md). For shell access alone, you can skip agent setup.
 

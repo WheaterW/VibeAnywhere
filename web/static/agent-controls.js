@@ -225,9 +225,12 @@ function quotaLabel(w, kind, count) {
   return w.minutes % 60 === 0 ? uiText("{0} 小时额度", w.minutes / 60) : uiText("{0} 分钟", w.minutes);
 }
 
-function quotaBeijingTime(seconds) {
-  // The API returns Unix seconds. Keep the fixed offset independent of device time zone.
-  return new Date((seconds + 8 * 3600) * 1000).toISOString().slice(0, 19).replace("T", " ") + " (UTC+8)";
+function quotaBeijingTime(timestamp) {
+  // Live checks use milliseconds, while log snapshots use ISO timestamps.
+  const time = typeof timestamp === "string" ? Date.parse(timestamp) : timestamp;
+  const date = new Date(time + 8 * 3600 * 1000);
+  if (!Number.isFinite(time) || !Number.isFinite(date.getTime())) return "";
+  return date.toISOString().slice(0, 19).replace("T", " ") + " (UTC+8)";
 }
 
 function usageRows(lines) {
@@ -360,16 +363,14 @@ const AgentControls = {
     const command = usageCommands.get(kind);
     if (!command) return;
     ctx.refreshNote = ctx.error = "";
+    ctx.waitingUsage = true;
+    ctx.usageVerified = false;
     // Check the writer RPC or account CLI first, even while a task runs.
     // Claude's history only has model metadata, so go straight to /usage.
     if (kind === "agy" || (kind === "codex" && ctx.id)) {
       const result = await this.load(ctx,true);
       if (result !== "unverified" || !this.valid(ctx) || ctx.command || ctx.quota) return;
-    } else {
-      const old = this.info(ctx.view);
-      if (old?.live) ctx.view.agentInfo = {...old,live:false};
     }
-    ctx.waitingUsage = true;
     this.render(ctx);
     this.start(ctx, command, {automatic:true});
   },
@@ -384,10 +385,8 @@ const AgentControls = {
     const signal = ctx.abort.signal;
     const timeout = setTimeout(() => ctx.abort.abort(), 11000);
     const live = refresh && kind === "codex";
-    const previous = this.info(ctx.view);
-    if (previous?.live) ctx.view.agentInfo = {...previous, live:false};
     this.render(ctx);
-    let received = false, verified = false, expired = false;
+    let received = false, expired = false;
     const read = async refresh => {
       try {
         const info = await api("/api/agent-info", {host: ctx.host, signal,
@@ -395,10 +394,17 @@ const AgentControls = {
         if (!this.valid(ctx) || ctx.command || signal.aborted || info.id !== (ctx.id || "") || info.kind !== kind) return;
         received = true;
         const old = this.info(ctx.view);
-        const useful = info.windows?.length && (!verified || info.live);
-        if (useful && info.live) verified = true;
-        ctx.view.agentInfo = {...old, ...info, id:ctx.id, ...(!useful && old?.windows?.length ?
-          {windows:old.windows, updated:old.updated, live:old.live} : {})};
+        // Logs can update context and model metadata, but must never replace
+        // a live quota, even one obtained before this panel was opened.
+        const {windows, updated, live: fromLive, ...metadata} = info;
+        const next = {...old, ...metadata, id:ctx.id};
+        if (windows?.length && (fromLive || !old?.live)) {
+          next.windows = windows;
+          next.live = Boolean(fromLive);
+          next.updated = updated ?? (fromLive ? Date.now() : undefined);
+          if (fromLive) ctx.usageVerified = true;
+        }
+        ctx.view.agentInfo = next;
         this.render(ctx);
       } catch (error) {
         if (error.status === 401) expired = true;
@@ -409,12 +415,14 @@ const AgentControls = {
       if (!this.valid(ctx) || ctx.command || ctx.quota) return;
       if (expired) ctx.error = uiText("连接授权已过期，请在 App 中重新连接。");
       else if (!received) ctx.error = signal.aborted ? uiText("读取超时，请刷新重试。") : uiText("读取失败，请重试。");
-      else if ((live || kind === "agy") && !verified && !this.info(ctx.view)?.windows?.length) ctx.refreshNote = uiText("未获取到实时额度，请稍后刷新。");
-      if (!expired) return verified ? "live" : "unverified";
+      else if ((live || kind === "agy") && !ctx.usageVerified && !this.info(ctx.view)?.windows?.length) ctx.refreshNote = uiText("未获取到实时额度，请稍后刷新。");
+      if (!expired) return ctx.usageVerified ? "live" : "unverified";
     }
     finally {
       clearTimeout(timeout);
       ctx.loading = false;
+      // Keep the panel pending across the handoff to the terminal check.
+      if (ctx.usageVerified || expired) ctx.waitingUsage = false;
       if (this.valid(ctx)) { this.toolbar(); this.render(ctx); }
     }
   },
@@ -587,11 +595,13 @@ const AgentControls = {
     ctx.abort?.abort();
     clearTimeout(ctx.timer);
     const auto = previous?.auto ?? autoPage;
+    ctx.waitingUsage = false;
     ctx.quota = {...page, history, auto};
     ctx.phase = "result";
     ctx.error = ctx.refreshNote = "";
     ctx.stalled = null;
     ctx.usageOverlay = page.canClose;
+    ctx.usageVerified = true;
     ctx.view.agentInfo = {id:ctx.id, kind:"agy", windows, updated:Date.now(), live:true};
     if (auto && page.last < page.total) {
       const current = ctx.quota;
@@ -902,6 +912,7 @@ const AgentControls = {
           JSON.stringify(windows) !== JSON.stringify(usageRows(ctx.before.split("\n"))))) {
         ctx.usageOverlay = overlay;
         ctx.cost = cost;
+        ctx.usageVerified = true;
         view.agentInfo = {...this.info(view), id: ctx.id, kind, windows, updated: Date.now(), live: true};
         ctx.phase = "result";
         ctx.stalled = null;
@@ -1030,6 +1041,7 @@ const AgentControls = {
     }
     body.removeAttribute?.("aria-busy");
     const info = this.info(ctx.view);
+    const pending = ctx.loading || ctx.waitingUsage || ["echo","response"].includes(ctx.phase);
     const nodes = [];
     const note = text => nodes.push(element("p", "agent-note", text));
     const action = (text, fn, css = "secondary") => nodes.push(button(text, css, fn));
@@ -1042,7 +1054,7 @@ const AgentControls = {
       ctx.tab === "model" ? uiText("模型 / 思考强度") :
       ctx.tab === "usage" ? uiText("额度与上下文") : uiText("更多操作");
     if (ctx.tab === "usage") {
-      const fresh = info?.live && info.windows?.length && !ctx.error && (!ctx.command || ctx.phase === "result") &&
+      const fresh = ctx.usageVerified && info?.live && info.windows?.length && !ctx.error && (!ctx.command || ctx.phase === "result") &&
         !(ctx.quota && ctx.quota.last < ctx.quota.total);
       note(kindName[kind] + " · " + hostLabel(ctx.host) + (fresh ? " · " + uiText("实时额度") : ""));
     }
@@ -1054,6 +1066,13 @@ const AgentControls = {
           this.close();
           interruptSession();
         }, "quiet agent-interrupt");
+        if (kind !== "shell" && !ctx.view.sideChat && !ctx.view.slashInFlight) {
+          action(uiText("退出会话"), () => {
+            if (!this.canInterrupt(ctx) || ctx.view.sideChat || ctx.view.slashInFlight) return;
+            this.close();
+            exitCurrentSession();
+          }, "quiet agent-exit");
+        }
       }
     } else if (ctx.tab === "model" || ctx.tab === "fast") {
       if (!ctx.command && ctx.tab === "model") {
@@ -1139,7 +1158,9 @@ const AgentControls = {
       } else if (ctx.phase === "result") note(ctx.feedback || uiText("已读取当前会话状态。"));
     } else {
       if (ctx.cost) note(uiText("当前会话费用 {0}", ctx.cost));
-      if (info?.windows?.length) {
+      // On first open wait for the live check (including the CLI fallback)
+      // before showing a potentially expired session log.
+      if (info?.windows?.length && (info.live || !pending)) {
         for (const w of info.windows) {
           const label = quotaLabel(w, kind, info.windows.length);
           const expired = w.reset && w.reset * 1000 <= Date.now();
@@ -1150,13 +1171,16 @@ const AgentControls = {
             meter.max = 100; meter.value = w.remaining; meter.setAttribute("aria-label", label || uiText("账号额度"));
             nodes.push(meter);
           }
-          if (w.reset) note(uiText("重置时间 {0}", quotaBeijingTime(w.reset)));
-          else if (w.resetText) note(w.resetText);
+          const reset = w.reset && quotaBeijingTime(w.reset * 1000);
+          if (reset || w.resetText) nodes.push(element("p", "quota-reset",
+            reset ? uiText("重置时间 {0}", reset) : w.resetText));
         }
-        if (kind !== "codex" && info.updated) note(uiText("数据时间 {0}", new Date(info.updated).toLocaleString()));
-        if (!info.live) note(ctx.loading || ["echo","response"].includes(ctx.phase) ? uiText("正在刷新实时额度，当前显示上次记录。") :
-          uiText("来自最近一次会话记录，实际余量可能已变化。"));
-      } else if (!ctx.loading && !ctx.command && !ctx.error && !ctx.cost && !ctx.quota && !ctx.refreshNote) note(uiText("暂无可用的账号额度数据。"));
+        const time = quotaBeijingTime(info.updated);
+        if (time) nodes.push(element("p", "quota-updated",
+          uiText(info.live ? "刷新时间 {0}" : "记录时间 {0}", time)));
+        if (!info.live) note(uiText("来自最近一次会话记录，实际余量可能已变化。"));
+        else if (!pending && !ctx.usageVerified && !ctx.refreshNote && !ctx.error) note(uiText("刷新未成功，显示上次查询结果。"));
+      } else if (!pending && !ctx.command && !ctx.error && !ctx.cost && !ctx.quota && !ctx.refreshNote) note(uiText("暂无可用的账号额度数据。"));
       if (ctx.refreshNote && !ctx.command && !ctx.quota) note(ctx.refreshNote);
       if (ctx.quota) {
         const page = ctx.quota;
@@ -1168,7 +1192,6 @@ const AgentControls = {
       }
       if (info?.context) note(uiText("上次上下文用量 {0} / {1} tokens", info.context.tokens, info.context.size));
       // A native overlay owns the terminal until dismissed. Never replay its command.
-      const pending = ctx.loading || ctx.waitingUsage || ["echo","response"].includes(ctx.phase);
       const completed = ctx.phase === "result" && !ctx.usageOverlay;
       if (!ctx.quota && (!ctx.command || completed || pending)) {
         const refresh = button(pending ? uiText("刷新中…") : uiText("刷新"), "secondary", () => {
@@ -1183,8 +1206,10 @@ const AgentControls = {
         nodes.push(refresh);
       }
     }
-    if (!ctx.error && !ctx.quota && ((ctx.loading && !ctx.command && !info?.windows?.length) ||
-        ["echo","response","moving","confirm","back"].includes(ctx.phase))) note(uiText("正在读取会话状态…"));
+    const reading = ctx.tab === "usage"
+      ? !info?.live && pending
+      : (ctx.loading && !ctx.command && !info?.windows?.length) || ["echo","response","moving","confirm","back"].includes(ctx.phase);
+    if (reading && !ctx.error && !ctx.quota) note(uiText("正在读取会话状态…"));
     if (ctx.error) nodes.push(element("p", "error", ctx.error));
     if (ctx.phase === "unknown" && ctx.stalled !== "echo") action(uiText("重新识别"), () => this.rescan(ctx));
     if (ctx.error || ctx.phase === "menu") action(uiText("在终端操作"), () => { this.close(); displayMode("terminal"); }, "quiet");

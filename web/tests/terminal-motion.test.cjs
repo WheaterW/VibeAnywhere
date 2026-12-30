@@ -55,3 +55,17 @@ test("scroll across a row boundary stays monotonic until the renderer catches up
   history.cancelRowPaint();
   assert.equal(render,null);
 });
+
+test("switching scheme recolors live, background and archived terminals together", () => {
+  const live = {options: {}}, background = {options: {}}, archive = {options: {}};
+  const openSessions = new Map([[1, {terminal: live}], [2, {terminal: background}], [3, {}]]);
+  const {setTerminalScheme, TerminalHistory, terminalAppearance} = vm.runInNewContext(
+    readFileSync(join(__dirname, "../static/terminal-history.js"), "utf8") +
+    "\n({setTerminalScheme, TerminalHistory, terminalAppearance})", {openSessions});
+  TerminalHistory.archive = archive;
+  for (const [mode, color] of [["dark", "#222427"], ["light", "#20242a"]]) {
+    setTerminalScheme(mode);
+    assert.equal(terminalAppearance.theme.background, color);
+    for (const term of [live, background, archive]) assert.equal(term.options.theme, terminalAppearance.theme);
+  }
+});

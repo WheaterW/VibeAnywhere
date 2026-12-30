@@ -47,4 +47,4 @@ Sign in to the target account from a trusted computer. List devices first. Check
 
 Repeat for each authorized account. Revoke any jump-host or central identity grants in the corresponding systems.
 
-Android 0.3.0 build 75 includes a signed workspace. When the dialog shows the bundled source, only an SSH connection to the host is needed. Check the host and save edits first. Use the 0.3.0 desktop client or manual Linux installation to upgrade a 0.2.0 workspace. If SSH loses the confirmation, reconnect and check the installed version before retrying.
+Android 0.4.0 build 79 includes a signed workspace. When the dialog shows the bundled source, only an SSH connection to the host is needed. Check the host and save edits first. Use the 0.4.0 desktop client or manual Linux installation to upgrade a 0.2.0 workspace. If SSH loses the confirmation, reconnect and check the installed version before retrying.

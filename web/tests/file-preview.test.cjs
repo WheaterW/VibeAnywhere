@@ -8,7 +8,7 @@ const source = ["pdf-reader.js", "preview.js"].map(name => readFileSync(join(__d
 const origin = "http://127.0.0.1:18765";
 
 function preview(globals = {}) {
-  return vm.runInNewContext(source + "\n({FilePreview, bindPreviewScale, localFileLink, collectMarkdownAnchors, jumpMarkdown, markdownImageSource, readReportSource})", {
+  return vm.runInNewContext(source + "\n({FilePreview, PreviewTabs, bindPreviewSelection, bindPreviewScale, localFileLink, collectMarkdownAnchors, jumpMarkdown, markdownImageSource, readReportSource})", {
     URL, URLSearchParams, location: new URL(origin), clearTimeout,
     ...globals,
     window: {marked: {Marked: class { use() {} }}, focus() {}, ...globals.window},
@@ -321,7 +321,7 @@ test("dynamic HTML requires an explicit native viewer and drops superseded reque
 });
 
 test("preview shortcuts target the frontmost document and release workspace zoom on close", () => {
-  const nodes = {"file-dialog": {open: false}, "diagram-dialog": {open: false}, "input-dialog": {open:false}};
+  const nodes = {"file-dialog": {open: false,classList:{contains:()=>false}}, "diagram-dialog": {open: false}, "input-dialog": {open:false}};
   const {FilePreview} = preview({$: id => nodes[id]});
   const changes = [];
   FilePreview.pdf = {zoom: 1, scale(value) {changes.push(value); this.zoom = value;}};
@@ -381,4 +381,165 @@ test("preview percentage commits once on Enter or blur, Escape and invalid input
   edit("210％");
   assert.deepEqual(calls, [1.5, 2.1]);
   assert.equal(field.value, "210%");
+});
+
+test("preview Select All is scoped to the current file and respects editors and chat focus", () => {
+  const body = {matches: () => false};
+  const content = body.firstElementChild = {matches: () => true, contains: node => node === content};
+  const dialog = {open: true, contains: node => node === body};
+  const document = {activeElement: body, body: {matches: () => false}};
+  const selected = [];
+  const selection = {selectAllChildren: node => selected.push(node)};
+  const {FilePreview} = preview({document, window: {getSelection: () => selection},
+    $: id => id === "file-body" ? body : dialog});
+  assert.ok(FilePreview.selectContents());
+  document.activeElement = {matches: () => false};
+  assert.equal(FilePreview.selectContents(), false);
+  document.activeElement = document.body;
+  selection.anchorNode = content;
+  assert.ok(FilePreview.selectContents());
+  document.activeElement = body;
+  body.matches = () => true;
+  assert.equal(FilePreview.selectContents(), false);
+  body.matches = () => false;
+  dialog.open = false;
+  assert.equal(FilePreview.selectContents(), false);
+  assert.deepEqual(selected, [content, content]);
+});
+
+test("holding a selection at either file edge scrolls and extends until release", () => {
+  const target = new EventTarget();
+  const content = {matches: () => true, closest: () => null, contains: node => node === content};
+  const body = Object.assign(new EventTarget(), {firstElementChild: content, scrollHeight: 900,
+    scrollTop: 300, clientHeight: 240, clientWidth: 350,
+    getBoundingClientRect: () => ({left: 0, top: 40, bottom: 280, height: 240})});
+  let next, end;
+  const selection = {anchorNode: content, extend(node, offset) { assert.equal(node, content); end = offset; }};
+  const {bindPreviewSelection} = preview({AbortController, $: () => ({open: true}),
+    window: {addEventListener: target.addEventListener.bind(target), getSelection: () => selection},
+    requestAnimationFrame: fn => { next = fn; return 1; }, cancelAnimationFrame: () => { next = null; },
+    document: {caretRangeFromPoint: (x,y) => ({startContainer: content, startOffset: y})}});
+  let start;
+  body.addEventListener = (_, fn) => { start = fn; };
+  bindPreviewSelection(body);
+  start({pointerType: "mouse", pointerId: 2, button: 0, target: content});
+  const move = clientY => target.dispatchEvent(Object.assign(new Event("pointermove"), {
+    pointerId: 2, buttons: 1, clientX: 100, clientY}));
+  move(300);
+  next(16);
+  const down = body.scrollTop;
+  assert.ok(down > 300);
+  next(32);
+  assert.ok(body.scrollTop > down);
+  assert.equal(end, 278);
+  move(20);
+  next(48);
+  next(64);
+  assert.ok(body.scrollTop < down);
+  assert.equal(end, 42);
+  target.dispatchEvent(new Event("pointerup"));
+  move(300);
+  assert.equal(next, null);
+});
+
+test("file tabs use the host and path, restore independent positions, and respect explicit line links", () => {
+  const {PreviewTabs: tabs, FilePreview: reader} = preview();
+  const here = {host: "local", cwd: "/project"};
+  const path = "/project/notes.md";
+  let state = {target: {path}, ...here, position: {top: 321}};
+  reader.windowState = () => state;
+  tabs.activate({path: "./notes.md"}, here);
+  const first = tabs.active;
+  tabs.resolved({...here, path});
+  tabs.activate({path}, {...here, host:"remote"});
+  const second = tabs.active;
+  assert.notEqual(first, second);
+  state = {target: {path}, host:"remote", position:{top: 109}};
+  assert.equal(tabs.activate({path}, here).position.top, 321);
+  assert.equal(tabs.active, first);
+  assert.equal(tabs.items.length, 2);
+  assert.equal(second.state.position.top, 109);
+  assert.equal(tabs.activate({path, line:20}, here), undefined);
+  tabs.activate({path:"notes.md"}, {...here, cwd:"/other", preview:true});
+  assert.equal(tabs.items.length, 3);
+  assert.equal(tabs.active.back, first);
+  tabs.remove(first);
+  assert.equal(tabs.active.back, undefined);
+});
+
+test("closing the active file selects its neighbor, and never discards a dirty editor", () => {
+  let editable = false;
+  const {PreviewTabs: tabs, FilePreview: reader} = preview({MarkdownEditor:{allowLeave: () => editable}});
+  const target = path => ({target:{path}, host:"local"});
+  const a = target("/a"), b = target("/b"), c = target("/c");
+  tabs.items.push(a,b,c);
+  tabs.active = b;
+  let selected;
+  reader.open = (t,ctx) => { selected = ctx; };
+  assert.equal(tabs.close(b), false);
+  assert.equal(tabs.items.length, 3);
+  assert.equal(selected, undefined);
+  editable = true;
+  assert.equal(tabs.close(b), true);
+  assert.equal(selected, c);
+  assert.equal(tabs.items.length, 2);
+  tabs.active = c;
+  tabs.close(c);
+  assert.equal(selected, a);
+});
+
+test("collapsing the file panel preserves content and position without closing a tab", () => {
+  const dialog = {open:true, classList:{add() {}}, close(){this.open=false;}, show(){this.open=true;}};
+  const {PreviewTabs: tabs, FilePreview: reader} = preview({$:id=>id==="file-dialog"?dialog:{focus(){}}});
+  const current = reader.current = {path:"/demo.md"};
+  tabs.active = {path:current.path};
+  tabs.items.push(tabs.active);
+  tabs.render = () => {};
+  reader.setFullscreen = () => {};
+  reader.readingPosition = () => ({top:123});
+  let position;
+  reader.restorePosition = p => {position=p;};
+  tabs.hide();
+  assert.equal(dialog.open, false);
+  assert.equal(reader.current, current);
+  assert.equal(reader.isCurrent(current, reader.request), true);
+  tabs.show();
+  assert.equal(dialog.open, true);
+  assert.equal(position.top, 123);
+  assert.equal(tabs.items.length, 1);
+});
+
+test("discussion and file tabs share the strip, guard unsaved edits and restore reader state", () => {
+  let editable = false, mounted = 0, restored;
+  const dialog = {open:true, classList:{add(){},remove(){}},setAttribute(){},append(){}};
+  const {PreviewTabs:tabs, FilePreview:reader} = preview({
+    $: () => dialog, MarkdownEditor:{allowLeave:()=>editable}, document:{body:{append(){}}},
+  });
+  tabs.render = () => {};
+  reader.current = {path:"/notes.md"};
+  const saved = {target:reader.current,host:"local",position:{top:311}};
+  reader.windowState = () => saved;
+  reader.clearContent = () => {reader.current = null;};
+  tabs.activate(saved.target,saved);
+  const file = tabs.active;
+  const panel = {getAttribute() {return "title";}};
+  const discussion = {panel, enter(){mounted++;},leave(){mounted--;}};
+  assert.equal(tabs.openPanel(discussion),false);
+  assert.equal(tabs.active,file);
+  editable = true;
+  tabs.openPanel(discussion);
+  tabs.openPanel(discussion);
+  assert.equal(tabs.items.length,2);
+  assert.equal(mounted,1);
+  assert.equal(reader.current,null);
+  assert.equal(file.state,saved);
+  reader.open = (target, ctx, link, state) => {restored = tabs.activate(target,ctx,state);};
+  tabs.select(file);
+  assert.equal(restored.position.top,311);
+  assert.equal(mounted,0);
+  tabs.select(discussion);
+  tabs.close(discussion);
+  assert.equal(tabs.active,file);
+  assert.equal(mounted,0);
+  assert.equal(tabs.items.length,1);
 });

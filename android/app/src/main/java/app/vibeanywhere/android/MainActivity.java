@@ -1556,7 +1556,7 @@ public final class MainActivity extends Activity {
     }
 
     private void workspaceBars(boolean dark) {
-        int canvas = dark ? 0xff101722 : CANVAS;
+        int canvas = dark ? 0xff292929 : CANVAS;
         root.setBackgroundColor(canvas);
         getWindow().setStatusBarColor(canvas);
         getWindow().setNavigationBarColor(canvas);
@@ -1574,19 +1574,19 @@ public final class MainActivity extends Activity {
         boolean dark = "dark".equals(mode) || ("system".equals(mode) && systemNightMode());
         if (page.dark == dark) return;
         page.dark = dark;
-        int paper = dark ? 0xff192231 : WHITE;
-        int muted = dark ? 0xffa9b8cd : MUTED;
+        int paper = dark ? 0xff272727 : WHITE;
+        int muted = dark ? 0xffb0b0b0 : MUTED;
         page.top.setBackgroundColor(paper);
-        page.divider.setBackgroundColor(dark ? 0xff324156 : BORDER);
-        page.hostName.setTextColor(dark ? 0xffe5ebf5 : INK);
+        page.divider.setBackgroundColor(dark ? 0xff404040 : BORDER);
+        page.hostName.setTextColor(dark ? 0xffdedede : INK);
         page.hostChevron.setImageTintList(ColorStateList.valueOf(muted));
         page.hostPill.setBackground(new android.graphics.drawable.RippleDrawable(
-                ColorStateList.valueOf(0x248899aa), rounded(dark ? 0xff263346 : 0xfff3f6fa, 10, 0), null));
+                ColorStateList.valueOf(0x248899aa), rounded(dark ? 0xff353535 : 0xfff3f6fa, 10, 0), null));
         for (int i = 0; i < page.top.getChildCount(); i++) {
             View child = page.top.getChildAt(i);
             if (child instanceof ImageButton) ((ImageButton) child).setImageTintList(ColorStateList.valueOf(muted));
         }
-        page.web.setBackgroundColor(dark ? 0xff101722 : CANVAS);
+        page.web.setBackgroundColor(dark ? 0xff292929 : CANVAS);
         if (activePage == page && settings == null) workspaceBars(dark);
     }
 

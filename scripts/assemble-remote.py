@@ -9,7 +9,7 @@ import tarfile
 
 
 WEB_FILES = (
-    "server.py", "worker.py", "conversation.py", "agent_settings.py", "static/index.html", "static/style.css",
+    "server.py", "worker.py", "collaboration.py", "static/collaboration.js", "conversation.py", "agent_settings.py", "static/index.html", "static/style.css",
     "static/i18n.js", "static/delivery.js", "static/agent-controls.js", "static/side-chat.js", "static/app.js", "static/approval.js", "static/conversation.js", "static/file-actions.js",
     "static/files.js", "static/markdown-editor.js", "static/preview.js", "static/pdf-reader.js",
     "static/terminal-history.js", "static/trash.js", "static/va.png",

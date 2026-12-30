@@ -79,7 +79,7 @@ Set `MARKETING_VERSION` to the version without the prerelease suffix. Increment 
 
 ## Package all four clients
 
-Prepare the matching unsigned IPA and place the Windows ZIP in `dist/`. Build Windows using the same Linux bundle generated below. The `--all` flag checks desktop workspace files, the IPA version and device support. Omit it for a Mac and Android build only.
+Packaging defaults to all four clients. Generate the Linux workspace first and use it for each client. Place the Windows ZIP in `dist/` and build the unsigned IPA as described above. Packaging checks versions, embedded workspace files and IPA device support. Set `VIBE_REQUIRE_EMBEDDED_WORKSPACE=1` on the signing machine to reject missing mobile workspaces. Use `--mac-android` only for a separate two-client test.
 
 Prepare both build environments on a Mac. Keep the Android signing directory private and start with fresh output paths. The Mac app uses an ad hoc signature. For optional Developer ID signing and notarization, see the [Mac release guide](../../mac/RELEASE.en.md).
 

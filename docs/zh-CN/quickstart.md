@@ -26,7 +26,7 @@
 
 **手机更新远程工作台**　Android、iPhone 和 iPad 连接时会检查版本，也可以打开右上角「⋯ → 远程工作台」查看版本、更新或回退到上一个安装版本。更新前保存修改，同一账号的其他设备也会短暂断开。
 
-**从 RC1–RC5 升到 0.3.0**　安装新版手机 App 后，可在「⋯ → 远程工作台」点「更新并重连」。Android、iPhone 和 iPad 的正式包都内置同版签名工作台，只需通过 SSH 连接目标主机。未内置工作台的构建从 GitHub Releases 下载同版签名清单和 Linux 包。手机与工作台都会校验安装包，工作台需要 OpenSSL 3。
+**从 0.3.0 或 RC1–RC5 升到 0.4.0**　安装新版手机 App 后，可在「⋯ → 远程工作台」点「更新并重连」。Android、iPhone 和 iPad 的正式包都内置同版签名工作台，只需通过 SSH 连接目标主机。未内置工作台的构建从 GitHub Releases 下载同版签名清单和 Linux 包。手机与工作台都会校验安装包，工作台需要 OpenSSL 3。
 
 新版手机先读取远端当前版本与上一版，在本地判断是否可升级。连接旧工作台时会兼容旧查询方式。安装或回退后，手机会再次读取远端版本。若未能确认，请重连并核对版本再决定是否重试。
 
@@ -65,10 +65,10 @@ Mac 客户端需要能用密钥自动登录。运行 `ssh -o BatchMode=yes dev-l
 
 **下载通用版 ZIP 即可安装，无需编译。** 支持 macOS 14 及以上版本，Apple Silicon 和 Intel 使用同一个包。Mac 版已在本地签名，未经 Apple 公证，包内附带 Linux 服务安装文件。
 
-从项目发布页或维护者处获取 `vibe-anywhere-0.3.0-macos-universal.zip`，保存到「下载」目录。在「终端」中核对文件摘要。
+从项目发布页或维护者处获取 `vibe-anywhere-0.4.0-macos-universal.zip`，保存到「下载」目录。在「终端」中核对文件摘要。
 
 ```bash
-shasum -a 256 "$HOME/Downloads/vibe-anywhere-0.3.0-macos-universal.zip"
+shasum -a 256 "$HOME/Downloads/vibe-anywhere-0.4.0-macos-universal.zip"
 ```
 
 将结果与可信发布渠道提供的 `SHA256SUMS` 中该 ZIP 的摘要逐字比对。如果不同，请停止安装。校验一致后，退出旧版，解压 ZIP，把 `Vibe Anywhere.app` 拖入「应用程序」，双击打开。
@@ -125,7 +125,7 @@ Mac 窗口右上角的「断开」会断开当前标签的 SSH 连接。点窗�
 <a id="manual"></a>
 ## 手动安装 Linux 服务
 
-Mac 或 Windows 客户端已完成安装时跳过此节。手动安装时，在能通过 SSH 登录服务器的电脑上下载 `vibe-anywhere-0.3.0-remote.zip`，对照可信发布渠道提供的 `SHA256SUMS` 校验后解压。在解压出的 `remote-0.3.0` 目录里打开终端，确认能看到下面这三个文件，再上传。开发者也可以在[自行构建](build.md#linux)的 `dist/remote` 目录下执行同样的步骤。
+Mac 或 Windows 客户端已完成安装时跳过此节。手动安装时，在能通过 SSH 登录服务器的电脑上下载 `vibe-anywhere-0.4.0-remote.zip`，对照可信发布渠道提供的 `SHA256SUMS` 校验后解压。在解压出的 `remote-0.4.0` 目录里打开终端，确认能看到下面这三个文件，再上传。开发者也可以在[自行构建](build.md#linux)的 `dist/remote` 目录下执行同样的步骤。
 
 ```bash
 ssh dev-linux 'mkdir -p ~/vibe-remote'

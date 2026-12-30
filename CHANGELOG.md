@@ -2,6 +2,23 @@
 
 [Quickstart](docs/en/quickstart.md) · [Key features](docs/en/features.md)
 
+## 0.4.0
+
+macOS build 122 · Windows x64 build 40 · Android build 79 · iOS and iPadOS build 39 · Linux service `0.4.0`
+
+Side chat groups tool output and supports follow-ups. Session tabs keep their scroll position when switching or pinning. PDF previews preload the next page. Light and dark themes use softer colors.
+
+## 0.3.1
+
+macOS build 98 · Windows x64 build 37 · Android build 76 · iOS and iPadOS build 36 · Linux service `0.3.1`
+
+Update the Linux workspace to see the new interface. Android build 76 also updates the native workspace header and system bars in dark mode.
+
+- Slow side chats now show their status in the panel. The message clears as soon as the terminal confirms the side chat, without resending the question.
+- Refreshing Usage keeps the last successful quota visible while the new check runs. The panel distinguishes reset times, successful refreshes and fallback session records.
+- Dark mode uses neutral gray backgrounds for the workspace, terminals and code blocks. All six accent colors remain available.
+- On Mac and Windows, the sidebar toggle sits below the SSH host switcher, beside Favorite projects or the current session title.
+
 ## 0.3.0 · Stable release
 
 macOS build 97 · Windows x64 build 36 · Android build 75 · iOS and iPadOS build 35 · Linux service `0.3.0`

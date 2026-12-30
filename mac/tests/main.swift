@@ -145,6 +145,20 @@ relaunched.restoreAtLaunch = true
 precondition(preferences.startupHost == "beta" && preferences.path(for: "beta") == "/home/new")
 preferences.rememberPath("", for: "beta")
 precondition(preferences.path(for: "beta") == nil && preferences.path(for: "alpha") == "/projects/测试 + #1")
+// The active session supplies a directory only if the user never selected one.
+let currentTab: [String: Any] = ["kind": "codex", "id": "s1", "cwd": "/work/项目 + #1"]
+preferences.rememberActiveTab(currentTab, for: "alpha")
+preferences.rememberActiveTab(currentTab, for: "beta")
+preferences.rememberActiveTab(currentTab, for: "gamma")
+preferences.rememberPath("/work/项目 + #1", for: "alpha", descendants: false)
+preferences.rememberActiveTab(["kind": "agy", "id": "s2", "cwd": "/other"], for: "alpha")
+let restarted = WorkspacePreferences(defaults: UserDefaults(suiteName: suite)!)
+precondition(restarted.path(for: "alpha") == "/work/项目 + #1" && !restarted.includesDescendants(for: "alpha"))
+precondition(restarted.lastTab(for: "alpha") == "agy:s2")
+precondition(restarted.path(for: "beta") == nil && restarted.includesDescendants(for: "beta"))
+precondition(restarted.path(for: "gamma") == "/work/项目 + #1" && restarted.lastTab(for: "gamma") == "codex:s1")
+restarted.rememberActiveTab(["kind": "shell", "id": NSNull(), "token": "w_test", "cwd": "/"], for: "gamma")
+precondition(restarted.lastTab(for: "gamma") == "shell:w_test" && restarted.path(for: "gamma") == "/")
 // Pinned session tabs remember their host so it reconnects at launch; invalid aliases are ignored.
 preferences.rememberPinned(true, for: "alpha")
 preferences.rememberPinned(true, for: "beta")

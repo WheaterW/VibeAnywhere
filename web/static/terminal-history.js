@@ -1,11 +1,38 @@
 "use strict";
 
+// Both layouts keep a dark terminal. Only the ANSI palette is themed,
+// leaving application-supplied true colors intact.
+const lightTerminalTheme = {
+  background: "#20242a", foreground: "#d2d7df", cursor: "#b2c2d5", cursorAccent: "#20242a",
+  selectionBackground: "#7894b566", black: "#20242a", brightBlack: "#959faa",
+  red: "#dc8985", green: "#87b88d", yellow: "#d1af77", blue: "#80a9d4",
+  magenta: "#b99ccd", cyan: "#78babb", white: "#c4c9d0",
+  brightRed: "#ed9f9b", brightGreen: "#a0cfa6", brightYellow: "#e3c38e", brightBlue: "#9cc0e3",
+  brightMagenta: "#ccb2de", brightCyan: "#95cecd", brightWhite: "#e0e3e6",
+};
+const darkTerminalTheme = {...lightTerminalTheme, background: "#222427", black: "#222427",
+  foreground: "#d0d3d7", cursor: "#c0c6cf"};
+
+function setTerminalScheme(mode) {
+  let theme = mode === "dark" ? darkTerminalTheme : lightTerminalTheme;
+  if (mode === "dark" && typeof getComputedStyle === "function") {
+    const css = getComputedStyle(document.documentElement);
+    const background = css.getPropertyValue("--terminal").trim();
+    const foreground = css.getPropertyValue("--ink").trim() || theme.foreground;
+    if (background) theme = {...theme, foreground, background, black:background, cursorAccent:background};
+  }
+  terminalAppearance.theme = theme;
+  for (const view of openSessions.values()) {
+    if (view.terminal) view.terminal.options.theme = theme;
+  }
+  if (TerminalHistory.archive) TerminalHistory.archive.options.theme = theme;
+}
+
 const terminalAppearance = {
   fontFamily: '"SFMono-Regular", Consolas, "Liberation Mono", monospace',
   lineHeight: 1.15,
   macOptionClickForcesSelection: true,
-  theme: {background: "#111a2d", foreground: "#e6edf8", cursor: "#8eadff",
-    selectionBackground: "#4e689866", black: "#111a2d", brightBlack: "#7890b4"},
+  theme: lightTerminalTheme,
 };
 
 const TerminalClipboard = {

@@ -369,7 +369,7 @@ test("only one pending click survives an xterm write and only on the identical l
   }
 });
 
-test("usage renders the first snapshot immediately and keeps live limits regardless of arrival order", async () => {
+test("usage reads metadata immediately and keeps live limits regardless of arrival order", async () => {
   for (const liveFirst of [false,true]) {
     const f = closing("","",[]);
     const ctx = f.controls.current;
@@ -795,6 +795,7 @@ test("Codex quota highlights remaining percent with a fixed UTC+8 reset, disting
   const f = closing("status", "result", []);
   const ctx = f.controls.current;
   ctx.tab = "usage";
+  ctx.usageVerified = true;
   let nodes;
   f.env.$ = () => ({open:true, replaceChildren(...children) {nodes = children;}});
   f.env.element = (tag, css, text) => ({tag, css, text, setAttribute(key, value) {this[key] = value;}});
@@ -808,12 +809,14 @@ test("Codex quota highlights remaining percent with a fixed UTC+8 reset, disting
   f.renderPanel(ctx);
   assert.equal(nodes.find(n => n.tag === "strong").text, "剩余 42%");
   assert.equal(nodes.find(n => n.tag === "progress").value, 42);
-  assert.ok(nodes.some(n => n.text === "重置时间 2027-01-02 09:34:31 (UTC+8)"));
+  assert.equal(nodes.find(n => n.css === "quota-reset").text, "重置时间 2027-01-02 09:34:31 (UTC+8)");
+  assert.equal(nodes.find(n => n.css === "quota-updated").text, "刷新时间 2026-12-26 23:46:38 (UTC+8)");
   assert.ok(!nodes.some(n => /数据时间|168/.test(n.text)));
   f.view.agentInfo.windows.unshift({minutes:300, remaining:19, reset:Date.parse("2026-12-26T17:05:00Z") / 1000});
   f.renderPanel(ctx);
   assert.deepEqual(nodes.filter(n => n.tag === "strong").map(n => n.text), ["5 小时额度 · 剩余 19%", "每周额度 · 剩余 42%"]);
   assert.ok(nodes.some(n => n.text === "重置时间 2026-12-27 01:05:00 (UTC+8)"));
+  assert.equal(nodes.filter(n => n.css === "quota-updated").length, 1);
 });
 
 const narrowClaude = [
@@ -990,13 +993,17 @@ function usagePanel(kind, live=false) {
   return {...f,requests,get};
 }
 
-test("Usage offers a single guarded refresh and retains the last quota when busy",async()=>{
+function renderedUsage() {
   const f=usagePanel("codex",true), body=f.get("agent-body");
   body.replaceChildren=(...children)=>{body.nodes=children;};
   Object.assign(f.env,{kindName:{codex:"Codex"},hostLabel:x=>x,positionActionPanel(){},
-    element:(tag,css,text)=>({text,setAttribute(){}}),button:(text,css,click)=>({text,click})});
+    element:(tag,css,text)=>({tag,css,text,setAttribute(){}}),button:(text,css,click)=>({text,click})});
   f.controls.render=f.renderPanel;
-  const actions=()=>body.nodes.filter(n=>n.click);
+  return {...f, actions:()=>body.nodes.filter(n=>n.click), labels:()=>body.nodes.map(n=>n.text).join("\n")};
+}
+
+test("Usage offers a single guarded refresh and retains the last quota when busy",async()=>{
+  const f=renderedUsage(), {actions}=f;
   f.controls.open("usage");
   assert.deepEqual(actions().map(n=>n.text),["刷新中…"]);
   assert.equal(actions()[0].disabled,true);
@@ -1007,11 +1014,15 @@ test("Usage offers a single guarded refresh and retains the last quota when busy
   await new Promise(resolve=>setImmediate(resolve));
   assert.deepEqual(f.requests,[0,1,0,1]);
   f.env.rows=["Working (esc to interrupt)"];
-  f.env.api=async()=>({id:"same",kind:"codex",windows:[]});
+  const updated=f.view.agentInfo.updated;
+  f.env.api=async(_, {params})=>({id:"same",kind:"codex",windows:params.refresh?[]:[{remaining:13}],updated:42});
   actions()[0].click();
   await new Promise(resolve=>setImmediate(resolve));
   assert.equal(f.view.agentInfo.windows[0].remaining,83);
-  assert.equal(f.view.agentInfo.live,false);
+  assert.equal(f.view.agentInfo.live,true);
+  assert.equal(f.view.agentInfo.updated,updated);
+  assert.equal(f.controls.current.usageVerified,false);
+  assert.doesNotMatch(f.labels(), /实时额度/);
   assert.deepEqual(f.sent,[]);
   assert.deepEqual(actions().map(n=>n.text),["刷新"]);
 });
@@ -1134,4 +1145,53 @@ test("dismissing Codex immediately after confirmation waits for a split parent r
     assert.equal(c.exiting, null);
     assert.equal(f.view.agentLock, false);
   }
+});
+
+test("refresh and reopen never replace a live quota with the log, but still update context", async () => {
+  const f = renderedUsage();
+  const calls = [];
+  const tick = () => new Promise(resolve => setImmediate(resolve));
+  const base = {id:f.session.id, kind:"codex"};
+  const log = {...base, windows:[{remaining:80, reset:1}], updated:"2026-12-21T23:45:17Z",
+    context:{tokens:186958, size:258400}};
+  const live = {...base, live:true, windows:[{remaining:100, reset:Date.parse("2099-01-05T01:28:11Z")/1000}],
+    updated:Date.parse("2026-12-28T12:00:01Z")};
+  f.env.api = (_, {params}) => new Promise(resolve => { calls[params.refresh] = resolve; });
+  f.controls.open("usage");
+  calls[0](log);
+  await tick();
+  assert.doesNotMatch(f.labels(), /已过期|80%|重置时间|刷新时间|记录时间/);
+  calls[1](live);
+  await tick();
+  for (const reopen of [false,true]) {
+    if (reopen) {
+      f.controls.close();
+      f.controls.open("usage");
+    } else f.actions()[0].click();
+    calls[0]({...log,context:{tokens:187000,size:258400}});
+    await tick();
+    assert.match(f.labels(), /剩余 100%/);
+    assert.match(f.labels(), /重置时间 2099-01-05 09:28:11/);
+    assert.match(f.labels(), /刷新时间 2026-12-28 20:00:01/);
+    assert.match(f.labels(), /187000 \/ 258400/);
+    assert.doesNotMatch(f.labels(), /实时额度|已过期|80%|记录时间/);
+    assert.equal(f.actions()[0].disabled,true);
+    calls[1](reopen ? {...live,windows:[{remaining:99}],updated:live.updated+60000} : live);
+    await tick();
+  }
+  assert.match(f.labels(), /剩余 99%/);
+  assert.match(f.labels(), /刷新时间 2026-12-28 20:01:01/);
+  assert.doesNotMatch(f.labels(), /重置时间/);
+});
+
+test("only a failed live check reveals a log timestamp, never as a successful refresh", async () => {
+  const f = renderedUsage();
+  f.env.rows = ["Working (esc to interrupt)"];
+  f.env.api = async (_, {params}) => ({id:"same",kind:"codex",
+    windows:params.refresh ? [] : [{remaining:80}],updated:"2026-12-21T23:45:17Z"});
+  f.controls.open("usage");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(f.labels(), /记录时间 2026-12-22 07:45:17/);
+  assert.doesNotMatch(f.labels(), /刷新时间|实时额度/);
+  assert.deepEqual(f.sent, []);
 });

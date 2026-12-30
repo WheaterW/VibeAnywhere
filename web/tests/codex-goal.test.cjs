@@ -181,14 +181,23 @@ function goalFixture() {
   const f = load();
   const nodes = {"goal-dialog": {open: true, close() { this.open = false; }}, message: {value: "", focus() {}}};
   const panel = {session: f.context.state.current, id: "thread-id"};
-  const ctx = {...f.context, goalPanel: panel, $: id => nodes[id] ??= {}, positionActionPanel() {},
+  let now = 100000;
+  const timers = new Set();
+  const tick = ms => {
+    now += ms;
+    for (const timer of [...timers]) { timers.delete(timer); timer(); }
+  };
+  const ctx = {...f.context, Date: class extends Date { static now() { return now; } },
+    document: {hidden: false}, clearTimeout: fn => timers.delete(fn),
+    setTimeout(fn, delay) { assert.ok(delay > 0 && delay <= 1000); timers.add(fn); return fn; },
+    goalPanel: panel, $: id => nodes[id] ??= {}, positionActionPanel() {},
     resizeDraft() {}, uiLanguage: {locale: "zh-CN"}};
   nodes["goal-form"] = {querySelectorAll: () => []};
   const actions = vm.runInNewContext(app.slice(app.indexOf("function goalDuration("), app.indexOf("function openGoalPanel(")) +
     app.slice(app.indexOf("function draftGoalReminder("), app.indexOf('$("goal-remind").addEventListener')) +
-    "\n({readGoalPanel, draftGoalReminder})", ctx);
+    "\n({renderGoalPanel, readGoalPanel, draftGoalReminder})", ctx);
   const goal = {threadId: panel.id, revision: "v1", status: "active", objective: "检查实验"};
-  return {...f, ...actions, nodes, panel, ctx, goal};
+  return {...f, ...actions, nodes, panel, ctx, goal, timers, tick};
 }
 
 test("reopening Goal shares reads, displays the verified result immediately and rechecks old data", async () => {
@@ -231,4 +240,58 @@ test("a Goal reminder stays a draft, preserves existing input and cannot cross t
   assert.match(f.nodes.message.value, /核对当前目标.*\n\n检查实验/);
   assert.equal(f.nodes["goal-dialog"].open, false);
   assert.equal(f.calls.api.length, 1);
+});
+
+test("active Goal ticks from a snapshot, keeps scroll position and rechecks without blocking", async () => {
+  const f = goalFixture();
+  const goal = {...f.goal, timeUsedSeconds: 0};
+  const read = f.readGoalPanel(f.panel);
+  f.api.resolve({goal});
+  await read;
+  const elapsed = () => f.nodes["goal-elapsed"].textContent;
+  assert.match(elapsed(), /00:00:00/);
+  f.nodes["goal-objective"].scrollTop = 71;
+  f.tick(1000);
+  assert.match(elapsed(), /00:00:01/);
+  f.tick(28000);
+  assert.match(elapsed(), /00:00:29/);
+  assert.equal(f.calls.api.length, 1);
+  f.tick(1000);
+  assert.equal(f.calls.api.length, 2);
+  assert.equal(f.panel.busy, false);
+  f.api.resolve({goal: {...goal}});
+  await new Promise(setImmediate);
+  assert.match(elapsed(), /00:00:30/);
+  assert.equal(f.nodes["goal-objective"].scrollTop, 71);
+  assert.equal(f.timers.size, 1);
+  f.tick(30000);
+  f.api.resolve({goal: {...goal, status: "complete", revision: "v2", timeUsedSeconds: 58}});
+  await new Promise(setImmediate);
+  f.tick(2000);
+  assert.match(elapsed(), /00:00:58/);
+  assert.equal(f.timers.size, 0);
+});
+
+test("Goal set, pause, resume, replace and close do not share a clock", () => {
+  const f = goalFixture();
+  function saved(status, timeUsedSeconds) {
+    f.panel.goal = {...f.goal, status, timeUsedSeconds};
+    f.ctx.activeView.goalCache = {goal: f.panel.goal, at: f.ctx.Date.now()};
+    f.renderGoalPanel(f.panel, "summary");
+  }
+  saved("active", 59);
+  f.tick(2000);
+  assert.match(f.nodes["goal-elapsed"].textContent, /00:01:01/);
+  saved("paused", 61);
+  f.tick(4000);
+  assert.equal(f.timers.size, 0);
+  saved("active", 61);
+  f.tick(1000);
+  assert.match(f.nodes["goal-elapsed"].textContent, /00:01:02/);
+  saved("active", 0);
+  f.tick(1000);
+  assert.match(f.nodes["goal-elapsed"].textContent, /00:00:01/);
+  f.nodes["goal-dialog"].close();
+  f.tick(1000);
+  assert.equal(f.timers.size, 0);
 });

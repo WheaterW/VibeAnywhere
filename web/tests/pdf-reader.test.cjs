@@ -9,7 +9,7 @@ const source = readFileSync(join(__dirname, "../static/pdf-reader.js"), "utf8");
 function reader(api) {
   const controls = {};
   const $ = id => controls[id] ??= {setAttribute() {}, classList: {contains: () => false}};
-  const context = {document: {}, $, clearTimeout, setTimeout, api};
+  const context = {document: {}, $, clearTimeout, setTimeout, AbortController, DOMException, api};
   const Reader = vm.runInNewContext(source + "\nPdfReader", context);
   const view = Object.create(Reader.prototype);
   Object.assign(view, {
@@ -154,4 +154,60 @@ test("fit follows the viewport and page aspect until manually zoomed", () => {
   view.layout(view.anchor());
   assert.equal(view.zoom, 1.75);
   clearTimeout(view.detailTimer);
+});
+
+test("PDF jumps load the current and next page before the previous page, including HD", () => {
+  for (const horizontal of [true, false]) {
+    const view = reader();
+    view.horizontal = horizontal;
+    view.go(40);
+    const requests = [];
+    view.load = ({page}, detail) => { requests.push([page, detail]); view.requests++; };
+    for (const sheet of view.sheets.values()) sheet.ready = false;
+    view.pump();
+    assert.deepEqual(requests, [[40, false], [41, false]]);
+    view.requests = 0;
+    view.sheet(40).ready = view.sheet(41).ready = true;
+    view.detailPage = 40;
+    view.pump();
+    assert.deepEqual(requests.slice(2), [[40, true], [41, true]]);
+    view.requests = 0;
+    view.go(view.count);
+    assert.ok(requests.every(([n]) => n <= view.count));
+  }
+});
+
+test("PDF advance reuses the next request and a distant jump cancels stale pages", async () => {
+  const pending = [];
+  const view = reader((_, {params, signal}) => new Promise((resolve, reject) => {
+    pending.push({params, signal, resolve});
+    signal.addEventListener("abort", () => reject(signal.reason));
+  }));
+  view.horizontal = true;
+  view.go(15);
+  const next = view.pageData(16, false);
+  view.go(16);
+  const foreground = view.pageData(16, false);
+  assert.equal(pending.length, 1);
+  pending[0].resolve({image: "page16"});
+  assert.deepEqual(await Promise.all([next, foreground]), ["page16", "page16"]);
+  const later = view.pageData(17, false);
+  view.go(80);
+  assert.equal(pending[1].signal.aborted, true);
+  await assert.rejects(later, {name:"AbortError"});
+  assert.equal(view.pendingPages.size, 0);
+});
+
+test("PDF failed preloads retry automatically when visible", async () => {
+  const view = reader(async () => {throw new Error("offline");});
+  view.horizontal = true;
+  view.go(7);
+  const next = view.sheet(8);
+  next.ready = false;
+  await view.load(next, false);
+  assert.equal(next.prefetchFailed, true);
+  const loads = [];
+  view.load = sheet => loads.push(sheet.page);
+  view.go(8);
+  assert.deepEqual(loads, [8]);
 });

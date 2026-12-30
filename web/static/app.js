@@ -219,6 +219,7 @@ function initWorkspaceTheme(initial) {
   const media = matchMedia("(prefers-color-scheme: dark)");
   const modes = Array.from($("theme-mode").querySelectorAll("button"));
   const colors = Array.from($("theme-accent").querySelectorAll("button"));
+  const shades = Array.from($("dark-shade")?.querySelectorAll("button") || []);
   const validColor = color => colors.some(button => button.dataset.accent === color);
   let settings;
   function scheme() {
@@ -228,7 +229,13 @@ function initWorkspaceTheme(initial) {
   function renderTheme() {
     const mode = scheme(), accent = settings[mode];
     const root = document.documentElement;
+    const changed = root.dataset.scheme !== mode || root.dataset.shade !== settings.shade;
+    if (settings.shade) root.dataset.shade = settings.shade;
+    else delete root.dataset.shade;
     root.dataset.scheme = mode;
+    if (changed) setTerminalScheme(mode);
+    if ($("dark-options")) $("dark-options").hidden = mode !== "dark";
+    for (const b of shades) b.setAttribute("aria-pressed", String(b.value === (settings.shade || "ash")));
     root.dataset.accent = accent;
     for (const button of modes) button.setAttribute("aria-pressed", String(button.value === settings.mode));
     for (const button of colors) button.setAttribute("aria-pressed", String(button.dataset.accent === accent));
@@ -242,6 +249,7 @@ function initWorkspaceTheme(initial) {
       light: validColor(value?.light) ? value.light : defaults.light,
       dark: validColor(value?.dark) ? value.dark : defaults.dark,
     };
+    if (shades.some(b => b.value === value?.shade)) settings.shade = value.shade;
     renderTheme();
   }
   function choose(field, value) {
@@ -251,6 +259,7 @@ function initWorkspaceTheme(initial) {
     remember(key, settings);
     sendNativeDisplaySettings();
   }
+  for (const b of shades) b.addEventListener("click", () => choose("shade", b.value));
   for (const button of modes) button.addEventListener("click", () => choose("mode", button.value));
   for (const button of colors) button.addEventListener("click", () => choose(scheme(), button.dataset.accent));
   $("theme-reset").addEventListener("click", () => choose(scheme(), defaults[scheme()]));
@@ -342,7 +351,6 @@ function loginView() {
   state.favorites = null;
   state.favoriteLoad++;
   $("workspace").hidden = true;
-  syncNativeSidebar();
   $("login-view").hidden = false;
   if (nativeClient) {
     for (const field of $("login-form").querySelectorAll('label[for="access-key"], #access-key, button[type="submit"]')) {
@@ -355,7 +363,6 @@ function loginView() {
 async function workspace(inventory = null) {
   $("login-view").hidden = true;
   $("workspace").hidden = false;
-  syncNativeSidebar();
   restoreDisplaySizes();
   try {
     void loadFavorites();
@@ -363,13 +370,21 @@ async function workspace(inventory = null) {
     state.hosts = inventory.hosts;
     const requestedPath = nativeClient ? clientParams.get("path") : null;
     const project = requestedPath === "" || requestedPath?.startsWith("/")
-      ? {path: requestedPath, descendants: true} : null;
-    const opening = selectHost(inventory.local, project);
+      ? {path: requestedPath, descendants: clientParams.get("descendants") !== "0"} : null;
+    const opening = selectHost(inventory.local, project, false);
     const load = state.load;
     const directory = state.path;
     await Promise.all([opening, loadPinnedTabs()]);
-    if (load === state.load && directory === state.path) restorePinnedTabs();
     const savedTerminal = stored("bridge-terminal", null);
+    if (load === state.load && directory === state.path) {
+      state.restoringPins = true;
+      try {
+        restorePinnedTabs(displayClient === "mac" ? clientParams.get("lastTab") : null);
+      } finally {
+        state.restoringPins = false;
+        reportTabs();
+      }
+    }
     if (load === state.load && directory === state.path && savedTerminal?.host === state.host
         && state.catalog?.live.some((s) => s.token === savedTerminal.token)) {
       openTerminal(state.catalog.live.find((s) => s.token === savedTerminal.token), savedTerminal.host);
@@ -381,26 +396,34 @@ async function workspace(inventory = null) {
   } catch (error) { notice(error.message, true); }
 }
 
-async function selectHost(host, project = null) {
-  if (project) $("descendants").checked = project.descendants;
+async function selectHost(host, project = null, persist = true) {
+  $("descendants").checked = project?.descendants ?? stored("bridge-descendants-" + host, true);
   if (project && host === state.host && state.catalog) {
-    setPath(project.path);
+    setPath(project.path, persist);
     return;
   }
   state.host = host;
   state.catalog = null;
-  state.path = project?.path ?? stored("bridge-path-" + host, "");
-  setPath(state.path);
+  setPath(project?.path ?? stored("bridge-path-" + host, ""), persist);
   searchInputs();
   await loadCatalog();
 }
 
-function setPath(path) {
-  state.path = path;
-  remember("bridge-path-" + state.host, path);
-  if ((displayClient === "mac" || displayClient === "windows")) {
-    window.webkit?.messageHandlers?.workspaceLocation?.postMessage(window.workspaceLocation());
+function saveWorkspaceLocation() {
+  if (!state.host) return;
+  remember("bridge-path-" + state.host, state.path);
+  remember("bridge-descendants-" + state.host, $("descendants").checked);
+  if (displayClient === "mac" || displayClient === "windows") {
+    window.webkit?.messageHandlers?.workspaceLocation?.postMessage({
+      ...window.workspaceLocation(), descendants: $("descendants").checked ? "1" : "0",
+    });
   }
+}
+
+function setPath(path, persist = true) {
+  state.path = path;
+  // Startup, reconnect and temporary parent lookup must not overwrite a user choice.
+  if (persist) saveWorkspaceLocation();
   $("folder-label").textContent = path || uiText("全部目录");
   $("browse").title = path || uiText("选择工作目录");
   $("clear-path").hidden = !path;
@@ -604,13 +627,14 @@ function sessionCard(session) {
   if (!blocked && opened && (opened.attached || opening)) badge.dataset.connection = sessionConnection(opened, view);
   context.append(badge);
   const titleLine = element("span", "session-title", title);
-  titleLine.title = title;
+  titleLine.title = [title, session.cwd, session.last_input?.slice(0,160)].filter(Boolean).join("\n");
   const path = element("span", "session-path", session.cwd || "");
   path.title = session.cwd || "";
   select.append(context, titleLine, path);
   const previewText = hit?.text || session.last_input;
   if (previewText && previewText !== title && !previewText.startsWith("<send_user_message_question_reply>")) {
     const preview = element("span", "session-path session-preview", previewText);
+    if (hit) preview.classList.add("search-hit");
     preview.title = previewText;
     select.append(preview);
   }
@@ -629,7 +653,7 @@ function sessionCard(session) {
     const parent = button(uiText("父会话"), "quiet", () => {
       $("search").value = session.parent;
       $("filters").querySelector('[data-filter="all"]').click();
-      setPath("");
+      setPath("", false);
     });
     parent.prepend(icon("parent"));
     parent.title = uiText("父会话") + " · " + session.parent;
@@ -846,14 +870,14 @@ function primarySession(session) {
   notice(uiText("此终端已退出，未找到可恢复的会话记录。"), true);
 }
 
-async function start(kind, mode, session = null, cwd = undefined, after = undefined) {
+async function start(kind, mode, session = null, cwd = undefined, after = undefined, consultFork = false) {
   if (mode === "new" && kind !== "shell" && !cwd && !state.path) {
     showFolders(kind);
     return;
   }
   const host = session?.host || state.host;
   const launchCwd = cwd ?? (mode === "new" ? state.path : undefined);
-  const key = JSON.stringify([host, kind, mode, session?.id, launchCwd, after]);
+  const key = JSON.stringify([host, kind, mode, session?.id, launchCwd, after, consultFork]);
   const resume = mode === "resume" || mode === "background";
   const pending = terminalLaunches.get(key);
   if (pending && openSessions.has(pending.view)) return activateSession(pending.view);
@@ -874,6 +898,7 @@ async function start(kind, mode, session = null, cwd = undefined, after = undefi
   let received = false;
   try {
     const request = api("/api/launch", {host, signal: controller.signal, data: {kind, mode, id: session?.id, after,
+      consultMcp: kind === "codex" && ((mode === "new" && state.consultMcp) || (mode === "fork" && consultFork)),
       token: resume ? session?.token || session?.live : undefined, cwd: launchCwd}});
     try {
       activateSession(launch.view);
@@ -1081,7 +1106,7 @@ function fitChatTerminal(session, view) {
 
 function dimensions() {
   // Fit the final PTY once instead of forwarding a resize for every pixel of a sidebar drag.
-  if ($("workspace").classList.contains("resizing-width")) return;
+  if ($("width-drag")) return;
   cancelAnimationFrame(resizeFrame);
   resizeFrame = requestAnimationFrame(() => {
     if (!terminal || !state.current) return;
@@ -1148,15 +1173,14 @@ function placeMacActions(merged) {
   workspace.classList.toggle("merged-actions", merged);
   const actions = workspace.querySelector(".top-actions");
   if (merged) {
-    $("viewbar").prepend($("project-toggle"));
     $("viewbar").querySelector(".view-tools").append(actions);
-    $("exit-session").before($("focus-exit"));
+    actions.append($("focus-exit"));
   } else {
     actions.before($("focus-exit"));
-    $("files-toggle").before($("project-toggle"));
     workspace.querySelector(".top").append(actions);
   }
   if (displayClient === "windows") applyWorkspaceLayout();
+  else placeProjectToggle();
 }
 
 function canRefreshConversation(session) {
@@ -1186,11 +1210,10 @@ function updateConnectionControls() {
   const connected = attached && socket?.readyState === WebSocket.OPEN && !activeView.firstFrameTimer;
   const ready = connected && !activeView.nativeLocked && !waitingForCodex() && !waitingForAgy()
     && !activeView.codexUpdate && !activeView.submission && !activeView.slashInFlight;
-  $("exit-session").hidden = shell || !attached || mobileListVisible();
-  $("exit-session").disabled = !connected || activeView.slashInFlight;
   updateRefreshAction();
   $("composer").hidden = !attached && !current?.opening;
   $("session-shortcuts").hidden = !attached;
+  if (typeof Collaboration !== "undefined") Collaboration.sync(current);
   const queued = connected ? (current.kind === "codex" ? activeView.codexQueuedCount :
     current.kind === "claude" ? activeView.claudeQueuedCount : 0) : 0;
   const awaiting = attached && activeView.submission;
@@ -1557,6 +1580,8 @@ function initSessionTabControls() {
   enableHorizontalWheel(tabs);
   let scrollTimer;
   tabs.addEventListener("scroll", () => {
+    // A user who scrolled elsewhere while waiting for a remote host wins.
+    if (pendingPin && tabs.scrollLeft !== pendingPin.scrollLeft) pendingPin = null;
     tabs.classList.add("scrolling");
     clearTimeout(scrollTimer);
     scrollTimer = setTimeout(() => tabs.classList.remove("scrolling"), 700);
@@ -1753,6 +1778,34 @@ async function loadPinnedTabs() {
   }
 }
 
+// A remote pin is applied later, when its host reports the new state.
+// Anchor only the tab clicked here, never a background host update.
+let pendingPin = null;
+function anchorPin(tab) {
+  const strip = $("session-tabs");
+  pendingPin = null;
+  if (!(strip.clientWidth > 0 && strip.scrollWidth > strip.clientWidth)) return;
+  const rect = tab.getBoundingClientRect();
+  const left = rect.left - strip.getBoundingClientRect().left;
+  pendingPin = {tab, current: state.current, left, scrollLeft: strip.scrollLeft,
+    pressed: tab.querySelector(".session-tab-pin").getAttribute("aria-pressed")};
+}
+
+function restorePinPosition(strip) {
+  if (!pendingPin) return;
+  const {tab, current, left, pressed} = pendingPin;
+  if (!strip.contains(tab) || state.current !== current) {
+    pendingPin = null;
+    return;
+  }
+  if (tab.querySelector(".session-tab-pin").getAttribute("aria-pressed") === pressed) return;
+  pendingPin = null;
+  const rect = tab.getBoundingClientRect();
+  const target = Math.max(0, Math.min(left, strip.clientWidth - rect.width));
+  const next = strip.scrollLeft + rect.left - strip.getBoundingClientRect().left - target;
+  strip.scrollLeft = Math.max(0, Math.min(next, strip.scrollWidth - strip.clientWidth));
+}
+
 function togglePinnedSession(session) {
   const existing = pinnedTabs.findIndex((pin) => pinMatchesSession(pin, session));
   if (existing >= 0) pinnedTabs.splice(existing, 1);
@@ -1766,7 +1819,7 @@ function togglePinnedSession(session) {
 }
 
 // Reopen pinned sessions when the workbench starts (live terminals reattach, saved chats open history).
-function restorePinnedTabs() {
+function restorePinnedTabs(lastTab = null) {
   const host = state.host;
   if (!host || !pinnedTabs.length || !state.catalog) return;
   const catalog = state.catalog;
@@ -1790,6 +1843,13 @@ function restorePinnedTabs() {
       stale.add(pin);
     }
   }
+  // Keep the user's tab order, then focus the previous tab or a tab in this project.
+  if (lastTab || state.path) {
+    const tabs = [...openSessions.keys()].filter(s => s.host === host && sessionPin(s));
+    const match = tabs.find(s => lastTab && [s.id, s.token, s.live].some(id => id && s.kind + ":" + id === lastTab));
+    const target = match || (state.path && tabs.reverse().find(s => inDirectory(s.resolved_cwd || s.cwd)));
+    if (target && target !== state.current) activateSession(target);
+  }
   if (stale.size) {
     pinnedTabs = pinnedTabs.filter((pin) => !stale.has(pin));
     savePinnedTabs();
@@ -1810,7 +1870,7 @@ function tabSummaries() {
       key: sessionTabKey(session), kind: session.kind, id: session.id || null,
       token: session.token || session.live || null, title: session.title || kindName[session.kind] || "",
       active: session === state.current, pinned: Boolean(pin), pinnedAt: pin?.pinnedAt || 0,
-      connection, status: view.status || "",
+      connection, cwd: session.cwd || session.resolved_cwd || "", status: view.status || "",
     };
   });
 }
@@ -1826,7 +1886,7 @@ function sendTabAction(action, tab) {
 
 // Tell the native client which tabs this host has open so every host can show them.
 function reportTabs() {
-  if (!nativeClient) return;
+  if (!nativeClient || state.restoringPins) return;
   syncPinIdentity();
   const message = JSON.stringify({action: "sync", host: nativeHostKey, hostLabel: connectionLabel || "",
     pinned: pinnedTabs.length > 0, pinnedCount: pinnedTabs.length, tabs: tabSummaries()});
@@ -1836,7 +1896,8 @@ function reportTabs() {
   sendNativeTabs(message);
 }
 
-window.workspaceForeignTabs = (tabs) => {
+window.workspaceForeignTabs = (tabs, hosts) => {
+  if (Array.isArray(hosts)) window.workspaceUpdateHosts?.(hosts);
   foreignTabs = Array.isArray(tabs)
     ? tabs.filter((tab) => tab && typeof tab.host === "string" && tab.host && tab.host !== nativeHostKey && tab.key) : [];
   renderSessionTabs();
@@ -1860,9 +1921,16 @@ window.workspaceTogglePin = (key) => {
   return true;
 };
 
+// Replacing even identical text nodes can temporarily shrink a WebKit flex
+// strip to its button widths and clamp scrollLeft during a session switch.
+function updateTabText(label, text) {
+  if (label.textContent !== text) label.textContent = text;
+}
+
 function renderSessionTabs() {
   syncPinIdentity();
   const tabs = $("session-tabs");
+  const scrollLeft = tabs.scrollLeft;
   const focused = document.activeElement;
   const keepFocus = tabs.contains(focused);
   const index = keepFocus ? [...tabs.children].indexOf(focused.parentElement) : -1;
@@ -1884,7 +1952,10 @@ function renderSessionTabs() {
       label.append(grip, element("span"));
       label.setAttribute("aria-keyshortcuts", "Alt+ArrowLeft Alt+ArrowRight");
       view.tab.append(label,
-        button("", "session-tab-pin", () => togglePinnedSession(session), "pin"),
+        button("", "session-tab-pin", () => {
+          anchorPin(view.tab);
+          togglePinnedSession(session);
+        }, "pin"),
         button("", "session-tab-close", () => closeSession(session), "close"));
     }
     const tab = view.tab;
@@ -1892,10 +1963,10 @@ function renderSessionTabs() {
     const isActive = !inList && session === state.current;
     tab.classList.toggle("active", isActive);
     select.children[0].dataset.kind = kindName[session.kind] || "";
-    select.lastElementChild.textContent = title;
+    updateTabText(select.lastElementChild, title);
     select.dataset.connection = sessionConnection(session, view);
     select.setAttribute("aria-pressed", String(isActive));
-    select.title = [kindName[session.kind], hostLabel(session.host), title, view.status].filter(Boolean).join(" · ");
+    tab.tabInfo = {title, host:hostLabel(session.host), agent:kindName[session.kind], cwd:session.cwd || session.resolved_cwd, status:view.status};
     const pinned = Boolean(pin);
     const pinAction = pinned ? uiText("取消固定标签页") : uiText("固定标签页");
     pinButton.setAttribute("aria-pressed", String(pinned));
@@ -1913,18 +1984,20 @@ function renderSessionTabs() {
       const label = button("", "session-tab-label", () => sendTabAction("activate", entry));
       label.append(element("span", "session-tab-host", entry.hostLabel || entry.host), element("span"));
       node.append(label,
-        button("", "session-tab-pin", () => sendTabAction("pin", entry), "pin"),
+        button("", "session-tab-pin", () => {
+          anchorPin(node);
+          sendTabAction("pin", entry);
+        }, "pin"),
         button("", "session-tab-close", () => sendTabAction("close", entry), "close"));
       foreignTabNodes.set(id, node);
     }
     const [select, pinButton, close] = node.children;
     const host = entry.hostLabel || entry.host;
-    select.children[0].textContent = host;
-    select.lastElementChild.textContent = entry.title || kindName[entry.kind] || "";
+    updateTabText(select.children[0], host);
+    updateTabText(select.lastElementChild, entry.title || kindName[entry.kind] || "");
     select.dataset.connection = entry.connection || "offline";
     select.setAttribute("aria-pressed", "false");
-    select.title = [kindName[entry.kind], uiText("主机 ") + host, entry.title || kindName[entry.kind],
-      entry.status, uiText("点击切换到该主机")].filter(Boolean).join(" · ");
+    node.tabInfo = {title:select.lastElementChild.textContent, host, agent:kindName[entry.kind], cwd:entry.cwd, status:entry.status};
     const pinned = Boolean(entry.pinned);
     const pinAction = pinned ? uiText("取消固定标签页") : uiText("固定标签页");
     pinButton.setAttribute("aria-pressed", String(pinned));
@@ -1956,6 +2029,10 @@ function renderSessionTabs() {
     const control = item.querySelector?.(focusClass) || item.children[0];
     control.focus({preventScroll: true});
   }
+  // Real title changes and host syncs can still reflow the row. Restore its
+  // offset before applying the more specific pin or activation adjustment.
+  if (scrollLeft > 0 && tabs.scrollLeft < scrollLeft) tabs.scrollLeft = scrollLeft;
+  restorePinPosition(tabs);
   reportTabs();
 }
 
@@ -2170,6 +2247,8 @@ function useCompactLayout(key) {
 }
 
 function layoutCollapsed(key) {
+  if (key === "project" && PreviewTabs.compact) return !PreviewTabs.projectOpen;
+  if (key === "info" && workspaceLayout.info == null && ["mac","windows"].includes(displayClient)) return true;
   return useCompactLayout(key) ? compactOverrides[key] ?? true : Boolean(workspaceLayout[key]);
 }
 
@@ -2179,26 +2258,52 @@ function toggleWorkspacePanel(key) {
     applyWorkspaceLayout();
     return;
   }
+  if (key === "project" && PreviewTabs.compact) {
+    PreviewTabs.projectOpen = !PreviewTabs.projectOpen;
+    applyWorkspaceLayout();
+    return;
+  }
   if (useCompactLayout(key)) {
     compactOverrides[key] = !layoutCollapsed(key);
     applyWorkspaceLayout();
     return;
   }
-  workspaceLayout[key] = !workspaceLayout[key];
+  workspaceLayout[key] = !layoutCollapsed(key);
   remember("bridge-layout", workspaceLayout);
   applyWorkspaceLayout();
   syncMacLayout();
 }
 
-// Only replace the web button when the native window can provide the same action.
-function syncNativeSidebar() {
-  const bridge = window.webkit?.messageHandlers?.workspaceSidebar;
-  if (!bridge || (displayClient !== "mac" && displayClient !== "windows")) return;
+function placeProjectToggle() {
   const workspace = $("workspace"), button = $("project-toggle");
-  const available = !workspace.hidden && !mobileWorkspace.matches && !workspace.classList.contains("focus-layout");
-  const state = available ? (workspace.classList.contains("project-collapsed") ? "collapsed" : "expanded") : "hidden";
-  bridge.postMessage(state);
-  button.hidden = !workspace.classList.contains("focus-layout");
+  const classes = workspace.classList;
+  const collapsed = classes.contains("project-collapsed") || classes.contains("files-open") || classes.contains("hosts-open");
+  setLayoutToggle(button, collapsed, uiText("项目栏"));
+  if (classes.contains("studio")) {
+    const dock = classes.contains("focus-layout") ? $("viewbar") : $("studio-rail");
+    if (button.parentElement !== dock) dock.prepend(button);
+    return;
+  }
+  if (!classes.contains("merged-actions")) {
+    if (button.parentElement !== $("files-toggle").parentElement) $("files-toggle").before(button);
+    return;
+  }
+
+  // The favorites row scrolls away with the project controls. Keep the same
+  // button reachable in the session header, or the tab strip in focus mode.
+  const showFavorites = !collapsed && $("session-scroll").scrollTop <= 0;
+  const dock = showFavorites ? $("favorites-heading")
+    : classes.contains("session-info-collapsed") ? $("viewbar") : $("terminal-heading");
+  if (button.parentElement === dock) return;
+  const focused = document.activeElement === button;
+  dock.prepend(button);
+  if (focused) button.focus({preventScroll: true});
+}
+
+function setLayoutToggle(control, collapsed, label) {
+  control.title = (collapsed ? uiText("展开") : uiText("收起")) + (uiLanguage.locale === "en" ? " " : "") + label;
+  control.setAttribute("aria-label", control.title);
+  control.setAttribute("aria-expanded", !collapsed);
 }
 
 function applyWorkspaceLayout() {
@@ -2210,7 +2315,7 @@ function applyWorkspaceLayout() {
   const focused = focusLayout && Boolean(state.current);
   if (!focused) workspace.classList.remove("focus-project", "focus-info");
   const project = focused ? !workspace.classList.contains("focus-project") : layoutCollapsed("project");
-  const info = focused ? !workspace.classList.contains("focus-info") : layoutCollapsed("info");
+  const info = workspace.classList.contains("studio") || (focused ? !workspace.classList.contains("focus-info") : layoutCollapsed("info"));
   workspace.classList.toggle("project-collapsed", project);
   workspace.classList.toggle("session-info-collapsed", info);
   // A sibling host can be focused before this window has any open sessions.
@@ -2218,19 +2323,11 @@ function applyWorkspaceLayout() {
     window.webkit?.messageHandlers?.workspaceFocus?.postMessage(focused);
   }
   workspace.classList.toggle("focus-layout", focused);
-  syncNativeSidebar();
+  placeProjectToggle();
   $("focus-exit").hidden = !focused;
   $("focus-enter").hidden = focused;
   if (mobileWorkspace.matches && displayClient === "mac" && state.current) renderSessionTabs();
-  for (const [id, collapsed, label] of [
-    ["project-toggle", project, uiText("项目栏")],
-    ["session-info-toggle", info, uiText("会话信息")],
-  ]) {
-    const control = $(id);
-    control.title = (collapsed ? uiText("展开") : uiText("收起")) + (uiLanguage.locale === "en" ? " " : "") + label;
-    control.setAttribute("aria-label", control.title);
-    control.setAttribute("aria-expanded", !collapsed);
-  }
+  setLayoutToggle($("session-info-toggle"), info, uiText("会话信息"));
   if (keepBottom) scroll.scrollTop = scroll.scrollHeight;
   else if (anchor) scroll.scrollTop += anchor.getBoundingClientRect().top - top;
   Conversation.syncScroll();
@@ -2282,6 +2379,7 @@ function applySharedWorkspaceLayout(payload) {
 
 function setFocusLayout(enabled) {
   if (enabled === focusLayout || (enabled && !state.current)) return;
+  if (enabled && $("workspace").classList.contains("hosts-open")) $("rail-hosts").click();
   focusLayout = enabled;
   $("size-chat-width").options[0].textContent = displayDefaultLabel("chat-width");
   applyWorkspaceLayout();
@@ -2395,7 +2493,7 @@ window.workspaceRestore = async (snapshot) => {
       }
     }
   }
-  if (state.hosts.includes(snapshot.host)) await selectHost(snapshot.host, snapshot);
+  if (state.hosts.includes(snapshot.host)) await selectHost(snapshot.host, snapshot, false);
   for (const {session, draft, mode, receipt, bookmark, unconfirmed} of snapshot.tabs || []) {
     if (!state.hosts.includes(session.host)) continue;
     const restored = openTerminal(session, session.host, session.attached);
@@ -2835,10 +2933,10 @@ function settleSubmission(view, pending, queued = false) {
   view.sendNotice = null;
   const sameDraft = !pending.detached && pending.draftRevision === view.draftRevision;
   if (view !== activeView) {
-    if (sameDraft && view.draft === pending.text) view.draft = "";
+    if (sameDraft && view.draft === (pending.draftText ?? pending.text)) view.draft = "";
     return;
   }
-  if (sameDraft && $("message").value === pending.text) $("message").value = "";
+  if (sameDraft && $("message").value === (pending.draftText ?? pending.text)) $("message").value = "";
   resizeDraft();
   updateConnectionControls();
 }
@@ -3263,7 +3361,6 @@ function exitCurrentSession() {
     if (ready) sendSlash("exit");
     else notice(uiText("请等终端回到空输入框，再输入 /exit。"));
   }
-  if (displayClient !== "windows") return requestExit();
   if ($("exit-confirm")) return;
 
   // Older workspaces supply their own index.html. Create the dialog on demand.
@@ -3369,7 +3466,6 @@ $("login-form").addEventListener("submit", async (event) => {
   } catch (error) { $("login-error").textContent = error.message; }
   finally { submit.disabled = false; }
 });
-$("exit-session").addEventListener("click", exitCurrentSession);
 $("rename-current").addEventListener("click", () => showSessionRename(state.current, state.current?.host));
 $("rename-form").addEventListener("submit", renameSession);
 $("rename-input").addEventListener("input", (event) => event.target.setCustomValidity(""));
@@ -3388,7 +3484,10 @@ if (nativeClient) {
 }
 $("refresh").addEventListener("click", () => loadCatalog(true));
 $("search").addEventListener("input", searchInputs);
-$("descendants").addEventListener("change", render);
+$("descendants").addEventListener("change", () => {
+  saveWorkspaceLocation();
+  render();
+});
 $("clear-path").addEventListener("click", () => setPath(""));
 $("browse").addEventListener("click", () => showFolders());
 $("favorite-current").addEventListener("click", toggleFavorite);
@@ -3396,6 +3495,11 @@ $("new-codex").addEventListener("click", () => start("codex", "new"));
 $("new-claude").addEventListener("click", () => start("claude", "new"));
 $("new-agy").addEventListener("click", () => start("agy", "new"));
 $("new-shell").addEventListener("click", () => start("shell", "new"));
+$("consult-launch").checked = state.consultMcp = stored("bridge-consult-launch", true);
+$("consult-launch").onchange = () => {
+  state.consultMcp = $("consult-launch").checked;
+  remember("bridge-consult-launch", state.consultMcp);
+};
 function applyAgentVisibility(values) {
   hiddenAgents = agentKinds.filter(kind => Array.isArray(values) && values.includes(kind));
   remember("bridge-hidden-agents", hiddenAgents);
@@ -3461,7 +3565,13 @@ window.workspaceToggleSidebar = () => {
       && !document.querySelector("dialog[open]")) $("project-toggle").click();
 };
 $("project-toggle").addEventListener("click", () => {
-  FileBrowser.close(false);
+  const classes = $("workspace").classList;
+  const switched = classes.contains("hosts-open") || classes.contains("files-open");
+  if (classes.contains("hosts-open")) $("rail-hosts").click();
+  if (switched) {
+    FileBrowser.close(false);
+    if (!classes.contains("project-collapsed")) return;
+  }
   toggleWorkspacePanel("project");
 });
 $("session-info-toggle").addEventListener("click", () => toggleWorkspacePanel("info"));
@@ -3575,6 +3685,27 @@ function goalPanelCurrent(panel) {
     (panel.claude || panel.id === codexGoalThreadId(panel.session));
 }
 
+function updateGoalClock(panel) {
+  clearTimeout(panel.clock);
+  if (!goalPanelCurrent(panel) || $("goal-current").hidden) return;
+  const goal = panel.goal;
+  const cache = activeView.goalCache;
+  const running = goal.status === "active" && Number.isFinite(goal.timeUsedSeconds) &&
+    goal.timeUsedSeconds >= 0 && cache?.goal === goal;
+  const now = Date.now();
+  const elapsed = running ? Math.max(0, now - (cache.clockAt ?? cache.at ?? now)) : 0;
+  const seconds = running ? goal.timeUsedSeconds + elapsed / 1000 : goal.timeUsedSeconds;
+  $("goal-elapsed").textContent = uiText("累计运行 {0}", goalDuration(seconds));
+  if (!running) return;
+  panel.clock = setTimeout(() => updateGoalClock(panel), 1000 - elapsed % 1000);
+  // The RPC may start a temporary app-server. Only recheck a visible, idle summary.
+  if (!document.hidden && panel.mode === "summary" && !panel.busy && !cache.pending &&
+      now - (panel.lastCheck ?? cache.at) >= 30000) {
+    panel.lastCheck = now;
+    void readGoalPanel(panel, false, true);
+  }
+}
+
 function renderGoalPanel(panel, mode, error = "") {
   if (!goalPanelCurrent(panel)) return;
   panel.mode = mode;
@@ -3590,6 +3721,7 @@ function renderGoalPanel(panel, mode, error = "") {
   $("goal-receipt").hidden = !summary || goal?.status !== "active" || panel.refreshing || Boolean(error);
   $("goal-refresh").hidden = claude || compose || clearing || mode === "loading";
   $("goal-current").hidden = !goal || compose || mode === "loading";
+  updateGoalClock(panel);
   $("goal-management").hidden = !summary;
   $("goal-confirm").hidden = !clearing;
   $("goal-editor").hidden = !compose;
@@ -3602,7 +3734,6 @@ function renderGoalPanel(panel, mode, error = "") {
     const statuses = {active: "进行中", paused: "已暂停", complete: "已完成", blocked: "受阻",
       usage_limited: "用量受限", budget_limited: "预算受限", failed: "无法完成"};
     $("goal-status").textContent = uiText(statuses[goal.status] || goal.status);
-    $("goal-elapsed").textContent = uiText("累计运行 {0}", goalDuration(goal.timeUsedSeconds));
     const created = Number(goal.createdAt);
     $("goal-created").textContent = created > 0
       ? uiText("创建于 {0}", new Date(created < 1e11 ? created * 1000 : created).toLocaleString(uiLanguage.locale)) : "";
@@ -3619,7 +3750,7 @@ function renderGoalPanel(panel, mode, error = "") {
   positionActionPanel();
 }
 
-async function readGoalPanel(panel, reuse = false) {
+async function readGoalPanel(panel, reuse = false, background = false) {
   if (!goalPanelCurrent(panel) || panel.busy) return;
   const view = activeView;
   const cache = view.goalCache?.id === panel.id ? view.goalCache : (view.goalCache = {id: panel.id});
@@ -3628,24 +3759,35 @@ async function readGoalPanel(panel, reuse = false) {
     renderGoalPanel(panel, panel.goal ? "summary" : "compose");
     return;
   }
-  panel.busy = true;
-  panel.goal = cache.goal;
-  panel.refreshing = Boolean(cache.goal);
-  renderGoalPanel(panel, panel.refreshing ? "summary" : "loading");
+  if (!background) {
+    panel.busy = true;
+    panel.goal = cache.goal;
+    panel.refreshing = Boolean(cache.goal);
+    renderGoalPanel(panel, panel.refreshing ? "summary" : "loading");
+  }
   try {
     if (!panel.id) throw new Error(uiText("当前会话还没有可用的会话 ID，请等 Codex 就绪后重试。"));
     cache.pending ??= api("/api/codex-goal", {host: panel.session.host || state.host, data: {id: panel.id, action: "get"}})
       .finally(() => { delete cache.pending; });
     const result = await cache.pending;
+    if (background && (!goalPanelCurrent(panel) || panel.busy || panel.mode !== "summary" ||
+        view.goalCache !== cache)) return;
     if (result?.goal !== null && (result?.goal?.threadId !== panel.id || !result.goal.revision)) {
       throw new Error(uiText("请升级远程工作台后再管理目标。"));
     }
-    Object.assign(cache, {goal: result.goal, at: Date.now()});
+    // A repeated server snapshot (often zero just after set) must not restart the clock.
+    const at = Date.now();
+    const unchanged = result.goal && cache.goal?.revision === result.goal.revision &&
+      cache.goal.timeUsedSeconds === result.goal.timeUsedSeconds;
+    cache.clockAt = unchanged ? cache.clockAt ?? cache.at ?? at : at;
+    Object.assign(cache, {goal: result.goal, at});
     if (!goalPanelCurrent(panel)) return;
     panel.busy = panel.refreshing = false;
+    panel.lastCheck = at;
     panel.goal = view.goalCache.goal;
     renderGoalPanel(panel, panel.goal ? "summary" : "compose");
   } catch (error) {
+    if (background) return;
     delete cache.at;
     panel.busy = panel.refreshing = false;
     panel.goal = null;
@@ -3685,6 +3827,7 @@ function changeGoal(action, objective) {
     }
     if (action === "set" && $("goal-input").value.trim() === objective) $("goal-input").value = "";
     if (!panel.claude && result?.goal) {
+      panel.lastCheck = Date.now();
       panel.goal = result.goal;
       renderGoalPanel(panel, "summary");
     } else $("goal-dialog").close();
@@ -3696,6 +3839,7 @@ function changeGoal(action, objective) {
 $("shortcut-goal").addEventListener("click", openGoalPanel);
 $("goal-dialog").addEventListener("close", () => {
   if ($("goal-dialog").open) return;
+  clearTimeout(goalPanel?.clock);
   goalPanel = null;
   openSessions.get(goalTarget)?.cancelGoal?.();
 });
@@ -3808,13 +3952,13 @@ $("keys").addEventListener("click", (event) => {
 $("composer").addEventListener("submit", (event) => {
   event.preventDefault();
   const message = $("message");
-  if (!message.value) return;
+  const text = (typeof Collaboration !== "undefined" && Collaboration.wire()) || message.value;
+  if (!text) return;
   if (activeView.firstFrameTimer) return notice(uiText("终端连接中，输入已保留。"));
   if (socket?.readyState !== WebSocket.OPEN) {
     notice(uiText("终端已断开，请重新连接。"), true);
     return;
   }
-  const text = message.value;
   if (activeView.sideChat) return;
   if (state.current?.kind === "shell") {
     terminal.paste(text);
@@ -3905,7 +4049,7 @@ $("composer").addEventListener("submit", (event) => {
     sendSlash(text.trimStart().slice(1));
   } else {
     const pending = {
-      session: state.current, token: state.current.token, id: state.current.id, text,
+      session: state.current, token: state.current.token, id: state.current.id, text, draftText: message.value,
       socket: connection, draftRevision: view.draftRevision, started: Date.now() + serverClockOffset, committed: null,
       known: new Set([...(Conversation.page?.anchors || []), ...(Conversation.page?.queued || []),
         ...(Conversation.page?.receipts || []), ...(Conversation.codexTail?.receipts || [])].map((entry) => entry.id)),
@@ -4110,7 +4254,7 @@ window.workspaceApplyDisplaySettings = (message) => {
   if (!payload || typeof payload !== "object") return false;
   if (payload.theme) workspaceTheme.receive(payload.theme);
   if (payload.sizes && typeof payload.sizes === "object") {
-    const previousPdf = displaySizes.pdf ?? 100;
+    const previous = {...displaySizes};
     if (payload.sizeDefaults) readSizeDefaults(payload);
     const sizes = payload.sizeDefaults && !receivedDisplay ? {...payload.sizes, ...pinnedSizes} : payload.sizes;
     if (typeof receivedDisplay !== "undefined") receivedDisplay = true;
@@ -4120,12 +4264,14 @@ window.workspaceApplyDisplaySettings = (message) => {
     }
     displayRevision++;
     remember("bridge-display-settings", displaySizes);
-    // Layout broadcasts carry all defaults, even when only the main window changed.
+    // The native bridge echoes the full set to every window, including the sender.
     for (const module of Object.keys(displayChoices)) {
-      if (module !== "pdf" || (displaySizes.pdf ?? 100) !== previousPdf) applyDisplaySize(module);
+      if (previous[module] === displaySizes[module]) continue;
+      if (module === "pdf" && (previous.pdf ?? 100) === (displaySizes.pdf ?? 100)) continue;
+      applyDisplaySize(module);
     }
   }
-  if (Number.isInteger(payload.draftLines) &&
+  if (Number.isInteger(payload.draftLines) && payload.draftLines !== draftLines &&
       Array.from($("input-lines").options).some((option) => Number(option.value) === payload.draftLines)) {
     draftLines = payload.draftLines;
     $("input-lines").value = String(draftLines);
@@ -4241,7 +4387,7 @@ function refreshWorkspaceLanguage() {
 
 function initWidthGrips() {
   const workspace = $("workspace"), scroll = $("chat-scroll"), sidebar = $("sidebar");
-  const column = $("conversation-column"), files = $("file-sidebar");
+  const column = $("conversation-column"), files = $("file-sidebar"), preview = $("file-dialog");
   let drag = null;
 
   function bounds(panel) {
@@ -4250,6 +4396,15 @@ function initWidthGrips() {
       return {min, max: Math.min(limit, scroll.clientWidth)};
     }
     const width = workspace.clientWidth;
+    if (panel === preview) {
+      const available = workspace.getBoundingClientRect().right - workspace.querySelector(".content").getBoundingClientRect().left;
+      return {min:320, max:Math.floor(available - 355)};
+    }
+    if (workspace.classList.contains("studio")) {
+      const split = preview.open && !preview.classList.contains("is-fullscreen") &&
+        !workspace.classList.contains("focus-layout") && width >= 1040;
+      return {min:248, max:Math.floor(Math.min(width * .45, width - (split ? 721 : 420)))};
+    }
     const [min, limit] = panel === files ? [248, Infinity] : widthRanges["sidebar-width"];
     return {min, max: Math.floor(Math.min(limit, width * .68, width - (panel === files ? 330 : 360)))};
   }
@@ -4286,20 +4441,18 @@ function initWidthGrips() {
 
   // Never change grid tracks or reflow the message history during a drag.
   // The guide spans the visible viewport, even for a many-screen reply.
-  function guide(rect, x) {
+  function guide(layer, rect, x) {
     const line = document.createElement("div");
     line.className = "width-guide";
     line.style.top = rect.top + "px";
     line.style.height = rect.height + "px";
     line.style.left = x + "px";
-    workspace.append(line);
+    layer.append(line);
     return line;
   }
 
-  function draw() {
-    const d = drag;
-    d.frame = 0;
-    const dx = d.next - d.width;
+  function draw(d) {
+    const dx = (d.next - d.width) * (d.panel === preview ? -1 : 1);
     d.right.style.transform = `translate3d(${d.left ? dx / 2 : dx}px, 0, 0)`;
     if (d.left) d.left.style.transform = `translate3d(${-dx / 2}px, 0, 0)`;
   }
@@ -4308,11 +4461,9 @@ function initWidthGrips() {
     const d = drag;
     if (!d) return;
     drag = null;
-    cancelAnimationFrame(d.frame);
-    d.left?.remove();
-    d.right.remove();
+    d.layer.remove();
     if (d.panel === files) FileBrowser.cancelResize = null;
-    workspace.classList.remove("resizing-width");
+    d.grip.classList.remove("resizing-width");
     if (d.grip.hasPointerCapture(d.id)) d.grip.releasePointerCapture(d.id);
     if (!save || d.next === d.width) return;
     // Capture the current reading position, including any scrolling during preview.
@@ -4326,8 +4477,17 @@ function initWidthGrips() {
   }
 
   function bind(grip, panel, direction) {
-    const module = panel === sidebar ? "sidebar-width" : "chat-width";
-    const commit = size => panel === files ? FileBrowser.commitWidth(size) : commitDisplaySize(module, size);
+    const module = panel === column ? "chat-width" : "sidebar-width";
+    function commit(size) {
+      const position = preview.open && FilePreview.current ? FilePreview.readingPosition() : null;
+      if (panel === preview) {
+        remember("bridge-preview-width", size);
+        if (size === null) workspace.style.removeProperty("--preview-width");
+        else workspace.style.setProperty("--preview-width", size + "px");
+      } else if (panel === files && !workspace.classList.contains("studio")) FileBrowser.commitWidth(size);
+      else commitDisplaySize(module, size);
+      if (position && !FilePreview.pdf) FilePreview.restorePosition(position);
+    }
     function updateRange() {
       if (!grip.getClientRects().length) return;
       const {min, max} = bounds(panel);
@@ -4347,13 +4507,19 @@ function initWidthGrips() {
       const width = panel.offsetWidth;
       const rect = panel.getBoundingClientRect();
       const viewport = panel === column ? scroll.getBoundingClientRect() : rect;
+      // Changing inherited cursor/user-select on the workspace restyles the entire
+      // transcript. Keep hit testing and both guides on a separate viewport layer.
+      const layer = document.createElement("div");
+      layer.id = "width-drag";
       drag = {grip, panel, commit, id: event.pointerId, x: event.clientX, width, next: width, min, max,
-        frame: 0, right: guide(viewport, rect.right), left: panel === column ? guide(viewport, rect.left) : null};
+        layer, right: guide(layer, viewport, panel === preview ? rect.left : rect.right),
+        left: panel === column ? guide(layer, viewport, rect.left) : null};
+      document.body.append(layer);
       if (panel === files) {
         FileBrowser.hideNameTooltip();
         FileBrowser.cancelResize = () => finish(false);
       }
-      workspace.classList.add("resizing-width");
+      grip.classList.add("resizing-width");
     });
     function move(event) {
       if (!drag) {
@@ -4366,7 +4532,7 @@ function initWidthGrips() {
       const next = Math.max(drag.min, Math.min(drag.max, Math.round(width)));
       if (next === drag.next) return;
       drag.next = next;
-      if (!drag.frame) drag.frame = requestAnimationFrame(draw);
+      draw(drag); // Only write transforms, without waiting for a WebKit animation callback.
     }
     grip.addEventListener("pointermove", move);
     grip.addEventListener("pointerup", event => {
@@ -4379,7 +4545,9 @@ function initWidthGrips() {
         if (drag?.grip === grip && drag.id === event.pointerId) finish(false);
       });
     }
-    if (panel !== files) grip.addEventListener("dblclick", () => commit(null));
+    grip.addEventListener("dblclick", () => {
+      if (panel !== files || workspace.classList.contains("studio")) commit(null);
+    });
     grip.addEventListener("focus", () => {
       if (panel === files) return;
       const rect = (panel === sidebar ? workspace : scroll).getBoundingClientRect();
@@ -4388,7 +4556,7 @@ function initWidthGrips() {
     grip.addEventListener("keydown", event => {
       if (drag || event.altKey || event.metaKey || event.ctrlKey) return;
       const {min, max} = bounds(panel);
-      const step = Math.sign(direction) * (event.shiftKey ? 1 : panel === files ? 24 : 16);
+      const step = Math.sign(direction) * (event.shiftKey ? 1 : panel === files && !workspace.classList.contains("studio") ? 24 : 16);
       const target = {ArrowLeft: panel.offsetWidth - step, ArrowRight: panel.offsetWidth + step,
         Home: min, End: max}[event.key];
       if (!Number.isFinite(target) || max <= min) return;
@@ -4396,6 +4564,7 @@ function initWidthGrips() {
       commit(Math.max(min, Math.min(max, target)));
     });
   }
+  bind($("preview-resizer"), preview, -1);
   bind($("sidebar-resizer"), sidebar, 1);
   bind($("file-sidebar-resizer"), files, 1);
   bind($("chat-resizer-left"), column, -2);
@@ -4527,6 +4696,7 @@ $("input-lines").addEventListener("change", () => {
 
 function resizeDraft() {
   const draft = $("message");
+  if (!draft.value && typeof Collaboration !== "undefined") Collaboration.showIntent();
   if (activeView && activeView.draft !== draft.value) {
     activeView.draft = draft.value;
     window.workspaceStateChanged?.();
@@ -4581,7 +4751,6 @@ document.addEventListener("focusout", () => requestAnimationFrame(usableHeight))
 for (const query of Object.values(compactWindows)) query.addEventListener("change", applyWorkspaceLayout);
 if (singleWindowsBar) singleWindowsBar.addEventListener("change", updateConnectionControls);
 mobileWorkspace.addEventListener("change", () => {
-  syncNativeSidebar();
   $("size-terminal").options[0].textContent = displayDefaultLabel("terminal");
   placeChatHeader();
   updateConnectionControls();
@@ -4602,7 +4771,211 @@ document.addEventListener("visibilitychange", () => {
     }
   } else if (state.host) void window.workspaceReconnected().catch(() => {});
 });
+// Host windows publish their own cwd. Never infer a background tab's
+// directory from the selected session, even if their titles are identical.
+function tabProperties(tab) {
+  const {title, host, agent, cwd, status} = tab.tabInfo;
+  return {title, host, agent, cwd, status, line: [host, agent, cwd].filter(Boolean).join(" · ")};
+}
+
+function initTabProperties() {
+  const tabs = $("session-tabs");
+  const card = element("div", "tab-properties");
+  card.hidden = true;
+  document.body.append(card);
+  let timer, owner, interactive = false;
+  function close(restore = false) {
+    clearTimeout(timer);
+    card.hidden = true;
+    if (restore && interactive) owner?.firstElementChild?.focus({preventScroll:true});
+    interactive = false;
+    owner = null;
+  }
+  function show(tab, pinned) {
+    if (!tab.isConnected || !tab.tabInfo) return close();
+    clearTimeout(timer);
+    const data = tabProperties(tab);
+    const rect = tab.getBoundingClientRect();
+    owner = tab;
+    interactive = pinned;
+    card.classList.toggle("interactive", pinned);
+    card.setAttribute("role", pinned ? "dialog" : "tooltip");
+    card.setAttribute("aria-label", uiText("标签页属性"));
+    card.replaceChildren(element("strong", "", data.title));
+    if (data.status) card.append(element("small", "", data.status));
+    if (!pinned) card.append(element("div", "tab-location", data.line));
+    else {
+      const result = element("small", "copy-result");
+      result.setAttribute("role", "status");
+      const copy = async value => {
+        const ok = await copyPlainText(value, card);
+        result.textContent = ok ? uiText("已复制") : uiText("复制失败，请选中文字复制");
+      };
+      for (const [name, value] of [[uiText("主机"), data.host], ["Agent", data.agent], [uiText("工作目录"), data.cwd]]) {
+        if (!value) continue;
+        const row = element("div", "tab-property");
+        const action = button("", "icon-button bare", () => copy(value), "copy");
+        action.title = uiText("复制") + " " + name;
+        action.setAttribute("aria-label", action.title);
+        row.append(element("small", "", name), element("span", "", value), action);
+        card.append(row);
+      }
+      const footer = element("div", "properties-footer");
+      if (tab.classList.contains("active") && !$("rename-current").hidden) {
+        footer.append(button(uiText("重命名会话"), "quiet", () => {
+          close();
+          if (tab.classList.contains("active")) $("rename-current").click();
+        }, "edit"));
+      }
+      footer.append(result, button(uiText("复制整行"),"secondary",()=>copy(data.line),"copy"));
+      card.append(footer);
+      const dismiss = button("", "icon-button bare", () => close(true), "close");
+      dismiss.setAttribute("aria-label", uiText("关闭"));
+      dismiss.classList.add("properties-close");
+      card.append(dismiss);
+    }
+    card.hidden = false;
+    card.style.left = Math.max(8, Math.min(rect.left, innerWidth - card.offsetWidth - 8)) + "px";
+    card.style.top = Math.max(8, Math.min(rect.bottom + 6, innerHeight - card.offsetHeight - 8)) + "px";
+    if (pinned) card.querySelector(".properties-footer .secondary").focus({preventScroll:true});
+  }
+  tabs.addEventListener("pointerover", e => {
+    const tab = e.target.closest(".session-tab");
+    if (e.pointerType !== "mouse" || e.buttons || interactive || !tab || tab.contains(e.relatedTarget)) return;
+    close();
+    timer = setTimeout(() => show(tab, false), 320);
+  });
+  tabs.addEventListener("pointerout", e => {
+    const tab = e.target.closest(".session-tab");
+    if (!interactive && tab && !tab.contains(e.relatedTarget)) close();
+  });
+  for (const type of ["contextmenu", "keydown"]) tabs.addEventListener(type, e => {
+    if (type === "keydown" && !(e.key === "ContextMenu" || (e.shiftKey && e.key === "F10"))) return;
+    const tab = e.target.closest(".session-tab");
+    if (!tab) return;
+    e.preventDefault();
+    show(tab, true);
+  });
+  document.addEventListener("pointerdown", e => { if (!card.contains(e.target)) close(); }, true);
+  document.addEventListener("keydown", e => {
+    if (e.key !== "Escape" || card.hidden) return;
+    e.preventDefault(); e.stopImmediatePropagation(); close(true);
+  }, true);
+  tabs.addEventListener("scroll", () => close(), {passive:true});
+  window.addEventListener("resize", () => close());
+  window.addEventListener("blur", () => close());
+  new MutationObserver(() => { if (owner && !tabs.contains(owner)) close(); }).observe(tabs,{childList:true});
+}
+
+function initStudio() {
+  initTabProperties();
+  if (!["mac","windows"].includes(displayClient) || FilePreview.detached) return;
+  const workspace = $("workspace");
+  const rail = element("nav", "studio-rail");
+  rail.id = "studio-rail";
+  function tool(id, name, glyph, run) {
+    const b = button("", "icon-button bare", run, glyph);
+    b.id = id;
+    b.title = name;
+    b.setAttribute("aria-label", name);
+    rail.append(b);
+    return b;
+  }
+  if (displayClient === "mac" && window.webkit?.messageHandlers?.workspaceTabs) {
+    const pane = element("section", "studio-hosts");
+    pane.id = "studio-hosts";
+    const list = element("div", "studio-host-list");
+    const pick = button(uiText("连接其他主机"), "secondary", () => sendNativeTabs(JSON.stringify({action:"hosts"})), "plus");
+    pane.append(element("h2", "", uiText("切换主机")), list, pick);
+    $("sidebar").prepend(pane);
+    const toggle = tool("rail-hosts", uiText("切换主机"), "host", () => {
+      const open = !workspace.classList.contains("hosts-open");
+      if (open) FileBrowser.close(false);
+      workspace.classList.toggle("hosts-open", open);
+      toggle.setAttribute("aria-expanded", String(open));
+      placeProjectToggle();
+      dimensions();
+    });
+    toggle.setAttribute("aria-controls", pane.id);
+    toggle.setAttribute("aria-expanded", "false");
+    window.workspaceToggleHosts = () => {
+      if (!workspace.classList.contains("studio") || workspace.classList.contains("focus-layout")) return false;
+      toggle.click();
+      return true;
+    };
+    let signature;
+    window.workspaceUpdateHosts = hosts => {
+      const next = JSON.stringify(hosts);
+      if (signature === next) return;
+      signature = next;
+      list.replaceChildren();
+      for (const {key, connected} of hosts) {
+        const current = key === nativeHostKey;
+        const row = button("", "quiet", () => {
+          if (!current) sendNativeTabs(JSON.stringify({action:"switchHost", host:key}));
+          toggle.click();
+        }, "host");
+        row.title = key;
+        row.setAttribute("aria-current", String(current));
+        row.append(element("span", "", key), element("small", "", current ? uiText("当前主机") :
+          uiText(connected ? "已连接" : "未连接")));
+        list.append(row);
+      }
+    };
+    window.workspaceUpdateHosts([{key:nativeHostKey, connected:true}]);
+  }
+  tool("rail-settings",uiText("显示与输入设置"),"settings",()=>$("input-settings").click());
+  workspace.prepend(rail);
+  workspace.append($("file-dialog"), $("preview-resizer"));
+  PreviewTabs.init();
+  const foot = element("div", "studio-foot");
+  const controls = $("list-controls"), panel = $("sidebar-project-controls");
+  const actions = controls.querySelector(".list-heading-actions");
+  const favorites = panel.querySelector(".favorites-panel");
+  const projects = button(uiText("收藏项目"), "quiet studio-projects", () => {
+    const open = panel.classList.toggle("show-projects");
+    projects.setAttribute("aria-expanded", open);
+  }, "star");
+  projects.setAttribute("aria-expanded", "false");
+  function resize() {
+    const enabled = !mobileWorkspace.matches;
+    if (!enabled && workspace.classList.contains("hosts-open")) $("rail-hosts").click();
+    workspace.classList.toggle("studio", enabled);
+    if (enabled) $("session-info-toggle").before($("reconnect"));
+    else $("terminal-heading").append($("reconnect"));
+    if (enabled) {
+      $("sidebar").prepend(panel);
+      $("session-scroll").before(controls);
+      $("sidebar").append(foot);
+      foot.append($("open-trash"), $("refresh"));
+      panel.prepend(projects, favorites);
+      rail.prepend($("files-toggle"));
+      // Keep the main focus view identical to the compact tab strip.
+    } else {
+      $("session-scroll").prepend(panel,controls);
+      actions.prepend($("open-trash"),$("refresh"));
+      foot.remove(); projects.remove();
+      workspace.querySelector(".brand").append($("files-toggle"));
+    }
+    placeProjectToggle();
+  }
+  mobileWorkspace.addEventListener("change", resize);
+  resize();
+}
+
+initStudio();
 initSessionListScroll();
+if (displayClient === "mac" || displayClient === "windows") {
+  // Older shells may still have a titlebar accessory from a previous page.
+  window.webkit?.messageHandlers?.workspaceSidebar?.postMessage("hidden");
+  const scroll = $("session-scroll");
+  let atTop = true;
+  scroll.addEventListener("scroll", () => {
+    if (atTop === (scroll.scrollTop <= 0)) return;
+    atTop = scroll.scrollTop <= 0;
+    placeProjectToggle();
+  }, {passive: true});
+}
 initWidthGrips();
 TerminalClipboard.init();
 FilePreview.init();

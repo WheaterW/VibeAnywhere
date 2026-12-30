@@ -79,7 +79,7 @@ shasum -a 256 -c SHA256SUMS
 
 ## 四端测试包
 
-先准备同版本的 Windows ZIP 和 iOS 未签名 IPA。Windows ZIP 放在 `dist/`，Windows 构建使用下方生成的同一份 Linux 工作台。四端合包时，`--all` 会核对工作台文件及 IPA 版本和设备支持范围。只打包 Mac 和 Android 时可省略该选项。
+默认打包四端。先生成 Linux 工作台，再用同一份工作台构建各端。将 Windows ZIP 放在 `dist/`，按上节生成未签名 IPA。合包脚本会核对版本、内置工作台文件和 IPA 设备支持范围。签名机上设置 `VIBE_REQUIRE_EMBEDDED_WORKSPACE=1` 可在任一移动端缺少内置工作台时中止打包。仅单独测试 Mac 和 Android 时可显式传入 `--mac-android`。
 
 在 Mac 上准备好两端构建环境。妥善保管 Android 签名目录，使用全新的输出路径。Mac 版默认使用本地签名。如需 Developer ID 签名和公证，参阅 [Mac 分发指南](../../mac/RELEASE.md)。
 

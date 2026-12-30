@@ -41,7 +41,7 @@ internal static class Bundle {
 "@ | Set-Content -Encoding ASCII -LiteralPath "$scratch\Bundle.cs"
 # Keep local notes, screenshots and other files out of the distribution.
 $assets = @(
-    'agent-controls.js','delivery.js','app.js','approval.js','conversation.js','file-actions.js','files.js','i18n.js',
+    'agent-controls.js','delivery.js','app.js','approval.js','collaboration.js','conversation.js','file-actions.js','files.js','i18n.js',
     'index.html','markdown-editor.js','pdf-reader.js','preview.js','style.css',
     'side-chat.js','terminal-history.js','trash.js','va.png'
 )

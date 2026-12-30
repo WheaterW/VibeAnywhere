@@ -238,7 +238,9 @@ const FileBrowser = {
     });
     this.toggles = document.querySelectorAll('button[aria-controls="file-sidebar"]');
     for (const toggle of this.toggles) {
-      toggle.addEventListener("click", () => this.opened() ? this.close() : this.open());
+      toggle.addEventListener("click", () => {
+        this.opened() ? this.close() : this.open();
+      });
     }
     $("files-close").addEventListener("click", () => this.close());
     $("files-backdrop").addEventListener("click", () => this.close());
@@ -785,6 +787,7 @@ const FileBrowser = {
   },
 
   show() {
+    if ($("workspace").classList.contains("hosts-open")) $("rail-hosts").click();
     if (Number.isFinite(workspaceLayout.filesWidth)) {
       $("workspace").style.setProperty("--file-sidebar-width", workspaceLayout.filesWidth + "px");
     }
@@ -792,6 +795,7 @@ const FileBrowser = {
     $("files-backdrop").hidden = false;
     for (const toggle of this.toggles) toggle.setAttribute("aria-expanded", "true");
     $("workspace").classList.add("files-open");
+    placeProjectToggle();
     this.updateUploadDestination();
     $("files-close").focus({preventScroll: true});
     syncMacLayout();
@@ -822,6 +826,7 @@ const FileBrowser = {
     $("files-backdrop").hidden = true;
     for (const toggle of this.toggles) toggle.setAttribute("aria-expanded", "false");
     $("workspace").classList.remove("files-open");
+    placeProjectToggle();
     if (returnFocus) {
       const visibleToggle = Array.from(this.toggles).find((toggle) => toggle.getClientRects().length);
       visibleToggle?.focus({preventScroll: true});

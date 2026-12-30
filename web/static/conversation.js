@@ -348,6 +348,7 @@ function codexActiveTool(text, cells) {
   }
   if (marker === "◦" || marker === "○" ||
       (cells.getCell(2)?.isBold() && !cells.getCell(3 + verb.length)?.isBold())) return true;
+  if (verb === "Calling" && !rest) return true;
   if (verb !== "Running") return false;
   return !rest || /^(?:cd|ls|pwd|echo|cat|rg|git|python[23]?|node|bash|sh|npm|pytest|cargo)(?:\s|$)/u.test(rest) ||
     /^(?:sleep\s+\d|[\w.-]+=|\.?\.?\/|[\w.\/-]+\s+-[\w-]|\S+\s*&&\s)/u.test(rest);
@@ -420,7 +421,7 @@ function codexActivity(line, start, end) {
   return null;
 }
 
-function terminalReplyFrame(term, kind, previous, watching = false) {
+function terminalReplyFrame(term, kind, previous, watching = false, activityOnly = false) {
   const buffer = term.buffer.active;
   const bottom = Math.min(buffer.length, buffer.baseY + term.rows);
   const start = Math.max(0, bottom - 2048);
@@ -442,7 +443,7 @@ function terminalReplyFrame(term, kind, previous, watching = false) {
   const frame = {busy, text: ""};
   if (activity) frame.activity = activity;
   // Compaction repaints earlier rows but cannot stream a new assistant reply.
-  if (/^Compacting context$/i.test(activity?.label)) return frame;
+  if (activityOnly || /^Compacting context$/i.test(activity?.label)) return frame;
   if (!busy && !previous && !watching) return frame;
   while (end > start && (!line(end - 1).trim() || divider.test(line(end - 1)) || progress.test(line(end - 1)))) end--;
   if (end <= start) return frame;
@@ -455,6 +456,8 @@ function terminalReplyFrame(term, kind, previous, watching = false) {
     // A compaction notice can sit above repainted history, including a
     // complete table. Stop here instead of treating its bullet as a reply.
     if (kind === "codex" && /^[•●]\s+Context compacted(?:\s*[·•]\s*<?\d+(?:\.\d+)?[hms](?:\s*\d+[ms])*)?\s*$/iu.test(text)) return frame;
+    // A reconnect can repaint the tool tree before the room state arrives.
+    if (kind === "codex" && /^\s*└\s*vibe_consult\.\w+\s*\(/u.test(text)) return frame;
     if (cells.isWrapped) {
       rows.push({cells, text, column: 0});
       continue;
@@ -718,6 +721,86 @@ function queuedMessageEntries(page) {
   return queued;
 }
 
+// Reading marks belong to the open tab, never to a saved transcript or snapshot.
+const ReadingMarks = {
+  tabs: new WeakMap(),
+
+  init() {
+    this.strip = $("reading-marks");
+    $("add-reading-mark").addEventListener("click", () => this.add());
+  },
+
+  select(session) {
+    if (!this.strip) return;
+    if (session && !this.tabs.has(session)) this.tabs.set(session, {next:1, marks:[]});
+    this.tab = this.tabs.get(session);
+    this.paint();
+  },
+
+  paint() {
+    const {strip, tab} = this;
+    strip.replaceChildren();
+    strip.hidden = !tab?.marks.length;
+    if (strip.hidden) return;
+    for (const mark of tab.marks) {
+      const row = element("div", "reading-mark");
+      const jump = button("", "mark-jump", () => Conversation.jumpToMark(mark), mark.number < 100 ? "mark" : null);
+      jump.append(element("span", "", mark.number));
+      const remove = button("", "mark-remove", () => {
+        const at = tab.marks.indexOf(mark);
+        if (at < 0) return;
+        tab.marks.splice(at, 1);
+        if (!tab.marks.length) tab.next = 1;
+        row.remove();
+        strip.hidden = !tab.marks.length;
+      }, "close");
+      for (const [control, label] of [[jump,"跳到书签"], [remove,"移除书签"]]) {
+        control.title = uiText(label) + " " + mark.number;
+        control.setAttribute("aria-label", control.title);
+      }
+      row.append(jump, remove);
+      strip.append(row);
+    }
+    strip.scrollTop = strip.scrollHeight;
+  },
+
+  // Only measure blocks on a click. A relative position within a paragraph
+  // survives changes in font size, window width and the file pane.
+  blocks(article) {
+    return article.querySelectorAll(".chat-body > :not(ul,ol), .chat-body > :is(ul,ol) > li");
+  },
+
+  add() {
+    const scroll = $("chat-scroll");
+    const middle = scroll.getBoundingClientRect().top + scroll.clientHeight / 2;
+    const article = Conversation.firstChildBelow(middle) || $("chat-messages").lastElementChild;
+    const id = article?.dataset.message || article?.dataset.group;
+    const live = article && Conversation.liveReply?.card?.article === article;
+    if (!this.tab || (!id && !live)) return notice(uiText("此处暂无可标记的消息"));
+    const blocks = this.blocks(article);
+    const block = Array.from(blocks).findIndex(node => node.getBoundingClientRect().bottom >= middle);
+    const rect = (blocks[block] || article).getBoundingClientRect();
+    const page = Conversation.page;
+    const index = page?.messages.findIndex(item => item.id === id);
+    this.tab.marks.push({number:this.tab.next++, id, group:!!article.dataset.group,
+      index:index >= 0 ? page.offset + index : null, block,
+      ratio:(middle - rect.top) / Math.max(1, rect.height),
+      live:!id && live ? new WeakRef(article) : null});
+    this.paint();
+  },
+
+  resolve(id, saved, page) {
+    for (const mark of this.tab?.marks || []) {
+      if ((id && mark.id === id) || mark.live?.deref() === saved) {
+        mark.id = saved.dataset.message;
+        const at = page?.messages.findIndex(item => item.id === mark.id);
+        if (at >= 0) mark.index = page.offset + at;
+        mark.live = null;
+      }
+    }
+  },
+};
+
 const Conversation = {
   session: null, page: null, anchored: false, anchorId: null, request: 0,
   polling: false, navigating: false, loaded: false,
@@ -732,6 +815,7 @@ const Conversation = {
   expandedAnchors: new Set(), anchorOutputs: new Map(), anchorOutputNodes: new Map(),
 
   init() {
+    ReadingMarks.init();
     this.activityBar = $("codex-activity");
     $("older-messages").addEventListener("click", () => {
       if (this.session?.kind === "codex" && this.page?.pending_full) this.loadCompleteCodexHistory();
@@ -836,6 +920,7 @@ const Conversation = {
     this.anchorOutputNodes = new Map();
     this.request++;
     this.session = session;
+    ReadingMarks.select(session);
     this.cards = new Map();
     this.codexTail = null;
     this.tailPoll = null;
@@ -991,6 +1076,13 @@ const Conversation = {
     if (follow) $("chat-scroll").scrollTop = $("chat-scroll").scrollHeight;
   },
 
+  // During a round, Codex redraws old prose and long tool results in the
+  // same cells. Use saved assistant events for text and the TUI for status.
+  codexRoundActive() {
+    return this.session?.kind === "codex" && typeof Collaboration !== "undefined" &&
+      Collaboration.activeRound?.(this.session);
+  },
+
   observeTerminal(session, view, lines) {
     if (session !== this.session) return;
     // A fast first paragraph can replace Working within a single animation frame.
@@ -1017,7 +1109,7 @@ const Conversation = {
       // Codex hides Working as soon as the first paragraph is painted.
       // Keep following this turn without treating a stale screen at attach as new.
       const watching = this.streamSocket === view.socket && Date.now() < this.streamUntil;
-      const frame = terminalReplyFrame(view.terminal, session.kind, previous?.text, watching);
+      const frame = terminalReplyFrame(view.terminal, session.kind, previous?.text, watching, this.codexRoundActive());
       if (!frame) return;
       if (frame.busy) {
         this.streamSocket = view.socket;
@@ -1181,7 +1273,7 @@ const Conversation = {
     if (!live) return;
     // History can catch up after the preview was painted. Retire only the
     // preview, keeping the current activity and stream watcher alive.
-    if (this.earlierCodexReply(messages, live.key, live.prompt)) {
+    if (this.codexRoundActive() || this.earlierCodexReply(messages, live.key, live.prompt)) {
       this.retireLiveReply();
       return;
     }
@@ -1841,6 +1933,51 @@ const Conversation = {
     if (scroll.scrollHeight <= scroll.clientHeight) this.loadAtEdge(-1);
   },
 
+  async jumpToMark(mark) {
+    const session = this.session;
+    const locate = () => mark.live?.deref() || (mark.group
+      ? Array.from($("chat-messages").children).find(node => node.dataset.group === mark.id)
+      : mark.id && this.messageNode(mark.id));
+    let article = locate();
+    if (this.navigating) {
+      this.request++;
+      this.pendingBookmark = null;
+      this.paging = null;
+      this.setNavigating(false);
+    }
+    if (!article?.isConnected && session?.id && Number.isSafeInteger(mark.index)) {
+      const request = ++this.request;
+      this.paging = null;
+      this.setNavigating(true);
+      try {
+        const page = await this.fetch({after:Math.max(0, mark.index - 12), complete:1}, request);
+        if (!page || !ReadingMarks.tab?.marks.includes(mark)) return;
+        if (page.id === session.id && page.messages.some(row => row.id === mark.id)) {
+          this.rememberPage(session, page);
+          this.page = page;
+          this.anchored = true;
+          this.savedScroll = null;
+          this.render();
+          article = locate();
+        }
+      } catch (error) {
+        if (this.session === session && request === this.request) notice(error.message, true);
+        return;
+      } finally {
+        if (this.session === session && request === this.request) this.setNavigating(false);
+      }
+    }
+    if (!article?.isConnected) return notice(uiText("找不到这条书签对应的消息"));
+    const scroll = $("chat-scroll");
+    const target = ReadingMarks.blocks(article)[mark.block] || article;
+    const rect = target.getBoundingClientRect();
+    scroll.scrollTop += rect.top + mark.ratio * rect.height -
+      scroll.getBoundingClientRect().top - scroll.clientHeight / 2;
+    target.classList.add("mark-target");
+    setTimeout(() => target.classList.remove("mark-target"), 1250);
+    this.syncScroll();
+  },
+
   longMessageInView(scroll) {
     const viewport = scroll.getBoundingClientRect();
     const middle = viewport.top + scroll.clientHeight / 2;
@@ -2018,6 +2155,7 @@ const Conversation = {
     }
     for (const entry of queuedMessageEntries(page)) fragments.push(this.card(entry));
     const list = $("chat-messages");
+    if (typeof Collaboration !== "undefined") Collaboration.inline(this.session, page, fragments);
     reconcileNodes(list, fragments);
     for (const [id, card] of this.cards) {
       if (card.article.parentNode !== list) this.cards.delete(id);
@@ -2092,9 +2230,21 @@ const Conversation = {
     this.cards.set(entry.id, card);
     const streaming = entry.id === this.liveReply?.savedId && !this.anchored;
     this.updateCard(card, streaming ? this.liveReply : entry, streaming);
+    const previous = card.article.dataset.message;
     card.article.dataset.message = entry.id;
+    if (previous !== entry.id && ReadingMarks.tab?.marks.length) ReadingMarks.resolve(previous, card.article, this.page);
     card.article.classList.toggle("anchor-highlight", this.anchorId === entry.id);
     return card.article;
+  },
+
+  messageCopy(getText) {
+    const copy = button("", "quiet message-copy", async () => {
+      const copied = await copyPlainText(getText());
+      notice(copied ? uiText("已复制消息") : uiText("请选中消息后复制"), !copied);
+    }, "copy");
+    copy.dataset.label = uiText("复制");
+    copy.setAttribute("aria-label", uiText("复制"));
+    return copy;
   },
 
   createCard(role) {
@@ -2103,10 +2253,7 @@ const Conversation = {
     const body = element("div", "chat-body");
     const actions = element("div", "message-actions");
     const card = {article, meta, body, actions, role};
-    card.copy = button("", "quiet message-copy", async () => {
-      const copied = await copyPlainText(card.text);
-      notice(copied ? uiText("已复制消息") : uiText("请选中消息后复制"), !copied);
-    }, "copy");
+    card.copy = this.messageCopy(() => card.text);
     actions.append(card.copy);
     article.append(meta, body, actions);
     return card;
@@ -2124,7 +2271,10 @@ const Conversation = {
     }
     else if (role === "user") status = entry.queued ? uiText("待提交") : uiText("已提交");
     article.classList.toggle("queued", Boolean(entry.queued));
-    const name = role === "user" ? uiText("你") : uiEntryLabel(entry.label) || kindName[this.session.kind];
+    const origin = role === "user" && entry.consultOrigin;
+    if (role === "user" && typeof Collaboration !== "undefined") entry = {...entry, text:Collaboration.visible(entry.text)};
+    const name = role === "user" ? (origin?.source === "agent" ? kindName[origin.kind] : uiText("你")) :
+      uiEntryLabel(entry.label) || kindName[this.session.kind];
     if (card.locale !== uiLanguage.locale) {
       card.locale = uiLanguage.locale;
       card.time = null;
@@ -2134,7 +2284,11 @@ const Conversation = {
       if (fork) fork.setAttribute("aria-label", uiText("从这里创建分支会话"));
     }
     if (card.status !== status || card.name !== name || card.time !== entry.time) {
-      meta.replaceChildren(element("span", "", name));
+      if (origin && typeof Collaboration !== "undefined") {
+        const link = button(name + " ↗", "quiet co-origin", () => Collaboration.jump(origin, this.session.host));
+        link.title = uiText("查看来源讨论");
+        meta.replaceChildren(link);
+      } else meta.replaceChildren(element("span", "", name));
       if (status) meta.append(element("span", "chat-time", status));
       if (entry.time) meta.append(element("time", "chat-time", this.formatTime(entry.time)));
       Object.assign(card, {name, status, time: entry.time});
@@ -2398,7 +2552,7 @@ const Conversation = {
         this.jump(anchor);
       });
       const note = saved?.notes?.get(anchor.id);
-      const label = element("span", "anchor-text", anchor.text);
+      const label = element("span", "anchor-text", typeof Collaboration === "undefined" ? anchor.text : Collaboration.visible(anchor.text));
       if (note) {
         const summary = element("span", "anchor-summary");
         const preview = element("span", "anchor-note-preview", note);

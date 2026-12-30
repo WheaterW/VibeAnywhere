@@ -22,7 +22,7 @@ Paired target devices can inspect installed versions, upgrade the service and re
 
 On Mac and Android, startup checks contact the GitHub Releases API by default. GitHub receives standard network request metadata, including the device's outbound IP. The check uses no GitHub account, SSH profiles, or conversation content. Disable it in settings. An explicitly selected Android SSH update source uses the configured host instead.
 
-For GitHub updates, these clients verify a signed Ed25519 manifest with an embedded public key, then check the package size and SHA-256 digest. Android also checks the APK identity and signing certificate. The Mac 0.3.0 release uses an ad hoc signature and requires manual replacement. Follow the [installation and verification steps](docs/en/quickstart.md#macos) for the first download. Keep the release signing key and Android keystore private and backed up.
+For GitHub updates, these clients verify a signed Ed25519 manifest with an embedded public key, then check the package size and SHA-256 digest. Android also checks the APK identity and signing certificate. The Mac 0.4.0 release uses an ad hoc signature and requires manual replacement. Follow the [installation and verification steps](docs/en/quickstart.md#macos) for the first download. Keep the release signing key and Android keystore private and backed up.
 
 iPhone and iPad use [manual installation](ios/README.en.md#ipa). Download the original unsigned IPA from the project's `ios-v` prerelease. Verify its SHA-256 digest before signing. The checksum checks file integrity and shares the release's trust boundary. Only use a signing tool you trust. Keep Apple Account credentials, verification codes and signed builds private.
 

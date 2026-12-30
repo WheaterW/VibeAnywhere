@@ -20,7 +20,7 @@ Direct access over the internet requires SSH login through the server’s public
 2. **Find a session.** Search by title, path, ID, or input. The All and Codex filters also search Codex input history. In **My inputs**, select a prompt or expand it to jump to individual replies.
 3. **Pin a tab.** Pinned tabs come first and reopen when possible on reconnect. Tabs show their source hosts. Add a host with `⌘T` on Mac or tap the host name on Android. On [iPhone and iPad](../../ios/README.en.md#everyday-use), use the overlapping squares to switch tabs. iPad also supports split view and file drag and drop.
 4. **Inspect execution.** **Chat** renders Markdown, tables, math, and code. **Terminal** shows the CLI screen, including diffs, tool output, and approval prompts. Both views refer to the same session.
-5. **Branch from a specific turn.** In **Chat**, select **Fork** below the reply. The new session keeps input stars through that turn. Reply stars and notes stay in the original session. Adding or removing a star later affects only that session. For branches created in a CLI, matching stars requires a known parent and shared history.
+5. **Branch from a specific turn.** In **Chat**, select **Fork** below the reply. The new session copies input stars and notes through that turn, including notes on unstarred inputs. Later edits affect only the session you edit. Reply stars stay in the original session. For CLI branches, matching stars and notes requires a known parent and shared history.
 
 Use the right-hand up and down controls to jump to the start or end of a long input or reply. The round arrow jumps to the latest message. Each reply offers Copy and, where available, Fork. On desktop, scroll, hover or focus a tab with the keyboard to reveal the horizontal scrollbar. Hover over compact sidebar icons for labels.
 
@@ -65,13 +65,15 @@ In Codex Chat, open **Goal** or send `/goal` alone in the workspace composer to 
 
 Reopening Goal in the same session within three seconds reuses the last result. Later opens show the previous goal while checking for changes. Select **Refresh** for a live check.
 
-**Usage** shows the remaining percentage and reset time in Beijing time (UTC+8). Simultaneous limits have separate labels. Relative reset times reported by the CLI retain their original wording.
+**Usage** shows the remaining percentage, reset time and last successful refresh time. Both times use Beijing time (UTC+8). The previous result stays visible during a refresh. If the live check fails and only a session log is available, its timestamp is labeled **Recorded**. Simultaneous limits have separate labels. Relative reset times reported by the CLI retain their original wording.
 
 For example, select Goal and enter “Fix the pagination test, run it, and explain the result.” In Claude Code, resolve pending approvals and clear the terminal input first. The workspace checks the full command echo before sending Enter. If confirmation fails, inspect the terminal input. The goal text is retained. Check the CLI response to confirm activation.
 
 **Workspace appearance**
 
-Open **Display & input → Appearance** to select Light, Dark or System default. Light starts with classic blue and Dark with VS Code blue. Each remembers its own accent on this device. Choose classic blue, VS Code blue, teal, violet, rose or amber. **Reset color** changes only the active scheme. Terminals, code blocks and document contents keep their own colors.
+Open **Display & input → Appearance** to select Light, Dark or System default. Light starts with classic blue and Dark with VS Code blue. Each remembers its own accent on this device. Choose classic blue, VS Code blue, teal, violet, rose or amber. **Reset color** changes only the active scheme. Dark mode uses neutral gray backgrounds for the workspace, terminals and code blocks. Documents keep their original colors.
+
+With a session open on Mac or Windows, click the icon to the left of **Favorite projects** to hide the sidebar. Click the same icon beside the session title to bring it back. If session details are hidden, look for the icon at the left end of the tab strip.
 
 **Display defaults**
 

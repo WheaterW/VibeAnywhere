@@ -42,50 +42,143 @@ function sideScrollback(buffer, question) {
   return [];
 }
 
+// Recognize terminal events before Markdown can turn the output into links,
+// tables or code. Indented bullets and soft wraps belong to the current block.
+function sideToolLabel(line, cells) {
+  const label = line.slice(2);
+  if (/^Context compacted(?:\s*[·•]\s*<?[\d.]+[hms](?:\s*\d+[ms])*)?\s*$/i.test(label)) return "compact";
+  if (/^Ran\b/.test(label) && !/^Ran (?:out of|into)\b/i.test(label)) return "运行命令";
+  if (/^(?:Explored|Called|Searched|Opened https?:\/\/|Updated Plan)\b/.test(label)) return "调用工具";
+  if (codexActiveTool(line, cells)) return label.startsWith("Running") ? "运行命令" : "调用工具";
+  if (codexPatchPreview(label, cells, [])) return "修改文件";
+  return "";
+}
+
+function sideReply(parts) {
+  const answer = parts.filter(p => !p.label).map(p => p.text).join("\n\n");
+  return {answer, parts: parts.some(p => p.label) ? parts : undefined};
+}
+
 function codexSideAnswer(lines, start, end, term, previous, offset = 0) {
   const activity = codexActivity(i => lines[i], start, end);
-  if (/^Compacting context$/i.test(activity?.label)) return previous || "";
+  if (/^Compacting context$/i.test(activity?.label)) return {};
   if (activity) end = activity.row;
   while (end > start && /^(?:[─━]+|Worked for [\d<].*)?$/i.test(lines[end - 1].trim())) end--;
   const buffer = term.buffer.active;
-  const rows = [];
-  let tool = false;
+  // A fresh viewport can start in the last command's output. The next
+  // assistant bullet must still start a new reply, even after a blank row.
+  const last = previous?.parts?.at(-1);
+  if (last?.label) {
+    let continuation = "";
+    while (start < end) {
+      const cells = buffer.getLine(buffer.baseY - offset + start);
+      if (!cells || (!cells.isWrapped && /^[•◦○●] /u.test(lines[start]))) break;
+      continuation += cells.isWrapped ? lines[start] : "\n" + lines[start].replace(/^  /,"");
+      start++;
+    }
+    if (continuation.trim()) {
+      const text = extendSideReply(last.text, continuation.trim());
+      previous = {...previous, parts:[...previous.parts.slice(0,-1), {...last, text}]};
+    }
+  }
+  const parts = [], rows = [];
+  let tool = "", fence = "";
+  function flush() {
+    if (!rows.length) return;
+    if (tool) {
+      const text = rows.map((r, i) => (i && !r.cells.isWrapped ? "\n" : "") + r.text).join("").trim();
+      if (tool === "compact") {
+        // A compaction notice is context for the last call, not another call.
+        if (parts.at(-1)?.label) parts.at(-1).text += "\n" + text;
+      } else parts.push({label:tool, text});
+    } else {
+      const text = terminalRowsMarkdown(rows, "codex");
+      if (text) parts.push({text});
+    }
+    rows.length = 0;
+  }
   for (let i = start; i < end; i++) {
     const cells = buffer.getLine(buffer.baseY - offset + i);
-    if (!cells) return "";
-    if (!cells.isWrapped && /^[•◦○●] /u.test(lines[i])) {
-      tool = codexActiveTool(lines[i], cells);
+    if (!cells) return {};
+    const line = lines[i];
+    const bullet = !cells.isWrapped && !fence && /^[•◦○●] /u.test(line);
+    if (bullet) {
+      const label = sideToolLabel(line, cells);
+      if (tool || label) flush();
+      tool = label;
     }
-    if (tool) continue; // Includes wrapped arguments and terminal tree rows.
-    const prefix = cells.isWrapped ? "" : !rows.length && !previous ? /^[•●]\s/u.exec(lines[i])?.[0] : /^  /.exec(lines[i])?.[0];
-    const column = prefix?.length || 0;
-    rows.push({cells, column, text: lines[i].slice(column)});
+    const firstBullet = bullet && !rows.length && (!previous || parts.length || tool || last?.label);
+    const column = !cells.isWrapped && (firstBullet || line.startsWith("  ")) ? 2 : 0;
+    const text = line.slice(column);
+    if (!tool && !cells.isWrapped) {
+      const marker = /^ {0,3}(`{3,}|~{3,})/.exec(text)?.[1];
+      if (marker) fence = !fence ? marker : marker.startsWith(fence) ? "" : fence;
+    }
+    rows.push({cells, column, text});
   }
-  if (previous) {
-    // When the bullet scrolls away, only append rows overlapping this reply.
-    return continueCodexTable(rows, previous) || extendSideReply(previous, terminalRowsMarkdown(rows, "codex"));
+  if (previous?.answer && !previous.parts && !parts.length && !tool) {
+    return {answer:continueCodexTable(rows, previous.answer) ||
+      extendSideReply(previous.answer, terminalRowsMarkdown(rows, "codex"))};
   }
-  return terminalRowsMarkdown(rows, "codex");
+  flush();
+  if (!previous) return sideReply(parts);
+  // The prompt may have scrolled beyond the terminal buffer. Reuse the
+  // overlapping tool header and preserve the text before it across redraws.
+  const old = previous.parts || (previous.answer ? [{text:previous.answer}] : []);
+  const firstTool = parts.findIndex(p => p.label);
+  if (firstTool >= 0) {
+    const header = p => p.text.split("\n",1)[0].replace(/^Running\b/, "Ran");
+    const at = old.findLastIndex(p => p.label && header(p) === header(parts[firstTool]));
+    if (at >= 0) return sideReply(old.slice(0,at).concat(parts.slice(firstTool)));
+  }
+  if (old.length && parts.length && !parts[0].label) {
+    const tail = old.at(-1);
+    if (!tail.label || !/^[•●] /u.test(lines[start])) {
+      parts[0] = {...tail, text:extendSideReply(tail.text, parts[0].text)};
+      return sideReply(old.slice(0,-1).concat(parts));
+    }
+  }
+  return sideReply(old.concat(parts));
 }
 
 function boxedSideAnswer(kind, lines, start, end, term) {
   const buffer = term.buffer.active;
-  const rows = [];
+  const rows = [], parts = [];
+  let fence = "";
+  function flushText() {
+    const text = terminalRowsMarkdown(rows, kind);
+    if (text) parts.push({text});
+    rows.length = 0;
+  }
   const border = /^\s*[│┃]\s?/u;
   const framed = border.test(lines[start - 1]);
   const rightBorder = framed && /[│┃]\s*$/.test(lines[start - 1]);
   for (let i = start; i < end; i++) {
     const cells = buffer.getLine(buffer.baseY + i);
-    if (!cells) return "";
+    if (!cells) return {answer:""};
     const line = lines[i];
     let column = framed ? line.match(border)?.[0].length || 0 : 0;
     let text = line.slice(column);
     if (rightBorder) text = text.replace(/[│┃]\s*$/, "");
     const marker = text.match(/^\s*⎿\s*/u)?.[0] || "";
+    const header = !cells.isWrapped && !fence &&
+      /^[●⏺•] (?:Ran |Called |Explored\b|Searched |(?:Bash|Read|Write|Edit|Search|Glob|Grep|Agent|WebFetch|WebSearch|Task)\()/.test(text);
+    if (header) {
+      flushText();
+      parts.push({label:/^[●⏺•] (?:Ran |Bash\()/.test(text) ? "运行命令" : "调用工具", text:text.slice(2)});
+      continue;
+    }
+    if (parts.at(-1)?.label && !rows.length && (marker || cells.isWrapped || /^(?:  |\s*[└│])/.test(text))) {
+      parts.at(-1).text += (cells.isWrapped ? "" : "\n") + text;
+      continue;
+    }
+    const delimiter = text.slice(marker.length).match(/^ {0,3}(`{3,}|~{3,})/)?.[1];
+    if (delimiter) fence = !fence ? delimiter : delimiter.startsWith(fence) ? "" : fence;
     column += marker.length;
     rows.push({cells, column, text: text.slice(marker.length).trimEnd()});
   }
-  return terminalRowsMarkdown(rows, kind);
+  flushText();
+  return sideReply(parts);
 }
 
 function sideFrame(kind, lines, term, previous, expected) {
@@ -109,8 +202,8 @@ function sideFrame(kind, lines, term, previous, expected) {
       let prompt = lines.slice(0,input).findLastIndex(row => /^[›»]\s+\S/.test(row));
       const question = prompt < 0 ? previous?.question || expected || "" :
         rows[prompt].replace(/^[›»]\s+(?:\/btw\s+)?/,"");
-      let offset = 0, answer = "";
-      if (term && prompt < 0 && (!previous?.answer || (done && !previous.done))) {
+      let offset = 0, reply = {};
+      if (term && prompt < 0 && (!previous?.answer || previous.parts || (done && !previous.done))) {
         const older = sideScrollback(term.buffer.active, question);
         if (older.length) {
           offset = older.length;
@@ -120,13 +213,13 @@ function sideFrame(kind, lines, term, previous, expected) {
       }
       const end = input + offset;
       if (term && prompt >= 0) {
-        const start = lines.findIndex((row,i) => i > prompt && i < end && /^[•●]\s+\S/.test(row));
-        if (start >= 0) answer = codexSideAnswer(lines, start, end, term, "", offset);
-      } else if (term && (previous?.answer || (done && threadId) || /^[›»]\s+Ask a follow-up question/i.test(rows[input]))) {
+        const start = lines.findIndex((row,i) => i > prompt && i < end && /^[•●◦○]\s+\S/.test(row));
+        if (start >= 0) reply = codexSideAnswer(lines, start, end, term, null, offset);
+      } else if (term && (previous?.answer || previous?.parts || (done && threadId) || /^[›»]\s+Ask a follow-up question/i.test(rows[input]))) {
         // With the question offscreen, a bullet may just be a list item.
-        answer = codexSideAnswer(lines, 0, end, term, previous?.answer);
+        reply = codexSideAnswer(lines, 0, end, term, previous);
       }
-      return {phase, question, answer, key: codexSideExit(footer), threadId, done, screenTail, clipped: prompt < 0};
+      return {phase, question, answer:"", ...reply, key: codexSideExit(footer), threadId, done, screenTail, clipped: prompt < 0};
     }
     if (phase === "starting" && /\bSide\b/i.test(tail)) {
       return {phase, key: /\besc\b.{0,30}\bcancel\b/i.test(tail) ? keys.Escape : ""};
@@ -146,10 +239,10 @@ function sideFrame(kind, lines, term, previous, expected) {
   if (/\b(?:approve|permission required|do you want to|allow this|esc to interrupt)\b/i.test(hints)) return null;
   const end = rows.findIndex((row,i) => i > heading && /(?:Tab to (?:expand|collapse)|[←→].*navigate|\besc(?:ape)?\s+(?:to\s+)?(?:close|dismiss|cancel|exit)|^c copy\b|^[>❯](?:\s|$))/i.test(row));
   const question = rows[heading].replace(/^(?:[●•✦✻✽*]\s*)?(?:\/?btw|side question|by the way)\b\s*[:：]?\s*/i,"");
-  const answer = term ? boxedSideAnswer(kind, lines, heading + 1, end < 0 ? lines.length : end, term) : "";
+  const reply = term ? boxedSideAnswer(kind, lines, heading + 1, end < 0 ? lines.length : end, term) : {answer:""};
   const nav = kind === "agy" && /←\s*\/\s*→\s+to navigate/i.test(hints);
   const tab = kind === "agy" && /\btab to (expand|collapse)\b/i.exec(hints)?.[1]?.toLowerCase();
-  return {phase:answering ? "starting" : "active", key:dismiss ? keys.Escape : "", question, answer, nav, tab};
+  return {phase:answering ? "starting" : "active", key:dismiss ? keys.Escape : "", question, ...reply, nav, tab};
 }
 
 // A soft-wrapped prompt is still one submission. Ignore the selected
@@ -188,12 +281,49 @@ function sideTranscript(result, frame) {
   const plain = text => normalize(text).replace(/[*_~#>\x60|•●]/gu,"");
   const tail = plain(frame.screenTail).slice(-24);
   if (!answer || tail.length < (frame.question ? 4 : 12) || !plain(answer).endsWith(tail)) return null;
+  const turn = rows.slice(at + 1).filter(row => row.text && (row.role === "assistant" || row.role === "tool"));
+  if (turn.some(row => row.role === "tool")) {
+    return {question, ...sideReply(turn.map(row => row.role === "tool" ?
+      {label:row.label || "调用工具", text:row.text} : {text:row.text.trim()}))};
+  }
+  if (frame.parts) {
+    const parts = frame.parts.slice();
+    if (!parts.at(-1).label) parts.pop();
+    return {question, ...sideReply([...parts, {text:answer}])};
+  }
   return {question, answer};
 }
 
 const SideChat = {
   init() {
     const pane = $("side-content");
+    const panel = $("side-panel");
+    // Only one native /btw can own the controls in the current terminal.
+    // Move the same form between the inline and desktop layouts.
+    this.tab = {
+      panel, icon:"side-chat", label:uiText("侧聊"), title:uiText("侧聊 /btw"),
+      enter: () => {
+        panel.append($("side-chat"));
+        panel.hidden = false;
+        this.render();
+      },
+      pause: () => this.park(),
+      resume: () => this.render(),
+      leave: () => {
+        this.park();
+        panel.hidden = true;
+        $("side-reopen").after($("side-chat"));
+      },
+    };
+    $("side-new").addEventListener("click", () => this.open());
+    $("side-reopen").addEventListener("click", () => {
+      if (!this.owns(activeView.sideChat)) return;
+      if (!PreviewTabs.openPanel(this.tab)) {
+        activeView.sideChat.docked = false;
+        this.render();
+      }
+      $("side-question").focus();
+    });
     $("side-start").addEventListener("click", () => { pane.scrollTop = 0; this.updateScroll(); });
     $("side-end").addEventListener("click", () => { pane.scrollTop = pane.scrollHeight; this.updateScroll(); });
     pane.addEventListener("scroll", () => this.updateScroll(), {passive:true});
@@ -210,6 +340,17 @@ const SideChat = {
     $("side-switch").addEventListener("click", () => displayMode(activeView.mode === "chat" ? "terminal" : "chat",false));
     $("terminal-side-return").addEventListener("click", () => this.leave());
     for (const key of ["Left","Right","Tab"]) $("side-"+key).addEventListener("click", () => this.navigate(key));
+  },
+  savePosition(side) {
+    const pane = $("side-content");
+    if (this.painted?.side !== side || !pane.clientHeight) return;
+    side.position = pane.scrollHeight - pane.clientHeight - pane.scrollTop < 28 ? "end" : pane.scrollTop;
+  },
+  park() {
+    const side = activeView.sideChat;
+    if (side) this.savePosition(side);
+    $("side-chat").hidden = true;
+    $("side-reopen").hidden = !this.owns(side);
   },
   updateScroll() {
     const pane = $("side-content");
@@ -244,17 +385,38 @@ const SideChat = {
     const enabled = state.current?.attached && ["codex","claude","agy"].includes(state.current.kind);
     $("shortcut-btw").hidden = !enabled || !!s;
     $("shortcut-btw").disabled = !enabled || !this.ready(view);
-    $("side-chat").hidden = !enabled || !s;
-    if (!s || !enabled) return;
+    const mounted = this.tab && !this.tab.panel.hidden;
+    const visible = mounted && !PreviewTabs.collapsed;
+    $("side-new").hidden = !enabled;
+    $("side-new").disabled = $("shortcut-btw").disabled;
+    $("side-empty").hidden = !!s && enabled;
+    if (!s || !enabled) {
+      $("side-reopen").hidden = true;
+      $("side-chat").hidden = true;
+      return;
+    }
     $("composer").hidden = true;
+    // Open once, never on subsequent terminal frames. Keep an unsaved
+    // file in place and use inline controls when the reader cannot leave.
+    if (mounted) s.docked = true;
+    if (this.tab && s.docked == null) {
+      s.docked = $("workspace").classList.contains("studio") &&
+        !document.querySelector("dialog:modal") && !MarkdownEditor.dirty();
+      if (s.docked && PreviewTabs.openPanel(this.tab)) return;
+      s.docked = false;
+    }
+    const parked = s.docked && !visible;
+    $("side-reopen").hidden = !parked;
+    $("side-chat").hidden = !!parked;
     const drafting = s.phase === "draft", writing = s.phase === "echo" || s.phase === "waiting";
     const follow = s.phase === "active" && state.current.kind === "codex";
-    const show = view.mode === "chat" && !drafting && !writing;
+    const show = !parked && (visible || view.mode === "chat") && !drafting && s.phase !== "echo";
+    $("side-intro").hidden = !visible || !drafting;
     $("side-label").textContent = drafting ? uiText("侧聊 /btw") : writing ? uiText("正在打开侧聊…") :
       s.phase === "starting" ? uiText("侧聊正在回答…") : s.phase === "check" ? uiText("请核对终端") :
       uiText("侧聊");
-    $("side-switch").hidden = drafting || writing;
-    $("side-switch").textContent = show ? uiText("终端") : uiText("查看侧聊");
+    $("side-switch").hidden = drafting || s.phase === "echo";
+    $("side-switch").textContent = view.mode === "chat" ? uiText("终端") : visible ? uiText("查看主会话") : uiText("查看侧聊");
     $("side-content").hidden = !show;
     if (show) {
       const pane = $("side-content");
@@ -263,7 +425,10 @@ const SideChat = {
       const question = s.frame?.question || s.question || "";
       const answer = s.frame?.answer || "";
       const changed = this.renderTurns(s, question, answer);
-      if (changed) pane.scrollTop = followBottom ? pane.scrollHeight : top;
+      if (s.position != null) {
+        pane.scrollTop = s.position === "end" ? pane.scrollHeight : s.position;
+        delete s.position;
+      } else if (changed) pane.scrollTop = followBottom ? pane.scrollHeight : top;
     }
     this.updateScroll();
     $("side-Left").hidden = $("side-Right").hidden = !show || !s.frame?.nav;
@@ -282,33 +447,87 @@ const SideChat = {
       for (const id of ["shortcut-model","shortcut-effort","shortcut-fast","shortcut-goal","shortcut-agy-fork"]) $(id).disabled = true;
     }
   },
+  renderReply(body, answer, parts, expanded, turn, previous) {
+    const nodes = [];
+    // Keep open details, text selection and scroll positions when only the
+    // trailing paragraph changes. Never reuse nodes across side threads.
+    const existing = previous ? Array.from(body.children) : [];
+    const blocks = parts || [{text:answer}];
+    for (let i = 0; i < blocks.length;) {
+      const block = blocks[i];
+      if (!block.label) {
+        if (previous?.[i]?.text === block.text && !previous[i].label) {
+          nodes.push(existing[nodes.length], existing[nodes.length + 1]);
+          i++;
+          continue;
+        }
+        const text = element("div", "chat-body");
+        Conversation.formatReply(text, block.text);
+        const actions = element("div", "message-actions");
+        actions.append(Conversation.messageCopy(() => block.text));
+        nodes.push(text, actions);
+        i++;
+        continue;
+      }
+      const start = i;
+      const id = turn + ":" + start;
+      const tools = [];
+      while (blocks[i]?.label) tools.push({...blocks[i++], id});
+      const prior = existing[nodes.length];
+      if (prior?.dataset.group === id) {
+        if (!previous[i]?.label && tools.every((t,j) => t.label === previous[start+j]?.label && t.text === previous[start+j].text)) {
+          nodes.push(prior);
+          continue;
+        }
+        if (prior.open) expanded.add(id);
+        else expanded.delete(id);
+      }
+      const group = Conversation.toolGroup(tools, expanded);
+      group.ontoggle = () => {
+        if (group.isConnected) group.open ? expanded.add(id) : expanded.delete(id);
+      };
+      nodes.push(group);
+    }
+    if (previous) reconcileNodes(body, nodes);
+    else body.replaceChildren(...nodes);
+  },
   renderTurns(side, question, answer) {
     // The shared panel can switch sessions while a side chat stays open.
     // Cache the source, never compare rendered text to Markdown.
     const old = this.painted;
     const same = old?.side === side;
+    const parts = side.frame?.parts;
+    const expanded = side.expanded ||= new Set();
+    const turnId = side.turnId || 0;
     if (!same || old.history !== side.history) {
       const history = $("side-history");
       history.replaceChildren();
       for (const turn of side.history || []) {
-        const body = element("div", "chat-body");
-        Conversation.formatReply(body, turn.answer);
+        const body = element("div", "side-turn");
+        this.renderReply(body, turn.answer, turn.parts, expanded, turn.id);
         history.append(element("div", "side-prompt", turn.question), body);
       }
     }
     if (!same || old.question !== question) $("side-prompt").textContent = question;
-    const placeholder = answer ? "" : side.phase === "starting" ? uiText("侧聊正在回答…") : uiText("等待侧聊正文，可在终端查看。");
+    const placeholder = answer || parts ? "" :
+      side.phase === "check" ? uiText("尚未确认侧聊，请在终端核对。未重复发送。") :
+      side.phase === "waiting" ? uiText("正在等待终端确认侧聊…") :
+      side.phase === "starting" ? uiText("侧聊正在回答…") : uiText("等待侧聊正文，可在终端查看。");
     if (same && old.history === side.history && old.question === question &&
-        old.answer === answer && old.placeholder === placeholder) return false;
+        old.answer === answer && old.placeholder === placeholder &&
+        old.parts?.length === parts?.length && (!parts || parts.every((p,i) =>
+          p.label === old.parts[i].label && p.text === old.parts[i].text))) return false;
     const body = $("side-answer");
-    body.classList.toggle("plain", !answer);
-    if (answer) Conversation.formatReply(body, answer);
+    body.classList.toggle("plain", !!placeholder);
+    const previous = same && old.turnId === turnId && old.question === question ? old.parts : null;
+    if (answer || parts) this.renderReply(body, answer, parts, expanded, turnId, previous);
     else body.textContent = placeholder;
-    this.painted = {side, history: side.history, question, answer, placeholder};
+    this.painted = {side, history: side.history, turnId, question, answer, parts, placeholder};
     return true;
   },
   open(question, source) {
     if (!this.ready(activeView) || state.current.kind === "shell" || activeView.sideChat) return;
+    if (this.tab && PreviewTabs.active === this.tab && PreviewTabs.collapsed) PreviewTabs.show();
     const side = this.create("draft");
     if (source != null) {
       side.source = source;
@@ -342,14 +561,29 @@ const SideChat = {
   },
   deadline(side) {
     clearTimeout(side.timer);
-    side.timer = setTimeout(() => this.check(side), 6500);
+    // Only the paste echo authorizes Enter. Once submitted, slow startup
+    // can take longer and must never trigger a retry or a global error.
+    const waiting = side.phase === "waiting";
+    const timer = side.timer = setTimeout(() => {
+      if (!this.owns(side) || side.timer !== timer) return;
+      if (!side.leaving && !side.follow && !activeView.terminalWrites) {
+        const lines = terminalScreen();
+        if (sideFrame(state.current.kind, lines)) {
+          // Never let a timeout run the echo path and submit late input.
+          side.phase = "waiting";
+          return this.observe(lines);
+        }
+      }
+      this.check(side);
+    }, waiting ? 30000 : 6500);
   },
   check(side) {
     if (!this.owns(side)) return;
+    clearTimeout(side.timer);
+    side.timer = null;
     side.phase = "check";
     side.leaving = false;
     this.render();
-    notice(uiText("尚未确认侧聊，请在终端核对。未重复发送。"),true);
   },
   cancelLookup(side) {
     clearTimeout(side.lookup?.timer);
@@ -397,22 +631,34 @@ const SideChat = {
     if (!side && (!frame || view.agentLock)) return;
     if (!side) side = this.create("waiting");
     if (!this.owns(side) || view.terminalWrites) return;
-    if (side.phase === "echo") {
+    // A newly opened native side thread can already be on screen if
+    // the paste echo was skipped. A follow-up starts with this footer.
+    const opened = kind === "codex" && !side.follow && frame?.phase === "active";
+    if (side.phase === "echo" && !opened) {
       if (!this.ready(view) || (side.follow && frame?.phase !== "active") ||
           (!side.follow && frame) || terminalPromptNeedsAttention(lines.slice(-6)) ||
           !sideEcho(kind,terminal,lines,side.text)) return;
       side.phase = "waiting";
       if (!inputBytes(keys.Enter)) return this.check(side);
-      if (side.follow && side.frame?.answer) {
-        const {question, answer} = side.frame;
-        const history = [...(side.history || []), {question, answer}];
+      if (side.follow && (side.frame?.answer || side.frame?.parts)) {
+        const {question, answer, parts} = side.frame;
+        const id = side.turnId || 0;
+        side.turnId = id + 1;
+        const history = [...(side.history || []), {id, question, answer, parts}];
         let size = 0;
         for (let i = history.length - 1; i >= 0; i--) {
-          size += history[i].question.length + history[i].answer.length;
-          if (i < history.length - 1 && size > 128000) { history.splice(0, i + 1); break; }
+          size += history[i].question.length + (history[i].parts?.reduce((n,p) => n + p.text.length, 0) ?? history[i].answer.length);
+          if (i < history.length - 1 && size > 128000) {
+            history.splice(0, i + 1);
+            for (const key of side.expanded || []) {
+              if (Number(key.split(":")[0]) < history[0].id) side.expanded.delete(key);
+            }
+            break;
+          }
         }
         side.history = history;
       }
+      side.frame = null;
       if (side.source && $("message").value === side.source) {
         $("message").value = "";
         resizeDraft();
@@ -428,16 +674,19 @@ const SideChat = {
       side.settle = null;
       if (side.leaving) return;
       clearTimeout(side.timer);
+      side.timer = null;
       if (kind === "codex") {
         if (side.before?.some(line => /^[•●]\s+/.test(line) && line.slice(1).trim() === frame.answer?.split("\n")[0])) {
           frame.question = frame.answer = "";
+          frame.parts = undefined;
         }
-        if (frame.answer) side.before = null;
-        if (!frame.answer && previous?.answer && frame.phase === "active" &&
+        if (frame.answer || frame.parts) side.before = null;
+        if (!frame.answer && !frame.parts && (previous?.answer || previous?.parts) && frame.phase === "active" &&
             (!frame.threadId || !previous.threadId || frame.threadId === previous.threadId) &&
             (!frame.question || frame.question === side.frame.question)) {
           frame.question = side.frame.question;
           frame.answer = side.frame.answer;
+          frame.parts = side.frame.parts;
         }
       }
       side.frame = frame;
@@ -479,6 +728,8 @@ const SideChat = {
   finish(side) {
     if (!this.owns(side)) return;
     this.reset(activeView);
+    if (side.docked && PreviewTabs.items.includes(this.tab) &&
+        !(PreviewTabs.collapsed && PreviewTabs.active === this.tab)) PreviewTabs.close(this.tab);
     displayMode(side.origin === "terminal" ? "terminal" : "chat",false);
     updateConnectionControls();
     resizeDraft();
@@ -486,8 +737,10 @@ const SideChat = {
   suspend(view) {
     const side = view.sideChat;
     if (!side) return;
+    if (view === activeView) this.savePosition(side);
     this.cancelLookup(side);
     clearTimeout(side.timer);
+    side.timer = null;
     clearTimeout(side.settle);
     side.settle = null;
     side.leaving = false;

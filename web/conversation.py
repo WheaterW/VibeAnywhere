@@ -1265,7 +1265,7 @@ def codex_preview(sid, revision, recent):
             "messages": recent, "anchors": [], "receipts": receipts, "pending_full": True}
 
 
-def inherited_favorites(source, branch, favorites, after=None):
+def inherited_favorites(source, branch, favorites, after=None, *, return_mapping=False):
     """Resolve a fork snapshot against its actual child log. None means the log isn't ready."""
     if not source or not branch:
         return None
@@ -1275,7 +1275,7 @@ def inherited_favorites(source, branch, favorites, after=None):
             return None
         source = [row for row in source if row["index"] <= cutoff]
     wanted = set(favorites)
-    matched = []
+    matched = {}
     # Goal cards are overlays. Missing goal events must not shift ordinary inputs.
     for role in ("user", "goal"):
         old = [row for row in source if row["role"] == role]
@@ -1302,8 +1302,8 @@ def inherited_favorites(source, branch, favorites, after=None):
                 if same_turn or (stamp is not None and stamp == other) or (same_key and stamp == other):
                     item = candidate
             if item and item["text"] == row["text"]:
-                matched.append(item["id"])
-    return list(dict.fromkeys(matched))
+                matched[row["id"]] = item["id"]
+    return matched if return_mapping else list(dict.fromkeys(matched.values()))
 
 
 def history(codex, claude, kind, sid, args, *, agy=None, agy_load=None):

@@ -27,10 +27,13 @@
   <script defer src="/static/delivery.js"></script>
   <script defer src="/static/agent-controls.js"></script>
   <script defer src="/static/side-chat.js"></script>
+  <script defer src="/static/collaboration.js"></script>
   <script defer src="/static/app.js"></script>
 </head>
 <body>
   <svg xmlns="http://www.w3.org/2000/svg" class="symbols" aria-hidden="true">
+    <symbol id="i-side-chat" viewBox="0 0 24 24"><path d="M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-5 3v-3a2 2 0 0 1-1-2V6a2 2 0 0 1 2-2Z"/><path d="M8 9h8m-8 4h5"/></symbol>
+    <symbol id="i-discussion" viewBox="0 0 24 24"><path d="M14 14H8l-5 4v-5a3 3 0 0 1-1-2V6a3 3 0 0 1 3-3h9a3 3 0 0 1 3 3v5a3 3 0 0 1-3 3Z"/><path d="M20 9a3 3 0 0 1 2 3v9l-4-3h-7a3 3 0 0 1-2-1"/></symbol>
     <symbol id="i-terminal" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="2"/><path d="m7 9 3 3-3 3m6 0h4"/></symbol>
     <symbol id="i-host" viewBox="0 0 24 24"><rect x="4" y="4.5" width="16" height="6" rx="1"/><rect x="4" y="13.5" width="16" height="6" rx="1"/><path d="M8 7.5h.01M8 16.5h.01m4-9h4m-4 9h4"/></symbol>
     <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h5l2.5 3H19a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
@@ -52,6 +55,8 @@
     <symbol id="i-back" viewBox="0 0 24 24"><path d="m14 6-6 6 6 6"/></symbol>
     <symbol id="i-sidebar" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="2"/><path d="M9 4.5v15"/></symbol>
     <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></symbol>
+    <symbol id="i-mark-add" viewBox="0 0 24 24"><path d="M14 4H6a1 1 0 0 0-1 1v16l7-4 7 4V11M19 2v6m-3-3h6"/></symbol>
+    <symbol id="i-mark" viewBox="0 0 24 24"><path d="M5 4a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v17l-7-4-7 4Z"/></symbol>
     <symbol id="i-jump-start" viewBox="0 0 24 24"><path d="M5 4h14M6 15l6-6 6 6M12 9v11"/></symbol>
     <symbol id="i-parent" viewBox="0 0 24 24"><path d="M20 18h-8a5 5 0 0 1-5-5V4m-5 5 5-5 5 5"/></symbol>
     <symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7"/></symbol>
@@ -92,14 +97,14 @@
         <button id="show-list" class="quiet mobile-only" type="button"><svg><use href="#i-list"/></svg>返回会话列表</button>
         <button id="input-settings" class="icon-button bare" type="button" title="显示与输入设置" aria-label="显示与输入设置"><svg><use href="#i-settings"/></svg></button>
         <button id="focus-enter" class="icon-button bare desktop-layout-button" type="button" title="专注对话" aria-label="专注对话" disabled><svg><use href="#i-focus"/></svg></button>
-        <button id="exit-session" class="quiet" type="button" title="退出当前会话（/exit）" aria-label="退出当前会话（/exit）" hidden><svg><use href="#i-logout"/></svg><span>退出会话</span></button>
+
       </div>
     </header>
     <aside class="sidebar" id="sidebar">
       <div id="session-scroll" class="session-scroll" role="region" aria-label="会话列表" tabindex="0">
         <div id="sidebar-project-controls" class="sidebar-project-controls">
           <section class="favorites-panel" aria-labelledby="favorites-title">
-            <h2 id="favorites-title">收藏项目</h2>
+            <div id="favorites-heading"><h2 id="favorites-title">收藏项目</h2></div>
             <div id="favorites-list" class="favorites-list" aria-live="polite"></div>
           </section>
           <div class="controls">
@@ -201,6 +206,7 @@
     <section class="content" aria-label="会话内容">
       <div id="placeholder" class="placeholder">
         <img class="empty-icon" src="/static/va.png" alt="">
+        <button id="preview-start" class="icon-button bare" type="button" title="展开右侧栏" aria-label="展开右侧栏" aria-controls="file-dialog" aria-expanded="false"><svg><use href="#i-sidebar"/></svg></button>
         <h2>选择一个会话</h2>
         <p>查看或恢复会话，也可以在当前目录新建对话或终端。</p>
       </div>
@@ -221,6 +227,7 @@
           <button id="session-files-toggle" class="icon-button bare" type="button" title="浏览文件" aria-label="浏览文件" aria-controls="file-sidebar" aria-expanded="false"><svg><use href="#i-folder"/></svg></button>
           <nav id="session-tabs" class="session-tabs" aria-label="已打开会话" hidden></nav>
           <div class="view-tools">
+            <button id="preview-open" class="icon-button bare" type="button" title="展开右侧栏" aria-label="展开右侧栏" aria-controls="file-dialog" aria-expanded="false"><svg><use href="#i-sidebar"/></svg></button>
             <button id="terminal-copy" class="quiet" type="button" title="复制终端文字" hidden>复制文字</button>
             <button id="session-info-toggle" class="icon-button bare desktop-layout-button" type="button" title="收起会话信息" aria-label="收起会话信息" aria-controls="terminal-heading" aria-expanded="true"><svg><use href="#i-chevron"/></svg></button>
             <button id="focus-exit" class="quiet" type="button" title="退出全屏" aria-label="退出全屏" hidden><svg><use href="#i-restore"/></svg><span>退出全屏</span></button>
@@ -272,6 +279,10 @@
               </div>
             </div>
             <div class="chat-jumps">
+              <div id="reading-marks" hidden></div>
+              <button id="add-reading-mark" type="button" aria-label="标记当前阅读位置" aria-controls="chat-scroll">
+                <svg aria-hidden="true"><use href="#i-mark-add"/></svg>
+              </button>
               <div id="message-jumps" hidden>
                 <button id="message-start" type="button" aria-label="跳到当前消息开头" aria-controls="chat-scroll">
                   <svg aria-hidden="true"><use href="#i-jump-start"/></svg>
@@ -316,7 +327,7 @@
             <div id="conversation-controls" class="conversation-controls">
               <div class="view-tabs" aria-label="会话视图">
                 <button id="view-conversation" type="button" aria-pressed="true">对话</button>
-                <button id="view-terminal" type="button" aria-pressed="false"><svg><use href="#i-terminal"/></svg>终端</button>
+                <button id="view-terminal" type="button" aria-pressed="false">终端</button>
               </div>
               <div class="history-navigation">
                 <button id="open-anchors" class="adaptive-action text-button" type="button" title="我的输入" aria-label="我的输入"><svg aria-hidden="true"><use href="#i-list"/></svg><span>我的输入</span></button>
@@ -346,7 +357,8 @@
               <button id="shortcut-agy-fork" class="quiet" type="button" title="调用 AGY 原生 /fork" hidden>Fork</button>
               <button id="shortcut-fast" class="adaptive-action quiet" type="button" title="调用原生 Fast 模式切换" aria-label="快速"><svg aria-hidden="true"><use href="#i-flash"/></svg><span>快速</span></button>
               <button id="shortcut-goal" class="adaptive-action quiet" type="button" aria-controls="goal-dialog" title="Codex 目标" hidden aria-label="目标"><svg aria-hidden="true"><use href="#i-goal"/></svg><span>目标</span></button>
-              <button id="shortcut-btw" class="adaptive-action quiet" type="button" hidden title="侧聊 /btw" aria-label="侧聊 /btw" aria-controls="side-chat"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M14 14H8l-5 4v-5a3 3 0 0 1-1-2V6a3 3 0 0 1 3-3h9a3 3 0 0 1 3 3v5a3 3 0 0 1-3 3Z"/><path d="M20 9a3 3 0 0 1 2 3v9l-4-3h-7a3 3 0 0 1-2-1"/></svg><span>侧聊</span></button>
+              <button id="shortcut-btw" class="adaptive-action quiet" type="button" hidden title="侧聊 /btw" aria-label="侧聊 /btw" aria-controls="side-chat"><svg aria-hidden="true"><use href="#i-side-chat"/></svg><span>侧聊</span></button>
+              <button id="consult-open" class="adaptive-action quiet" type="button" hidden title="邀请 Agent" aria-label="邀请 Agent" aria-controls="consult-panel">@<span>协作</span></button>
               <button id="agent-more" class="quiet" type="button" hidden aria-haspopup="dialog" aria-label="更多操作"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="6" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="18" cy="12" r="1.8"/></svg></button>
             </div>
             <div id="history-actions" class="history-actions" hidden>
@@ -354,9 +366,10 @@
               <button id="fork-current" class="secondary" type="button"><svg><use href="#i-fork"/></svg>Fork</button>
             </div>
           </div>
+          <button id="side-reopen" class="quiet" type="button" aria-controls="side-chat" hidden>查看侧聊</button>
           <div id="side-chat" hidden>
             <div class="side-heading">
-              <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M14 14H8l-5 4v-5a3 3 0 0 1-1-2V6a3 3 0 0 1 3-3h9a3 3 0 0 1 3 3v5a3 3 0 0 1-3 3Z"/><path d="M20 9a3 3 0 0 1 2 3v9l-4-3h-7a3 3 0 0 1-2-1"/></svg>
+              <svg aria-hidden="true"><use href="#i-side-chat"/></svg>
               <strong id="side-label" role="status">侧聊</strong>
               <div id="side-jumps" hidden>
                 <button id="side-start" type="button" class="quiet" aria-controls="side-content" aria-label="跳到侧聊开头" title="跳到侧聊开头"><svg aria-hidden="true"><use href="#i-jump-start"/></svg></button>
@@ -368,6 +381,7 @@
               <button id="side-switch" type="button" class="text-button" hidden>查看主会话</button>
               <button id="terminal-side-return" type="button" class="secondary">返回主会话</button>
             </div>
+            <div id="side-intro" hidden>侧聊使用当前会话的 /btw。返回主会话后可继续在主对话中输入。</div>
             <div id="side-content" tabindex="0" hidden>
               <div id="side-history"></div>
               <div id="side-prompt" class="side-prompt"></div>
@@ -383,6 +397,22 @@
             <div id="receipt-text" translate="no"></div>
             <button id="receipt-dismiss" type="button" class="quiet" hidden>移除这份原文</button>
           </details>
+          <div id="co-intent" hidden>
+            <span></span>
+            <select id="co-format" aria-label="讨论模式">
+              <option value="private">顾问模式 · 分别咨询</option>
+              <option value="roundtable">圆桌模式 · 共享发言</option>
+            </select>
+            <select id="co-context" aria-label="讨论上下文">
+              <option value="main">主会话</option>
+              <option value="fork">旁路 · 继承上下文</option>
+              <option value="brief">旁路 · 仅带简报</option>
+            </select>
+            <select id="co-summary" aria-label="汇总方式">
+              <option value="auto">自动汇总</option><option value="manual">手动汇总</option>
+            </select>
+          </div>
+          <div id="co-status" hidden><button id="co-view" class="quiet" type="button" title="查看讨论"></button><button type="button" class="quiet" id="co-end">结束协作</button></div>
           <form id="composer" class="composer">
             <textarea id="message" rows="1" enterkeyhint="enter" placeholder="输入消息，或输入 / 命令" aria-label="消息"></textarea>
             <button id="send-message" type="submit" class="primary">发送</button>
@@ -409,6 +439,15 @@
             <button type="button" value="dark"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20.5 14A9 9 0 0 1 10 3.5 9 9 0 1 0 20.5 14Z"/></svg>深色</button>
             <button type="button" value="system"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="14" rx="2"/><path d="M8 21h8m-4-3v3"/></svg>跟随系统</button>
           </div>
+          <div id="dark-options">
+            <span id="dark-shade-label">深色背景</span>
+            <div id="dark-shade" role="group" aria-labelledby="dark-shade-label">
+              <button type="button" value="graphite">石墨</button>
+              <button type="button" value="ash">柔灰</button>
+              <button type="button" value="slate">雾灰</button>
+              <button type="button" value="warm">暖灰</button>
+            </div>
+          </div>
           <div class="theme-caption">
             <span id="theme-accent-label">主题色</span>
             <button id="theme-reset" type="button" class="text-button">恢复默认色</button>
@@ -431,6 +470,7 @@
           </div>
           <p class="settings-hint">控制新建和筛选按钮。已有会话仍可在「全部」中打开。</p>
         </fieldset>
+        <label data-scope="conversation terminal list"><input id="consult-launch" type="checkbox" checked>新建 Codex 时优先连接协作工具</label>
         <details id="agent-proxy" data-scope="conversation terminal list">
           <summary>Agent 设置 · 网络代理与启动命令</summary>
           <form id="proxy-form" autocomplete="off">
@@ -574,6 +614,13 @@
     </form>
   </dialog>
   <dialog id="file-dialog" aria-labelledby="file-title" class="preview-dialog">
+    <div id="preview-resizer" role="separator" tabindex="0" aria-orientation="vertical" aria-label="调整右侧栏宽度" aria-controls="file-dialog"></div>
+    <div class="file-tabbar">
+      <nav id="file-tabs" aria-label="文件、讨论与侧聊"></nav>
+      <button id="preview-discuss" hidden class="icon-button bare" type="button" title="Agent 协作" aria-label="Agent 协作" aria-controls="consult-panel"><svg><use href="#i-discussion"/></svg></button>
+      <button id="file-add" class="icon-button bare" type="button" title="打开其他文件" aria-label="打开其他文件"><svg><use href="#i-plus"/></svg></button>
+      <button id="preview-hide" class="icon-button bare" type="button" title="收起右侧栏" aria-label="收起右侧栏" aria-controls="file-dialog" aria-expanded="true"><svg><use href="#i-sidebar"/></svg></button>
+    </div>
     <div class="dialog-heading">
       <button id="file-back" class="icon-button bare" type="button" aria-label="返回上一份文件" title="返回上一份文件" hidden><svg><use href="#i-back"/></svg></button>
       <div class="preview-heading">
@@ -774,5 +821,82 @@
       <div id="trash-list" class="trash-list" aria-live="polite"></div>
     </div>
   </dialog>
+  <dialog id="consult-panel" aria-labelledby="consult-heading">
+    <div class="co-line co-head">
+      <strong id="consult-heading">Agent 协作</strong>
+      <button class="quiet" id="co-pause">暂停</button>
+      <button class="quiet" id="co-close" aria-label="关闭">×</button>
+    </div>
+    <div class="co-scroll">
+      <p id="co-owner"></p>
+      <div class="co-line" id="co-people"></div>
+      <details id="co-manage">
+        <summary>邀请与管理</summary>
+        <div id="co-list"></div>
+        <form id="co-add">
+          <div class="co-line">
+            <select id="co-kind" aria-label="选择 Agent">
+              <option value="claude">Claude Code</option><option value="agy">Antigravity</option><option value="codex">Codex</option>
+            </select>
+            <input id="co-name" maxlength="24" placeholder="成员名（可选）">
+          </div>
+          <select id="co-mode" aria-label="会话方式">
+            <option value="reuse">首次新建，之后复用</option>
+            <option value="fresh">每次新建</option>
+            <option value="existing">指定已有会话</option>
+          </select>
+          <select id="co-target" hidden aria-label="已有会话"></select>
+          <small id="co-hint"></small>
+          <button class="secondary" id="co-invite">＋ 邀请成员</button>
+        </form>
+      </details>
+      <details id="co-auto">
+        <summary><span>主 Agent 自主咨询</span> · <span id="co-budget"></span></summary>
+        <small>每问一人扣一次。更改成员会撤销额度。暂停仅阻止新请求。</small>
+        <div class="co-line">
+          <label>每人最多几轮<input id="co-rounds" type="number" inputmode="numeric" min="1" max="100" value="2" required></label>
+          <label>总调用额度<input id="co-count" type="number" inputmode="numeric" min="1" max="600" value="4" required></label>
+          <button id="co-grant" class="secondary">设置额度</button>
+          <button id="co-revoke" class="quiet">撤销</button>
+        </div>
+        <div id="co-guide" hidden>
+          <small id="co-state"></small>
+          <button class="secondary" id="co-fork" hidden>Fork 并启用协作</button>
+          <button class="quiet" id="co-config">复制 MCP 配置</button>
+        </div>
+      </details>
+      <div id="co-log"></div>
+    </div>
+    <div class="co-bottom">
+      <div role="status" id="co-error"></div>
+      <textarea id="co-question" rows="3" maxlength="16000" placeholder="@成员 或 @所有人，输入评审问题"></textarea>
+      <div class="co-line">
+        <button class="quiet" id="co-quote">引用上条回复</button>
+        <button class="quiet" id="co-ask">直接提问</button>
+        <button class="primary" id="co-lead">让主 Agent 咨询</button>
+      </div>
+    </div>
+  </dialog>
+  <dialog id="co-round" aria-labelledby="co-round-title">
+    <div class="co-line co-head"><strong id="co-round-title">讨论记录</strong>
+      <button class="quiet" id="co-round-close" aria-label="关闭">×</button>
+    </div>
+    <div class="co-scroll" id="co-transcript"></div>
+    <form id="co-public" hidden>
+      <small>本轮成员可见，下一位发言时收到</small>
+      <div class="co-line">
+        <textarea id="co-comment" rows="2" maxlength="2000" placeholder="补充观点，或 @成员" required></textarea>
+        <button type="submit" class="primary">发言</button>
+      </div>
+    </form>
+    <div class="co-bottom" id="co-return"></div>
+  </dialog>
+  <div id="co-picker" hidden></div>
+  <section id="side-panel" aria-labelledby="side-label" hidden>
+    <div id="side-empty" class="file-start" hidden>
+      <p>当前会话没有打开侧聊</p>
+      <button class="secondary" id="side-new" type="button">打开侧聊</button>
+    </div>
+  </section>
 </body>
 </html>

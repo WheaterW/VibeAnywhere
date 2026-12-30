@@ -48,9 +48,9 @@ function fixture() {
   let serial = 0;
   function element() {
     return {
-      classList: {add() {}, remove() {}}, style: {setProperty(k, v) { this[k] = v; }},
+      classList: {add() {}, remove() {}, contains() {return false;}}, style: {setProperty(k, v) { this[k] = v; }},
       getBoundingClientRect: () => ({top: 0, left: 0, right: 640, height: 600}),
-      append(node) { guides.add(node); }, remove() { guides.delete(this); }, setPointerCapture() {}, hasPointerCapture: () => false,
+      append(node) { guides.add(node); }, remove() { guides.clear(); }, setPointerCapture() {}, hasPointerCapture: () => false,
       addEventListener(type, fn) { this[type] = fn; },
     };
   }
@@ -65,25 +65,24 @@ function fixture() {
   $("file-sidebar").offsetWidth = 400;
   const FileBrowser = {hideNameTooltip() {}, commitWidth(size) { commits.push(["files", size]); }};
   const context = {
-    $, window, FileBrowser, mobileWorkspace: element(), document: {createElement: element, documentElement: element()},
+    $, window, FileBrowser, mobileWorkspace: element(), document: {createElement: element, documentElement: element(), body: {append(layer) { assert.equal(layer.id, "width-drag"); }}},
     ResizeObserver: class { observe() {} }, Conversation: {syncScroll() {}}, dimensions() {},
     requestAnimationFrame(fn) { frames.set(++serial, fn); return serial; },
     cancelAnimationFrame(id) { frames.delete(id); },
+    remember: (...args) => commits.push(args),
     commitDisplaySize: (...args) => commits.push(args),
   };
   vm.runInNewContext(section("const widthRanges =", "const initialNativeDisplaySettings =") +
     section("function initWidthGrips(", "function commitDisplaySize(") + "initWidthGrips()", context);
   const event = clientX => ({clientX, clientY: 60, button: 0, isPrimary: true, pointerId: 4, preventDefault() {}});
   const flush = () => {
-    assert.equal(frames.size, 1);
-    for (const fn of frames.values()) fn();
-    frames.clear();
+    assert.equal(frames.size, 0);
     return [...guides].map(line => line.style.transform);
   };
   return {$, window, event, commits, guides, frames, flush, FileBrowser, root: context.document.documentElement};
 }
 
-test("sidebar preview only moves the guide, coalesces moves and cancels on Escape", () => {
+test("sidebar preview only moves the guide, follows moves without a frame callback and cancels on Escape", () => {
   const {$, window, event, commits, guides, flush, root} = fixture();
   const divider = $("sidebar-resizer");
   divider.pointerdown(event(320));
@@ -165,28 +164,87 @@ test("only an explicit Mac Focus action requests a full-screen transition", () =
   assert.deepEqual(calls, [true]);
 });
 
-test("one sidebar toggle moves between the window titlebar and focused tab strip", () => {
-  for (const displayClient of ["mac", "windows"]) {
-    const button = {hidden: false}, classes = new Set(), calls = [];
-    const workspace = {hidden: false, classList: {contains: key => classes.has(key)}};
-    const context = {window: {}, displayClient, mobileWorkspace: {matches: false},
-      $: id => id === "workspace" ? workspace : button};
-    vm.runInNewContext(section("function syncNativeSidebar(", "function applyWorkspaceLayout("), context);
-    context.syncNativeSidebar();
-    assert.equal(button.hidden, false);
-    context.window.webkit = {messageHandlers: {workspaceSidebar: {postMessage: v => calls.push(v)}}};
-    context.syncNativeSidebar();
-    assert.equal(button.hidden, true);
-    classes.add("project-collapsed");
-    context.syncNativeSidebar();
-    classes.add("focus-layout");
-    context.syncNativeSidebar();
-    assert.equal(button.hidden, false);
-    classes.delete("focus-layout");
-    context.syncNativeSidebar();
-    assert.equal(button.hidden, true);
-    workspace.hidden = true;
-    context.syncNativeSidebar();
-    assert.deepEqual(calls, ["expanded", "collapsed", "hidden", "collapsed", "hidden"]);
+test("the desktop sidebar switch stays below the host strip and follows the visible heading", () => {
+  const classes = new Set(["merged-actions"]);
+  const button = {setAttribute(key, value) { this[key] = String(value); },
+    focus(options) { assert.equal(options.preventScroll, true); }};
+  const nodes = {
+    workspace: {classList: {contains: key => classes.has(key)}}, "project-toggle": button, "session-scroll": {scrollTop: 0},
+    "files-toggle": {parentElement: "brand", before(control) { control.parentElement = this.parentElement; }},
+  };
+  for (const id of ["favorites-heading", "terminal-heading", "viewbar"]) {
+    nodes[id] = {prepend(control) { control.parentElement = this; }};
   }
+  const context = {$: id => nodes[id], uiText: value => value, uiLanguage: {locale: "zh-CN"},
+    document: {activeElement: button}};
+  vm.runInNewContext(section("function placeProjectToggle(", "function applyWorkspaceLayout("), context);
+  function check(id, expanded) {
+    context.placeProjectToggle();
+    assert.equal(button.parentElement, nodes[id]);
+    assert.equal(button["aria-expanded"], String(expanded));
+    assert.equal(button["aria-label"], expanded ? "收起项目栏" : "展开项目栏");
+  }
+  check("favorites-heading", true);
+  classes.add("project-collapsed");
+  check("terminal-heading", false);
+  classes.add("session-info-collapsed");
+  check("viewbar", false);
+  classes.delete("project-collapsed");
+  check("favorites-heading", true);
+  classes.delete("session-info-collapsed");
+  classes.add("files-open");
+  check("terminal-heading", false);
+  classes.delete("files-open");
+  nodes["session-scroll"].scrollTop = 250;
+  check("terminal-heading", true);
+  nodes["session-scroll"].scrollTop = 0;
+  check("favorites-heading", true);
+  classes.delete("merged-actions");
+  context.placeProjectToggle();
+  assert.equal(button.parentElement, "brand");
+});
+
+test("studio file and project panes share the left width and resize direction",()=>{
+  const {$,event,commits,flush}=fixture();
+  $("workspace").classList.contains = key => key === "studio";
+  const grip=$("file-sidebar-resizer");
+  grip.pointerdown(event(500));
+  grip.pointermove(event(420));
+  assert.deepEqual(flush(),["translate3d(-80px, 0, 0)"]);
+  grip.pointerup(event(420));
+  grip.keydown({key:"ArrowLeft",preventDefault(){}});
+  assert.deepEqual(commits,[["sidebar-width",320],["sidebar-width",384]]);
+});
+test("properties use the targeted tab even when a foreign host has the same title",()=>{
+  const context={};
+  vm.runInNewContext(section("function tabProperties(", "function initTabProperties("),context);
+  const make=(host,cwd)=>({tabInfo:{title:"Result",host,agent:"Codex",cwd}});
+  assert.equal(context.tabProperties(make("lab-2","/data/b")).line,"lab-2 · Codex · /data/b");
+  assert.equal(context.tabProperties(make("lab-1","/data/a b")).line,"lab-1 · Codex · /data/a b");
+  assert.equal(context.tabProperties(make("lab-2")).line,"lab-2 · Codex");
+});
+
+test("the preview divider moves with the pointer, reserves chat space and resets independently", () => {
+  const {$, event, commits, flush, window} = fixture();
+  const grip = $("preview-resizer"), work = $("workspace"), panel = $("file-dialog");
+  work.getBoundingClientRect = () => ({right: 1200});
+  work.querySelector = () => ({getBoundingClientRect: () => ({left: 300})});
+  work.style.removeProperty = key => delete work.style[key];
+  panel.offsetWidth = 400;
+  grip.pointerdown(event(800));
+  grip.pointermove(event(740));
+  assert.deepEqual(flush(), ["translate3d(-60px, 0, 0)"]);
+  window.blur();
+  assert.deepEqual(commits, []);
+  grip.pointerdown(event(800));
+  grip.pointerup(event(40));
+  assert.equal(work.style["--preview-width"], "545px");
+  grip.pointerdown(event(800));
+  grip.pointerup(event(1100));
+  assert.equal(work.style["--preview-width"], "320px");
+  grip.keydown({key:"ArrowLeft", preventDefault() {}});
+  assert.equal(work.style["--preview-width"], "416px");
+  grip.dblclick();
+  assert.equal(work.style["--preview-width"], undefined);
+  assert.deepEqual(commits, [545, 320, 416, null].map(size => ["bridge-preview-width", size]));
 });

@@ -704,10 +704,299 @@ function jumpMarkdown(container, fragment) {
   }
 }
 
+// Let the browser start a normal selection. Continue extending it when the
+// pointer stops moving at the edge of the nested file scroller.
+function bindPreviewSelection(body) {
+  body.addEventListener("pointerdown", event => {
+    const content = body.firstElementChild;
+    if (event.pointerType !== "mouse" || event.button !== 0 ||
+        !content?.matches(".preview-markdown, .preview-source") ||
+        !content.contains(event.target) || event.target.closest("button, input, textarea, select, a, img")) return;
+    const listeners = new AbortController();
+    const options = {capture: true, signal: listeners.signal};
+    let frame = 0, x, y, last;
+    function stop() {
+      cancelAnimationFrame(frame);
+      listeners.abort();
+    }
+    function scroll(now) {
+      frame = 0;
+      const selection = window.getSelection();
+      if (body.firstElementChild !== content || !$("file-dialog").open) return stop();
+      if (!selection || !content.contains(selection.anchorNode)) return;
+      const rect = body.getBoundingClientRect();
+      const edge = Math.min(40, rect.height / 4);
+      const distance = y - Math.max(rect.top + edge, Math.min(y, rect.bottom - edge));
+      if (!distance || body.scrollHeight <= body.clientHeight) return;
+      const dt = last ? Math.min(now - last, 32) : 16;
+      last = now;
+      const top = body.scrollTop;
+      const direction = Math.sign(distance);
+      const speed = Math.min(1, Math.abs(distance) / edge);
+      body.scrollTop += direction * dt * (0.12 + 0.84 * speed ** 2);
+      const end = direction > 0 ? body.scrollTop + body.clientHeight >= body.scrollHeight - 1 : body.scrollTop <= 0;
+      if (end && (body.scrollTop !== top || y <= rect.top || y >= rect.bottom)) {
+        selection.extend(content, direction > 0 ? content.childNodes.length : 0);
+        return;
+      }
+      const cx = Math.max(rect.left + 1, Math.min(x, rect.left + body.clientWidth - 1));
+      const cy = Math.max(rect.top + 2, Math.min(y, rect.bottom - 2));
+      const caret = document.caretPositionFromPoint?.(cx, cy);
+      const range = caret ? null : document.caretRangeFromPoint?.(cx, cy);
+      const node = caret?.offsetNode ?? range?.startContainer;
+      if (node && content.contains(node)) selection.extend(node, caret?.offset ?? range.startOffset);
+      if (body.scrollTop !== top) frame = requestAnimationFrame(scroll);
+    }
+    window.addEventListener("pointermove", move => {
+      if (move.pointerId !== event.pointerId) return;
+      if (!(move.buttons & 1)) return stop();
+      x = move.clientX;
+      y = move.clientY;
+      if (!frame) frame = requestAnimationFrame(scroll);
+    }, options);
+    for (const type of ["pointerup", "pointercancel", "dragstart", "blur"]) {
+      window.addEventListener(type, stop, {...options, capture: type !== "blur"});
+    }
+  });
+}
+
+// Keep lightweight locations for inactive files. The active preview alone owns
+// the editor, network requests, iframe and PDF/image resources.
+const PreviewTabs = {
+  items: [],
+  active: null,
+  collapsed: false,
+
+  init() {
+    this.narrow = matchMedia("(min-width:741px) and (max-width:1039px)");
+    this.narrow.addEventListener("change", () => this.syncLayout());
+    $("file-dialog").addEventListener("close", () => this.syncLayout());
+    const width = stored("bridge-preview-width", null);
+    if (Number.isFinite(width) && width >= 320) $("workspace").style.setProperty("--preview-width", width + "px");
+    enableHorizontalWheel($("file-tabs"));
+    new ResizeObserver(() => this.revealActive()).observe($("file-tabs"));
+    $("preview-hide").addEventListener("click", () => this.hide());
+    $("preview-open").addEventListener("click", () => this.show());
+    $("preview-start").addEventListener("click", () => this.show());
+    $("file-add").addEventListener("click", () => this.choose());
+  },
+
+  syncLayout() {
+    const dialog = $("file-dialog");
+    const compact = this.narrow?.matches && dialog.open && dialog.classList.contains("beside-chat");
+    if (compact === this.compact) return;
+    this.compact = compact;
+    this.projectOpen = false;
+    if (compact) FileBrowser.close(false);
+    applyWorkspaceLayout();
+  },
+
+  choose() {
+    if ($("file-dialog").classList.contains("is-fullscreen")) FilePreview.setFullscreen(false);
+    FileBrowser.open();
+    $("files-path-input").focus({preventScroll: true});
+  },
+
+  hide() {
+    const dialog = $("file-dialog");
+    if (!this.active) return FilePreview.close();
+    FilePreview.setFullscreen(false);
+    if (!this.active.panel) this.position = FilePreview.readingPosition();
+    this.pdf = FilePreview.pdf?.anchor();
+    this.active.pause?.();
+    this.collapsed = true;
+    dialog.close();
+    $($("terminal-view").hidden ? "preview-start" : "preview-open").focus({preventScroll: true});
+  },
+
+  show() {
+    const dialog = $("file-dialog");
+    if (dialog.open) return;
+    dialog.classList.add("beside-chat");
+    this.collapsed = false;
+    dialog.show();
+    this.syncLayout();
+    if (this.active) {
+      if (this.active.panel) {
+        this.render();
+        this.active.resume?.();
+        return;
+      }
+      if (this.resumeRead) {
+        const resume = this.resumeRead;
+        this.resumeRead = null;
+        resume();
+      } else if (this.pdf && FilePreview.pdf) FilePreview.pdf.layout(this.pdf);
+      else if (this.position) FilePreview.restorePosition(this.position);
+      this.position = this.pdf = null;
+      this.render();
+      $("file-body").focus({preventScroll: true});
+      return;
+    }
+    $("file-title").textContent = uiText("文件预览");
+    const empty = element("div", "file-start");
+    empty.append(icon("file"), element("p", "", uiText("从左侧文件目录或对话中打开文件")),
+      button(uiText("浏览文件"), "secondary", () => this.choose(), "folder"));
+    $("file-body").replaceChildren(empty);
+    this.render();
+  },
+
+  // Match relative links as well as absolute paths from the file tree.
+  key(host, cwd, path) {
+    const full = path.startsWith("/") || path.startsWith("~/") ? path : (cwd || "~") + "/" + path;
+    return JSON.stringify([host, full.replace(/\/{2,}/g, "/").replace(/\/\.\//g, "/")]);
+  },
+
+  prepareSwitch() {
+    if (this.compact) {
+      FileBrowser.close(false);
+      if (this.projectOpen) {
+        this.projectOpen = false;
+        applyWorkspaceLayout();
+      }
+    }
+    const previous = this.active;
+    if (previous?.panel) this.leavePanel();
+    else if (previous) previous.state = FilePreview.windowState() || previous.state;
+    return previous;
+  },
+
+  // File tabs restore their reader state on selection. Non-file panels share
+  // the same strip but have no file path or file actions.
+  openPanel(tab) {
+    if (this.collapsed) this.show();
+    const dialog = $("file-dialog");
+    if (this.active === tab) return true;
+    if (!MarkdownEditor.allowLeave()) return false;
+    this.prepareSwitch();
+    if (FilePreview.current) FilePreview.clearContent();
+    if (!this.items.includes(tab)) this.items.push(tab);
+    this.active = tab;
+    dialog.classList.add("beside-chat", "showing-panel");
+    dialog.setAttribute("aria-labelledby", tab.panel.getAttribute("aria-labelledby"));
+    dialog.append(tab.panel);
+    if (!dialog.open) {
+      dialog.show();
+      this.syncLayout();
+    }
+    this.render();
+    tab.enter();
+    return true;
+  },
+
+  leavePanel() {
+    const tab = this.active;
+    if (!tab?.panel) return;
+    tab.leave();
+    document.body.append(tab.panel);
+    const dialog = $("file-dialog");
+    dialog.classList.remove("showing-panel");
+    dialog.setAttribute("aria-labelledby", "file-title");
+  },
+
+  activate(target, context, transfer) {
+    const previous = this.prepareSwitch();
+    const key = this.key(context.host, context.cwd, target.path);
+    let tab = this.items.find(item => item.key === key || item.absolute === key);
+    if (!tab) {
+      tab = {key, host: context.host, cwd: context.cwd, target};
+      this.items.push(tab);
+    }
+    if (context.preview && previous && previous !== tab) tab.back = previous;
+    this.active = tab;
+    tab.target = target;
+    tab.cwd = context.cwd;
+    if (!transfer && !target.line && !target.fragment && !target.page) transfer = tab.state;
+    return transfer;
+  },
+
+  resolved(current) {
+    const tab = this.active;
+    if (!tab || !current.path) return;
+    tab.absolute = this.key(current.host, current.cwd, current.path);
+    tab.path = current.path;
+    // The server can canonicalize a path only after the read finishes.
+    const alias = this.items.find(item => item !== tab && item.absolute === tab.absolute);
+    if (alias) this.remove(alias);
+  },
+
+  select(tab) {
+    if (tab.panel) return this.openPanel(tab);
+    if (tab === this.active) return $("file-body").focus({preventScroll: true});
+    const state = tab.state || tab;
+    return FilePreview.open(state.target, state, undefined, tab.state);
+  },
+
+  remove(tab) {
+    const index = this.items.indexOf(tab);
+    if (index < 0) return;
+    this.items.splice(index, 1);
+    for (const item of this.items) if (item.back === tab) delete item.back;
+  },
+
+  close(tab) {
+    if (tab === this.active) return FilePreview.close();
+    this.remove(tab);
+    this.render();
+  },
+
+  render() {
+    const strip = $("file-tabs");
+    strip.replaceChildren();
+    if (!this.active) {
+      strip.append(element("strong", "", uiText("文件预览")));
+      return;
+    }
+    for (const tab of this.items) {
+      const path = tab.path || tab.target?.path;
+      const name = tab.panel ? tab.label : path.split("/").pop() || path;
+      const item = element("div", "file-tab");
+      const open = button("", "bare file-tab-label", () => this.select(tab), tab.panel ? (tab.icon || "discussion") : "file");
+      open.append(element("span", "", name));
+      open.title = tab.panel ? tab.title : [hostLabel(tab.host), path].filter(Boolean).join(" · ");
+      if (tab.running) {
+        item.classList.add("running");
+        open.title += " · " + uiText("讨论中");
+        open.setAttribute("aria-label", name + " · " + uiText("讨论中"));
+      }
+      open.setAttribute("aria-current", String(tab === this.active));
+      const close = button("", "icon-button bare file-tab-close", () => this.close(tab), "close");
+      close.title = tab.panel ? uiText("关闭标签页 {0}", name) : uiText("关闭文件 {0}", name);
+      close.setAttribute("aria-label", close.title);
+      item.append(open, close);
+      strip.append(item);
+      if (tab === this.active) item.classList.add("active");
+    }
+    this.revealActive();
+  },
+
+  revealActive() {
+    const strip = $("file-tabs");
+    const active = strip.querySelector(".active");
+    if (active) {
+      const rect = active.getBoundingClientRect(), frame = strip.getBoundingClientRect();
+      strip.scrollLeft += Math.min(0, rect.left - frame.left) + Math.max(0, rect.right - frame.right);
+    }
+  },
+};
+
 const FilePreview = {
   current: null,
   history: [],
   request: 0,
+
+  selectContents() {
+    const dialog = $("file-dialog");
+    const active = document.activeElement;
+    const content = $("file-body").firstElementChild;
+    if (!dialog.open || !content?.matches(".preview-markdown, .preview-source") ||
+        active?.matches("input, textarea, select") || active?.isContentEditable) return false;
+    const selection = window.getSelection();
+    if (!selection || (!dialog.contains(active) &&
+        !(active === document.body && content.contains(selection.anchorNode)))) return false;
+    selection.selectAllChildren(content);
+    return true;
+  },
 
   init() {
     this.detached = clientParams.get("previewWindow") === "1";
@@ -731,12 +1020,18 @@ const FilePreview = {
       event.preventDefault();
       this.dismiss();
     });
-    dialog.addEventListener("close", () => { if (!dialog.open) this.reset(); });
+    dialog.addEventListener("close", () => { if (!dialog.open && !PreviewTabs.collapsed && (this.current || PreviewTabs.active)) this.reset(); });
     $("file-back").addEventListener("click", () => this.back());
     $("file-close").addEventListener("click", () => this.close());
+    bindPreviewSelection($("file-body"));
+    window.workspaceSelectPreview = () => this.selectContents();
     window.workspacePreviewZoom = step => this.zoom(step);
     window.addEventListener("keydown", event => {
       if (!(event.ctrlKey || event.metaKey) || event.altKey || event.isComposing) return;
+      if (!event.shiftKey && event.key.toLowerCase() === "a" && this.selectContents()) {
+        event.preventDefault();
+        return;
+      }
       const step = {"+":1, "=":1, "-":-1, "0":0}[event.key];
       if (typeof step !== "number" || !this.zoom(step)) return;
       event.preventDefault();
@@ -775,7 +1070,10 @@ const FilePreview = {
     $("file-locate").addEventListener("click", () => {
       const {host, path} = this.current || {};
       if (!path) return;
-      if (this.close()) FileBrowser.locate(host, path);
+      if (PreviewTabs.active) {
+        if (dialog.classList.contains("is-fullscreen")) this.setFullscreen(false);
+        FileBrowser.locate(host, path);
+      } else if (this.close()) FileBrowser.locate(host, path);
     });
     $("file-download").addEventListener("click", (event) => {
       if (nativeClient && clientParams.get("fileDownload") !== "1") {
@@ -1040,6 +1338,12 @@ const FilePreview = {
   back() {
     if (!$("file-dialog").open) return false;
     if (!MarkdownEditor.allowLeave()) return true;
+    if (PreviewTabs.active?.back) {
+      const tab = PreviewTabs.active;
+      PreviewTabs.select(tab.back);
+      delete tab.back;
+      return true;
+    }
     const previous = this.history.pop();
     if (!previous) {
       this.close();
@@ -1060,6 +1364,14 @@ const FilePreview = {
 
   close() {
     if (!MarkdownEditor.allowLeave()) return false;
+    if (PreviewTabs.active && PreviewTabs.items.length > 1) {
+      const index = PreviewTabs.items.indexOf(PreviewTabs.active);
+      PreviewTabs.leavePanel();
+      PreviewTabs.remove(PreviewTabs.active);
+      PreviewTabs.active = null;
+      PreviewTabs.select(PreviewTabs.items[index] || PreviewTabs.items[index - 1]);
+      return true;
+    }
     $("file-dialog").close();
     this.reset();
     if (this.detached) window.close();
@@ -1071,6 +1383,8 @@ const FilePreview = {
   zoom(step) {
     const diagram = $("diagram-dialog").open;
     if (!diagram && (!$("file-dialog").open || $("input-dialog")?.open)) return false;
+    if (!diagram && $("file-dialog").classList.contains("beside-chat") &&
+        !$("file-dialog").contains(document.activeElement)) return false;
     if (!diagram && this.pdf) {
       this.pdf.scale(step ? this.pdf.zoom + Math.sign(step) * .25 : 1);
       return true;
@@ -1094,6 +1408,16 @@ const FilePreview = {
   },
 
   reset() {
+    PreviewTabs.leavePanel();
+    PreviewTabs.items = [];
+    PreviewTabs.active = PreviewTabs.position = PreviewTabs.pdf = null;
+    PreviewTabs.collapsed = false;
+    PreviewTabs.resumeRead = null;
+    $("file-tabs").replaceChildren();
+    this.clearContent();
+  },
+
+  clearContent() {
     this.htmlRequest?.abort();
     this.closePdf();
     ++this.request;
@@ -1173,7 +1497,7 @@ const FilePreview = {
     const {target, host, path, pages} = this.current;
     this.hidePath();
     $("file-title").textContent = target.path.split("/").pop() || uiText("文件预览");
-    $("file-location").textContent = path ? [hostLabel(host), path].join(" · ") : hostLabel(host);
+    $("file-location").textContent = [hostLabel(host), path].filter(Boolean).join(" · ");
     $("file-location").disabled = !path;
     $("file-locate").hidden = this.detached || !path;
     if (this.detached) document.title = $("file-title").textContent;
@@ -1191,17 +1515,26 @@ const FilePreview = {
       }
     } else download.removeAttribute("href");
     this.downloadStatus("");
-    $("file-back").hidden = this.history.length === 0;
+    if (PreviewTabs.active) {
+      PreviewTabs.resolved(this.current);
+      PreviewTabs.render();
+    }
+    $("file-back").hidden = !this.history.length && !PreviewTabs.active?.back;
     $("pdf-navigation").hidden = !pages;
     $("file-pages").hidden = !pages && !this.imageViewer;
     MarkdownEditor.buttons();
   },
 
   async open(target, context, link, transfer) {
+    if (PreviewTabs.collapsed) PreviewTabs.show();
     if (!MarkdownEditor.allowLeave()) return;
     const dialog = $("file-dialog");
     const body = $("file-body");
-    if (dialog.open && this.current && context.preview && body.contains(link)) {
+    const beside = dialog.open ? dialog.classList.contains("beside-chat") :
+      !this.detached && $("workspace")?.classList?.contains("studio") && !document.querySelector("dialog:modal");
+    if (beside) {
+      transfer = PreviewTabs.activate(target, context, transfer);
+    } else if (dialog.open && this.current && context.preview && body.contains(link)) {
       this.history.push({current: this.current, nodes: [...body.childNodes], link,
         position: this.readingPosition()});
     } else {
@@ -1212,8 +1545,15 @@ const FilePreview = {
     this.current = current;
     this.updateHeading();
     this.message(uiText("正在读取文件…"));
-    if (!dialog.open) dialog.showModal();
-    else body.focus({preventScroll: true});
+    if (!dialog.open) {
+      dialog.classList.toggle("beside-chat", !!beside);
+      if (beside) {
+        dialog.show();
+        PreviewTabs.syncLayout();
+        PreviewTabs.revealActive();
+      }
+      else dialog.showModal();
+    } else body.focus({preventScroll: true});
     return this.read(current, false, transfer);
   },
 
@@ -1228,7 +1568,7 @@ const FilePreview = {
   },
 
   isCurrent(current, request) {
-    return this.current === current && request === this.request && $("file-dialog").open;
+    return this.current === current && request === this.request && ($("file-dialog").open || PreviewTabs.collapsed);
   },
 
   async read(current, refresh = false, transfer) {
@@ -1236,7 +1576,7 @@ const FilePreview = {
     current.runningHtml = false;
     const request = ++this.request;
     const {target, host, cwd} = current;
-    const first = Math.min(999999, current.page || target.page || 1);
+    const first = Math.min(999999, current.page || transfer?.pdf?.page || target.page || 1);
     this.setLoading(true);
     if (refresh) this.downloadStatus("");
     try {
@@ -1269,6 +1609,11 @@ const FilePreview = {
         PdfReader.cachePage(PdfReader.cacheKey({...file, host}, file.page, false), file.image);
       }
       if (!this.isCurrent(current, request)) return;
+      // A closed dialog has no layout for restoring anchors or rendering a PDF.
+      if (PreviewTabs.collapsed) {
+        PreviewTabs.resumeRead = () => this.read(current, refresh, transfer);
+        return;
+      }
       const position = refresh && !pageImage && !this.pdf ? this.readingPosition() : null;
       const pdfPosition = refresh && pageImage && this.pdf ? this.pdf.anchor() : transfer?.pdf;
       this.closePdf();
@@ -1304,7 +1649,9 @@ const FilePreview = {
       if (position) this.restorePosition(position);
       if (transfer?.position && !pageImage) {
         const {index, ...position} = transfer.position;
-        this.restorePosition({...position, anchor: body.firstElementChild?.children[index]});
+        const content = body.firstElementChild;
+        const anchor = content?.classList.contains("preview-source") ? content : content?.children[index];
+        this.restorePosition({...position, anchor});
       }
     } catch (error) {
       if (this.isCurrent(current, request)) {

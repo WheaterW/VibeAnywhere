@@ -1055,6 +1055,57 @@ test("Codex follow-ups retire an old preview on history arrival without borrowin
   }
 });
 
+test("Codex roundtables keep activity but never mix a previous answer and an MCP repaint", () => {
+  let paint, active = false;
+  const session = {attached: true, kind: "codex", id: "session"};
+  const view = {socket: {readyState: 1}};
+  const {Conversation: chat} = setup({state: {current: session}, activeView: view, WebSocket: {OPEN: 1},
+    Collaboration: {activeRound: s => active && s === session},
+    Approval: {}, requestAnimationFrame(fn) {paint = fn; return 1;}});
+  chat.session = session;
+  const messages = [
+    {id: "old", role: "assistant", text: "今天适合散步。两位同事都回复了，每人咨询了一次。"},
+    {id: "topic", role: "user", text: "请跟@所有人 讨论卫星互联网"},
+    {id: "leader", role: "assistant", text: "我会分别请两位发言。"},
+    {id: "tool", role: "tool", text: "consult_agent"},
+  ];
+  chat.page = {id: session.id, messages, offset: 0, end: 4, total: 4};
+  const seen = [], activity = [];
+  chat.scheduleLiveReply = () => seen.push(chat.liveReply.text);
+  chat.updateActivity = frame => activity.push(frame.activity?.elapsed);
+  chat.updateStreamingControls = () => {};
+  function update(...lines) {
+    view.terminal = terminal([...lines, "• Working (39s • esc to interrupt)", "› Ask Codex to do anything"]);
+    chat.observeTerminal(session, view);
+    paint();
+  }
+  const partial = "• 两位同事都回复了，每人咨询了一次。 ，非独立实测），说明覆盖承诺";
+  update(partial); // Reconnect before the room snapshot arrives.
+  assert.ok(chat.liveReply);
+  active = true;
+  chat.reconcileReply();
+  assert.equal(chat.liveReply, null);
+  seen.length = 0;
+  update(partial);
+  update("• Called", '  └ vibe_consult.consult_agent({"name":"测试1"})',
+    '    {"replies":[{"name":"测试1","status":"done"}]}', "    +1 line (^t to view transcript)",
+    "◦ Calling", '  └ vibe_consult.consult_agent({"name":"测试2"})');
+  assert.deepEqual(seen, []);
+  assert.deepEqual(activity, ["39s", "39s", "39s"]);
+  assert.equal(chat.displayedMessages()[2].text, messages[2].text);
+  active = false;
+  update("• 综合两位的观点");
+  assert.deepEqual(seen, ["综合两位的观点"]);
+});
+
+test("Codex tool headers and wrapped consult rows are not prose during reconnect", () => {
+  const {terminalReplyFrame: read} = setup();
+  const footer = ["• Working (39s • esc to interrupt)", "› Ask Codex to do anything"];
+  assert.equal(read(terminal(["• Calling", ...footer]), "codex").text, "");
+  assert.equal(read(terminal(["• 旧回复", "  └ vibe_consult.consult_agent({", "  工具内容", ...footer], [1, 2]), "codex").text, "");
+  assert.equal(read(terminal(["• Calling this function is optional.", ...footer]), "codex").text, "Calling this function is optional.");
+});
+
 test("busy Codex redraws cannot revive an earlier answer or overwrite the current stream", () => {
   let paint;
   const session = {attached: true, kind: "codex", id: "session"};
@@ -1235,4 +1286,81 @@ test("a tool closes a saved Codex paragraph even if a longer preview arrived bef
   save(saved, toolCall);
   assert.equal(chat.liveReply, null);
   assert.equal(chat.cards.get(saved.id), card);
+});
+
+test("reading marks are temporary per tab and follow a block through reflow", async () => {
+  const scroll = {scrollTop:400,clientHeight:200,getBoundingClientRect:()=>({top:10})};
+  const block = {getBoundingClientRect:()=>({top:60,height:100,bottom:160}),classList:{add(){},remove(){}}};
+  const article = {isConnected:true,dataset:{message:"answer"},querySelectorAll:()=>[block]};
+  const {Conversation:c, ReadingMarks:m} = vm.runInNewContext(source+"\n({Conversation, ReadingMarks})",
+    {$:()=>scroll,setTimeout(){}});
+  m.strip = {};
+  m.paint = () => {};
+  c.page = {offset:50,messages:[{id:"answer"}]};
+  c.firstChildBelow = c.messageNode = () => article;
+  c.syncScroll = () => {};
+  const a = {id:"same"}, b = {id:"same"};
+  m.select(a);
+  m.add();
+  const mark = m.tab.marks[0];
+  assert.equal(mark.index,50);
+  assert.equal(mark.ratio,0.5);
+  m.select(b);
+  assert.equal(m.tab.marks.length,0);
+  m.select(a);
+  assert.equal(m.tab.marks[0],mark);
+  block.getBoundingClientRect = () => ({top:180,height:140});
+  await c.jumpToMark(mark);
+  assert.equal(scroll.scrollTop,540);
+});
+
+test("jumping to a removed mark cannot replace history while a page loads", async () => {
+  const {Conversation:c, ReadingMarks:m} = vm.runInNewContext(source+"\n({Conversation, ReadingMarks})");
+  const mark={index:300,id:"answer"};
+  m.tab={marks:[mark]};
+  c.session={id:"test"};
+  c.messageNode=()=>null;
+  c.setNavigating=value=>c.navigating=value;
+  c.fetch=async()=>{m.tab.marks.pop();return {id:"test",messages:[{id:"answer"}]};};
+  await c.jumpToMark(mark);
+  assert.equal(c.page,null);
+  assert.equal(c.navigating,false);
+});
+
+test("bookmark numbers restart only after the last mark in that tab is removed", () => {
+  const node = () => ({
+    children: [], append(...items) { this.children.push(...items); },
+    replaceChildren() { this.children = []; }, remove() {}, setAttribute() {}
+  });
+  const rect = () => ({top:0, height:200});
+  const article = {dataset:{message:"answer"}, querySelectorAll:()=>[], getBoundingClientRect:rect};
+  const {Conversation:c, ReadingMarks:m} = vm.runInNewContext(source+"\n({Conversation, ReadingMarks})", {
+    $:()=>({getBoundingClientRect:rect, clientHeight:200}), element:node, uiText:s=>s,
+    button:(_,css,click,glyph)=>({...node(),click,glyph})
+  });
+  c.firstChildBelow = () => article;
+  m.strip = node();
+  const a = {}, b = {};
+  m.select(a);
+  m.add();
+  m.add();
+  m.strip.children[0].children[1].click();
+  m.add();
+  assert.equal(m.tab.marks[0].number, 2);
+  assert.equal(m.tab.marks[1].number, 3);
+  m.select(b);
+  m.add();
+  m.select(a);
+  m.tab.next = 99;
+  m.add();
+  m.add();
+  assert.equal(m.strip.children[2].children[0].glyph, "mark");
+  assert.equal(m.strip.children[3].children[0].glyph, null);
+  for (const row of m.strip.children) row.children[1].click();
+  assert.equal(m.strip.hidden, true);
+  m.add();
+  assert.equal(m.tab.marks[0].number, 1);
+  m.select(b);
+  m.add();
+  assert.equal(m.tab.marks[1].number, 2);
 });

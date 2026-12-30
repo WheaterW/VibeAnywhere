@@ -343,8 +343,10 @@ async def work(host, operation, args):
                 timeout = 180
             elif operation == "launch" and args.get("kind") == "codex" and args.get("mode") == "fork":
                 timeout = 100
-            if operation == "file-actions":
+            if operation in ("file-actions", "collaboration"):
                 timeout = 180 if args.get("action") == "archive" else 30
+                if operation == "collaboration" and args.get("action") == "begin" and args.get("fork"):
+                    timeout = 100
                 out, err, code = await capture(worker_command(operation, {}),
                                                json.dumps(args, ensure_ascii=False).encode(), timeout=timeout)
             else:
@@ -679,12 +681,17 @@ def load_input_favorites():
         return {}
 
 
-def remember_fork(saved, host, kind, child, parent, after, ids):
+def fork_snapshot(saved, host, kind, sid):
+    key = title_key(host, kind, sid)
+    return saved.get(key, []), saved.get("annotations:" + key, {}).get("notes", {})
+
+
+def remember_fork(saved, host, kind, child, parent, after, ids, notes):
     key = title_key(host, kind, child)
     # The CLI may not have written the child log yet. Freeze the selection now,
     # then translate it to real child IDs on the first read (or the next fork).
-    if ids:
-        saved["fork:" + key] = {"parent": parent, "after": after, "ids": ids}
+    if ids or notes:
+        saved["fork:" + key] = {"parent": parent, "after": after, "ids": ids, "notes": notes}
     else:
         saved[key] = []
 
@@ -703,16 +710,26 @@ async def resolve_favorites(host, kind, sid, trail=()):
         if isinstance(parent, str) and SESSION_ID.fullmatch(parent) and parent != sid:
             saved = await resolve_favorites(host, kind, parent, (*trail, sid))
             if key not in saved and pending not in saved:
-                remember_fork(saved, host, kind, sid, parent, None, saved.get(title_key(host, kind, parent), []))
+                remember_fork(saved, host, kind, sid, parent, None, *fork_snapshot(saved, host, kind, parent))
                 write_state_json(INPUT_FAVORITES, saved)
     fork = saved.get(pending)
     if fork:
-        ids = await work(host, "history", {"kind": kind, "id": sid, "favorite_fork": fork})
-        # Other devices may have resolved the snapshot and edited their stars.
+        # Match annotated inputs even when they have no star. Keep note text out of the worker.
+        notes = fork.get("notes", {})
+        query = {"parent": fork["parent"], "after": fork.get("after"), "map_ids": True,
+                 "ids": list(dict.fromkeys([*fork["ids"], *notes]))}
+        mapping = await work(host, "history", {"kind": kind, "id": sid, "favorite_fork": query})
+        # A concurrent read may already have resolved the branch. Prefer any child edits.
         saved = load_input_favorites()
-        if ids is not None and saved.get(pending) == fork:
+        if isinstance(mapping, dict) and saved.get(pending) == fork:
             saved.pop(pending)
+            stars = set(fork["ids"])
+            ids = [child for old, child in mapping.items() if old in stars]
             saved[key] = list(dict.fromkeys([*ids, *saved.get(key, [])]))
+            for old, child in mapping.items():
+                if old in notes and child not in fork.get("edited", {}):
+                    details = saved.setdefault("annotations:" + key, {})
+                    details.setdefault("notes", {}).setdefault(child, notes[old])
             write_state_json(INPUT_FAVORITES, saved)
     return saved
 
@@ -767,6 +784,11 @@ async def input_favorites(req):
                 raise web.HTTPBadRequest(text="批注内容无效")
             if "previous" in args and args["previous"] != notes.get(anchor, ""):
                 raise web.HTTPConflict(text="批注已在其他设备修改，请复制草稿并重新打开我的输入。")
+            # An explicit edit during delayed log creation supersedes the snapshot,
+            # even when the child note is subsequently deleted before matching.
+            pending = saved.get("fork:" + key)
+            if pending and pending.get("notes"):
+                pending.setdefault("edited", {})[anchor] = True
             if note.strip():
                 notes[anchor] = note.strip()
             else:
@@ -1043,6 +1065,22 @@ async def codex_goal(req):
     return reply(await work(host, "codex-goal", data))
 
 
+async def collaborate(req):
+    host = get_host(req)
+    data = await parse_body(req.clone(client_max_size=128 * 1024))
+    if data.get("action", "get") == "get":
+        # Polling a visible panel should not start an interactive shell on every tick.
+        import collaboration
+        try:
+            return reply(await asyncio.to_thread(collaboration.handle, data))
+        except (OSError, ValueError) as exc:
+            raise web.HTTPBadRequest(text=str(exc)) from exc
+    if data.get("mode") == "existing" and isinstance(data.get("target"), str) and (
+            str(data.get("provider")), data["target"]) in trashed_sessions(host):
+        raise web.HTTPConflict(text="请先从回收站恢复此会话")
+    return reply(await work(host, "collaboration", data))
+
+
 async def launch(req):
     host = get_host(req)
     args = await parse_body(req)
@@ -1052,7 +1090,7 @@ async def launch(req):
     fork = (args.get("mode") == "fork" and kind in ("codex", "claude")
             and isinstance(sid, str) and SESSION_ID.fullmatch(sid) is not None)
     if fork:
-        parent_stars = (await resolve_favorites(host, kind, sid)).get(title_key(host, kind, sid), [])
+        snapshot = fork_snapshot(await resolve_favorites(host, kind, sid), host, kind, sid)
     if kind == "codex" and args.get("mode") == "new":
         started = time.monotonic()
         LOG.info("New Codex launch requested")
@@ -1067,7 +1105,7 @@ async def launch(req):
     if fork and data.get("id") and data["id"] != sid:
         try:
             saved = load_input_favorites()
-            remember_fork(saved, host, kind, data["id"], sid, args.get("after"), parent_stars)
+            remember_fork(saved, host, kind, data["id"], sid, args.get("after"), *snapshot)
             write_state_json(INPUT_FAVORITES, saved)
         except (OSError, ValueError):
             # Reporting launch failure here could cause a duplicate terminal.
@@ -1625,7 +1663,7 @@ async def assets(req):
     if name in VENDOR:
         return web.FileResponse(BASE / "node_modules" / VENDOR[name])
     if name in ("index.html", "i18n.js", "app.js", "delivery.js", "agent-controls.js", "conversation.js", "preview.js", "pdf-reader.js", "files.js", "approval.js",
-                "terminal-history.js", "side-chat.js", "trash.js", "style.css", "markdown-editor.js", "file-actions.js", "va.png"):
+                "terminal-history.js", "collaboration.js", "side-chat.js", "trash.js", "style.css", "markdown-editor.js", "file-actions.js", "va.png"):
         return web.FileResponse(BASE / "static" / name)
     raise web.HTTPNotFound()
 
@@ -1675,6 +1713,7 @@ if __name__ == "__main__":
         web.get("/api/pinned-tabs", pinned_tabs), web.post("/api/pinned-tabs", pinned_tabs),
         web.post("/api/session-title", rename_session),
         web.get("/api/session-trash", session_trash), web.post("/api/session-trash", session_trash),
+        web.post("/api/collaboration", collaborate),
         web.post("/api/launch", launch), web.post("/api/codex-goal", codex_goal),
         web.get("/api/agent-info", agent_info),
         web.get("/api/history", history), web.get("/api/terminal-history", terminal_history),

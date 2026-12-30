@@ -163,27 +163,30 @@ function themedWorkspace({initialTheme, saved, dark = false, android} = {}) {
   });
   const buttons = values => Object.fromEntries(values.map(value => [value, element(value)]));
   const modes = buttons(["light", "dark", "system"]);
+  const shades = buttons(["graphite","ash","slate","warm"]);
   const colors = buttons(["classic", "vscode", "teal", "violet", "rose", "amber"]);
   const nodes = {
+    "dark-shade": {querySelectorAll: () => Object.values(shades)},
     "theme-mode": {querySelectorAll: () => Object.values(modes)},
     "theme-accent": {querySelectorAll: () => Object.values(colors)},
     "theme-reset": element(), "theme-accent-label": element(),
   };
   const media = {...element(), matches: dark};
-  const root = element(), sent = [];
+  const root = element(), sent = [], terminalSchemes = [];
   const {context, record} = setup({
     $: id => nodes[id], document: {documentElement: root}, window: {...element(), workspaceNative: android},
+    setTerminalScheme(mode) { terminalSchemes.push(mode); },
     stored: () => saved, uiText: text => text, initialNativeDisplaySettings: {theme: initialTheme},
     matchMedia: () => media, sendNativeDisplaySettings() { sent.push(JSON.parse(JSON.stringify(context.themeState.settings))); },
   });
   const source = app.slice(app.indexOf("function initWorkspaceTheme("), app.indexOf("function nativeDisplayBridge("));
   vm.runInContext(source + "this.themeState = workspaceTheme;\n" + apply, context);
-  return {modes, colors, media, root: root.dataset, sent, record, reset: nodes["theme-reset"],
+  return {modes, colors, shades, media, root: root.dataset, sent, record, terminalSchemes, reset: nodes["theme-reset"],
     receive: context.window.workspaceApplyDisplaySettings};
 }
 
 test("each mode remembers its own accent and resets only the active one", () => {
-  const {modes, colors, root, sent, reset, record} = themedWorkspace();
+  const {modes, colors, root, sent, reset, record, terminalSchemes} = themedWorkspace();
   assert.deepEqual(root, {scheme: "light", accent: "classic"});
   colors.teal.click();
   modes.dark.click();
@@ -191,6 +194,7 @@ test("each mode remembers its own accent and resets only the active one", () => 
   colors.rose.click();
   modes.light.click();
   assert.equal(root.accent, "teal");
+  assert.deepEqual(terminalSchemes, ["light", "dark", "light"]);
   reset.click();
   assert.equal(reset.disabled, true);
   assert.equal(colors.classic["aria-pressed"], "true");
@@ -225,4 +229,32 @@ test("invalid appearance settings never become document attributes", () => {
   assert.deepEqual(root, {scheme: "light", accent: "classic"});
   modes.dark.click();
   assert.equal(root.accent, "vscode");
+});
+
+test("dark background persists across system transitions independently of accent",()=>{
+  const {modes, shades, colors, media, root, sent}=themedWorkspace({dark:true});
+  assert.equal(shades.ash["aria-pressed"], "true");
+  assert.equal(themedWorkspace({saved:{mode:"dark",shade:"graphite"}}).shades.graphite["aria-pressed"], "true");
+  modes.system.click(); shades.ash.click(); colors.teal.click();
+  media.matches=false; media.change(); assert.equal(root.scheme,"light");
+  media.matches=true; media.change(); assert.equal(root.shade,"ash");
+  assert.equal(root.accent,"teal");
+  const restored=themedWorkspace({dark:true,initialTheme:sent.at(-1)});
+  assert.equal(restored.shades.ash["aria-pressed"],"true");
+  assert.equal(restored.root.shade,"ash");
+  assert.equal(themedWorkspace({saved:{shade:"unknown"}}).root.shade,undefined);
+});
+
+test("a width broadcast only applies changed settings, including resets", () => {
+  const sizes = {chat: 16, terminal: 12, "sidebar-width": 320};
+  const {context, record} = setup({displaySizes: {...sizes}});
+  vm.runInContext(apply, context);
+  const send = sizes => context.window.workspaceApplyDisplaySettings({sizes, draftLines: 4});
+  send(sizes);
+  assert.deepEqual(record.applied, []);
+  send({...sizes, "sidebar-width": 360});
+  assert.deepEqual(record.applied, ["sidebar-width"]);
+  send({chat: 16, terminal: 12});
+  assert.deepEqual(record.applied, ["sidebar-width", "sidebar-width"]);
+  assert.equal(record.resized, 0);
 });

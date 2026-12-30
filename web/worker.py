@@ -86,7 +86,17 @@ def label(value):
 
 
 def record(kind, sid, cwd, title, updated, **extra):
-    return dict(kind=kind, id=sid, cwd=cwd, title=label(title),
+    if isinstance(title, str) and title.startswith("你是圆桌成员。"):
+        try:
+            title = "圆桌 · " + json.loads(title.split("\n\n", 1)[1])["question"]
+        except (IndexError, ValueError, KeyError, TypeError):
+            title = "圆桌讨论"
+    title = label(title)
+    if title.startswith("你是本轮独立顾问。"):
+        import collaboration
+        title = "协作 · " + title.removeprefix(collaboration.PREFACE.strip()).removeprefix(collaboration.LEGACY_PREFACE.strip()).strip()
+    title = title.partition(" [vibe-consult:")[0]
+    return dict(kind=kind, id=sid, cwd=cwd, title=title,
                 updated=int(updated or 0), **extra)
 
 
@@ -433,6 +443,15 @@ def codex_supports_remote():
     except (OSError, subprocess.TimeoutExpired):
         return False
     return re.search(r"(?m)^\s+--remote\s", options) is not None
+
+
+@lru_cache(maxsize=4)
+def codex_supports_no_daemon(command):
+    try:
+        options = run(["bash", "-ic", shlex.join([command, "--help"])]).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return re.search(r"(?m)^\s+--no-daemon\s", options) is not None
 
 
 def codex_control_endpoint():
@@ -1816,8 +1835,13 @@ def history(args):
             return conversation.history(CODEX, CLAUDE, kind, ident, {"fork_inputs": True},
                                         agy=AGY, agy_load=agy_history_from_acp)
         return conversation.inherited_favorites(inputs(fork["parent"]), inputs(sid),
-                                                 fork["ids"], fork.get("after"))
-    return conversation.history(CODEX, CLAUDE, kind, sid, args, agy=AGY, agy_load=agy_history_from_acp)
+                                                 fork["ids"], fork.get("after"),
+                                                 return_mapping=fork.get("map_ids", False))
+    page = conversation.history(CODEX, CLAUDE, kind, sid, args, agy=AGY, agy_load=agy_history_from_acp)
+    if isinstance(page, dict) and page.get("messages") and sid:
+        import collaboration
+        collaboration.annotate(page, kind, sid)
+    return page
 
 
 @contextmanager
@@ -2387,10 +2411,15 @@ def launch(args):
         cwd = folder(args.get("cwd") or (session["cwd"] if session else str(HOME)))
         if not cwd.is_dir():
             raise ValueError("原工作目录不存在，请在该主机选择现有目录后重试")
-        return launch_terminal(kind, mode, sid, cwd, session, known, live, after)
+        if mode in ("resume", "background"):
+            import collaboration
+            with collaboration.reserve(collaboration.identity(kind, sid)):
+                return launch_terminal(kind, mode, sid, cwd, session, known, live, after)
+        return launch_terminal(kind, mode, sid, cwd, session, known, live, after,
+                               dedicated=args.get("consultMcp") is True)
 
 
-def launch_terminal(kind, mode, sid, cwd, session, known, live, after=None):
+def launch_terminal(kind, mode, sid, cwd, session, known, live, after=None, dedicated=False):
     daemon = None
     if mode in ("resume", "background"):
         match_forks(live, known)
@@ -2405,6 +2434,7 @@ def launch_terminal(kind, mode, sid, cwd, session, known, live, after=None):
     # A running session (including a Codex writer) keeps its original environment.
     # A fresh CLI must not delegate its requests to an unrelated, older daemon.
     settings = agent_settings.read(STATE) if kind != "shell" else None
+    import collaboration
     ident = sid if mode in ("resume", "background") else None
     token = "w_" + uuid.uuid4().hex
     if kind == "shell":
@@ -2415,11 +2445,18 @@ def launch_terminal(kind, mode, sid, cwd, session, known, live, after=None):
         command = [shell, "-i"]
     elif kind == "codex":
         cli = [CODEX_CLI]
-        allow_shared = settings["mode"] == "inherit" and "codex" not in settings["commands"]
+        if mode == "resume":
+            room = collaboration.load(collaboration.identity(kind, sid))
+            dedicated = bool(room["remaining"] or room.get("dedicated"))
+        allow_shared = not dedicated and settings["mode"] == "inherit" and "codex" not in settings["commands"]
         if mode == "fork":
             turn = conversation.codex_fork_turn(CODEX, sid, after) if after else None
+            # A fork created by the shared server can remain locked to it even
+            # after the terminal exits. Use a short-lived helper for MCP forks.
             daemon = (codex_writer_daemon(sid) or codex_daemon_endpoint()) if allow_shared else None
             ident = fork_codex_at(sid, turn, cwd, daemon)
+            if dedicated:
+                collaboration.fork_members(sid, ident)
             cli.extend(["resume", ident])
         elif mode != "new":
             cli.extend([mode, sid])
@@ -2427,6 +2464,10 @@ def launch_terminal(kind, mode, sid, cwd, session, known, live, after=None):
             daemon = codex_daemon_endpoint()
         if daemon:
             cli.extend(["--remote", daemon])
+        else:
+            if dedicated and codex_supports_no_daemon(CODEX_CLI):
+                cli.append("--no-daemon")
+            cli.extend(collaboration.cli_flags(kind, token))
         cli.extend(["--cd", str(cwd), "--no-alt-screen", "-c",
                     'tui.status_line=["session-id","model-with-reasoning","current-dir"]'])
     elif kind == "claude":
@@ -2449,6 +2490,8 @@ def launch_terminal(kind, mode, sid, cwd, session, known, live, after=None):
                 cli.extend(["--resume", sid, "--fork-session"])
             if not after:
                 cli.extend(["--session-id", ident])
+        if mode != "background":
+            cli.extend(collaboration.cli_flags(kind, token))
     else:
         status_cmd = shlex.join([sys.executable, str(Path(__file__).resolve()), "agy-status", token])
         cli = [AGY_CLI, "--settings", json.dumps({"statusLine": {"type": "command", "command": status_cmd,
@@ -2468,6 +2511,8 @@ def launch_terminal(kind, mode, sid, cwd, session, known, live, after=None):
     details = dict(kind=kind, mode=mode, id=ident, cwd=str(cwd), managed=True,
                    parent=sid if mode == "fork" else None, started=int(time.time()),
                    status_id=kind == "codex", title=title)
+    if kind == "codex":
+        details["consultTransport"] = "shared" if daemon else "local"
     if kind != "shell":
         script = (f"cd -- {shlex.quote(str(cwd))} || exit; "
                   + agent_settings.shell_prefix(settings) + shlex.join(cli))
@@ -2610,9 +2655,10 @@ def main():
     try:
         if operation == "attach":
             attach(args.get("token"))
-        if operation == "file-actions":
+        import collaboration
+        if operation in ("file-actions", "collaboration"):
             args = json.loads(sys.stdin.buffer.read(128 * 1024 + 1))
-        functions = {"file-actions": file_actions, "catalog": lambda _: catalog(), "catalog-details": lambda _: catalog_details(),
+        functions = {"collaboration": collaboration.handle, "file-actions": file_actions, "catalog": lambda _: catalog(), "catalog-details": lambda _: catalog_details(),
                      "directories": directories,
                      "file-preview": preview_file, "file-write": write_file, "folder-upload": create_upload_folder,
                      "folder-create": create_folder,
@@ -2629,4 +2675,6 @@ def main():
 
 
 if __name__ == "__main__":
+    # Adapters imported lazily by this worker share its CLI paths and session state.
+    sys.modules["worker"] = sys.modules[__name__]
     main()

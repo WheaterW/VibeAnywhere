@@ -186,18 +186,48 @@ struct WorkspacePreferences {
         return text
     }
 
+    private func validPath(_ path: String) -> Bool {
+        path.hasPrefix("/") && path.utf8.count <= 4096 && !path.utf8.contains(0)
+    }
+
     func path(for alias: String) -> String? {
-        guard let path = defaults.dictionary(forKey: locationsKey)?[alias] as? String,
-              path.hasPrefix("/") else { return nil }
+        guard SSHHost.valid(alias) else { return nil }
+        // An explicit “全部目录” wins over the active tab's working directory.
+        let path = defaults.dictionary(forKey: locationsKey)?[alias] as? String
+            ?? defaults.dictionary(forKey: "workspaceTab." + alias)?["cwd"] as? String
+        guard let path, validPath(path) else { return nil }
         return path
     }
 
-    func rememberPath(_ path: String, for alias: String) {
-        guard SSHHost.valid(alias), path.isEmpty || path.hasPrefix("/") else { return }
+    func includesDescendants(for alias: String) -> Bool {
+        defaults.object(forKey: "workspaceDescendants." + alias) as? Bool ?? true
+    }
+
+    func rememberPath(_ path: String, for alias: String, descendants: Bool = true) {
+        guard SSHHost.valid(alias), path.isEmpty || validPath(path) else { return }
         var locations = defaults.dictionary(forKey: locationsKey) ?? [:]
-        // An empty selection means “全部目录”, including after the next launch.
-        locations[alias] = path.isEmpty ? nil : path
+        locations[alias] = path
         defaults.set(locations, forKey: locationsKey)
+        defaults.set(descendants, forKey: "workspaceDescendants." + alias)
+    }
+
+    func rememberActiveTab(_ tab: [String: Any], for alias: String) {
+        guard SSHHost.valid(alias), let kind = tab["kind"] as? String,
+              ["codex", "claude", "agy", "shell"].contains(kind) else { return }
+        var value: [String: String] = [:]
+        if let cwd = tab["cwd"] as? String, validPath(cwd) { value["cwd"] = cwd }
+        if let id = tab["id"] as? String ?? tab["token"] as? String,
+           !id.isEmpty, id.utf8.count <= 128 {
+            value["tab"] = kind + ":" + id
+        }
+        let key = "workspaceTab." + alias
+        if !value.isEmpty, defaults.dictionary(forKey: key) as? [String: String] != value {
+            defaults.set(value, forKey: key)
+        }
+    }
+
+    func lastTab(for alias: String) -> String? {
+        defaults.dictionary(forKey: "workspaceTab." + alias)?["tab"] as? String
     }
 }
 

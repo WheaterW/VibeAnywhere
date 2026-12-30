@@ -15,14 +15,22 @@ const samples = {
 function fixture(kind) {
   let lines=[],empty=true;
   const output=[], timers=new Map(), nodes={};
-  const element=(tag,cls,text="")=>({value:"",textContent:text,focus(){},classList:{toggle(){}},
-    replaceChildren(){this.textContent="";},append(...children){this.textContent+=children.map(n=>n.textContent).join("\n");}});
+  const element=(tag,cls,text="")=>({tag,cls,value:"",dataset:{},children:[],isConnected:true,
+    focus(){},setAttribute(){},classList:{toggle(){}},
+    get textContent(){return [text,...this.children.map(n=>n.textContent)].filter(Boolean).join("\n");},
+    set textContent(t){text=t;this.children=[];},
+    replaceChildren(...children){this.textContent="";this.append(...children);},
+    get childNodes(){return this.children;},get firstChild(){return this.children[0];},
+    get nextSibling(){return this.parent?.children[this.parent.children.indexOf(this)+1];},
+    remove(){this.parent.children.splice(this.parent.children.indexOf(this),1);},
+    insertBefore(child,ref){child.parent=this;this.children.splice(ref?this.children.indexOf(ref):this.children.length,0,child);},
+    append(...children){for(const child of children)this.insertBefore(child,null);}});
   const $=id=>nodes[id]??=element();
   const socket={readyState:1},view={mode:"chat",socket},session={kind,attached:true,token:"original"};
   const keys={Escape:"esc",CtrlC:"ctrlC",CtrlD:"ctrlD",Enter:"enter"};
   const buffer={cursorY:1,baseY:0,cursorX:0,getLine(i){return {getCell:()=>null,translateToString:(_,a,b)=>lines[i].slice(a,b)};}};
   const env={activeView:view, state:{current:session}, terminal:{buffer:{active:buffer}},socket,WebSocket:{OPEN:1},
-    keys,$,element,Approval:{},setTimeout(fn,delay){timers.set(delay,fn);return delay;},clearTimeout(k){timers.delete(k);},
+    keys,$,element,button:(text,cls,click)=>({...element("button",cls,text),click}),Approval:{},setTimeout(fn,delay){timers.set(delay,fn);return delay;},clearTimeout(k){timers.delete(k);},
     inputBytes(s){output.push(s);return true;},emptyNativePrompt:()=>empty,waitingForAgy:()=>false,waitingForCodex:()=>false,
     terminalScreen:()=>lines,terminalInputDivider:/^─{4,}$/,terminalPromptNeedsAttention:()=>false,
     claudeComposer:()=>({text:lines[1]?.slice(2)}),agentMenu:()=>null,readTerminalApproval:()=>null,
@@ -86,6 +94,83 @@ test("a suspended or expired command cannot submit a late echo",()=>{
     assert.deepEqual(output,["/btw check"]);
   }
 });
+const streamingSide = [
+  "  函数实现    if not numbers: 及后续代码    124–200",
+  "  这就是实现起点。",
+  "› Ask a follow-up question",
+  "01234567-1234-7890-abcd-0123456789ab · Codex · /project · Agent",
+  "← for agents · esc to interrupt · Side 1/1 from main thread · ^/ to cycle · ^c to close   ⚠ 2 · f2",
+];
+test("slow startup never leaves an error over a confirmed, scrolling Codex side reply",()=>{
+  const {side,env,view,frame,output,timers,$,echo}=fixture("codex");
+  const notices=[];
+  env.notice=(...args)=>notices.push(args);
+  side.open(); side.send(); frame(echo,false);
+  assert.equal(timers.has(6500),false);
+  assert.equal($("side-switch").hidden,false);
+  assert.equal($("side-prompt").textContent,"check");
+  const timeout=timers.get(30000);
+  timeout();
+  assert.equal(view.sideChat.phase,"check");
+  assert.match($("side-answer").textContent,/未重复发送/);
+  frame(streamingSide);
+  timeout();
+  assert.equal(view.sideChat.phase,"active");
+  assert.equal($("side-label").textContent,"侧聊");
+  assert.match($("side-answer").textContent,/实现起点/);
+  assert.doesNotMatch($("side-answer").textContent,/未重复发送|Side 1/);
+  assert.equal($("side-form").hidden,false);
+  assert.deepEqual(notices,[]);
+  assert.deepEqual(output.slice(1),["enter"]);
+});
+test("the startup timeout reads a completed screen even before its next inspection",()=>{
+  const {side,env,view,frame,output,timers,echo}=fixture("codex");
+  side.open(); side.send(); frame(echo,false);
+  env.terminalScreen=()=>streamingSide;
+  timers.get(30000)();
+  assert.equal(view.sideChat.phase,"active");
+  assert.deepEqual(output.slice(1),["enter"]);
+});
+test("a new native Codex side footer can overtake the paste echo without another Enter",()=>{
+  const {side,view,frame,output,timers}=fixture("codex");
+  side.open(); side.send();
+  const expire=timers.get(6500);
+  frame(streamingSide);
+  expire();
+  assert.equal(view.sideChat.phase,"active");
+  assert.equal(output.length,1);
+});
+test("missing Codex paste echo keeps the draft and cannot submit late",()=>{
+  const {side,view,frame,output,timers,echo,$}=fixture("codex");
+  side.open(); side.send();
+  timers.get(6500)();
+  frame(echo,false);
+  assert.equal(view.sideChat.phase,"check");
+  assert.equal(view.sideDraft,"check");
+  assert.match($("side-answer").textContent,/核对/);
+  assert.equal(output.length,1);
+});
+
+test("an existing side footer cannot acknowledge an unconfirmed follow-up",()=>{
+  const {side,view,frame,output,timers,$}=fixture("codex");
+  frame(streamingSide);
+  $("side-question").value="second";
+  side.send();
+  frame(streamingSide);
+  assert.equal(view.sideChat.phase,"echo");
+  timers.get(6500)();
+  assert.equal(view.sideChat.phase,"check");
+  assert.equal(output.length,1);
+});
+test("side exit timeout does not retry or mistake the old footer for success",()=>{
+  const {side,view,frame,output,timers}=fixture("codex");
+  frame(streamingSide);
+  side.leave();
+  timers.get(6500)();
+  assert.equal(view.sideChat.phase,"check");
+  assert.deepEqual(output,["ctrlC"]);
+});
+
 test("Codex follow-ups stay in the side editor and cannot be sent after it closes",()=>{
   const {side,frame,view,output,$}=fixture("codex");
   frame(samples.codex);
@@ -314,4 +399,191 @@ test("Codex compaction preserves the side reply when an old table is repainted",
   frame(["   Id      Value","  ━━━━━━  ━━━━━━━","   01      old","",
     "◦ Compacting context (6s • esc to interrupt)","  └ Making room to continue.",...samples.codex]);
   assert.equal($("side-answer").textContent,"Current reply.");
+});
+
+function desktopSide({studio=true, dirty=false}={}) {
+  const f=fixture("codex");
+  const {env,$,side}=f;
+  const tabs=env.PreviewTabs={
+    items:[],active:null,collapsed:false,
+    openPanel(tab) {
+      if (!this.items.includes(tab)) this.items.push(tab);
+      this.active=tab;
+      tab.enter();
+      return true;
+    },
+    close(tab) {
+      if (this.active===tab) tab.leave();
+      this.active=null;
+      this.items=this.items.filter(item=>item!==tab);
+    },
+  };
+  env.document={querySelector:()=>null};
+  env.MarkdownEditor={dirty:()=>dirty};
+  env.ResizeObserver=class {observe(){}};
+  $("workspace").classList.contains=()=>studio;
+  $("side-panel").hidden=true;
+  $("side-reopen").after=()=>{};
+  const nodes=new Set();
+  env.$=id=>{
+    const node=$(id);
+    if (!nodes.has(node)) {
+      nodes.add(node);
+      node.addEventListener=(event,fn)=>node[event]=fn;
+    }
+    return node;
+  };
+  side.init();
+  return {...f,tabs};
+}
+test("side tab can be hidden and closed during a reply without exiting /btw or changing the main draft",()=>{
+  const {side,tabs,$,view,frame,output}=desktopSide();
+  $("shortcut-btw").click();
+  assert.equal(tabs.active,side.tab);
+  assert.equal($("side-intro").hidden,false);
+  frame(samples.codex);
+  $("side-question").value="follow up";
+  $("side-question").input();
+  const pane=$("side-content");
+  Object.assign(pane,{scrollHeight:1000,clientHeight:300,scrollTop:180});
+  side.tab.pause();
+  tabs.collapsed=true;
+  assert.equal($("side-reopen").hidden,false);
+  pane.scrollTop=0;
+  tabs.collapsed=false;
+  side.tab.resume();
+  assert.equal(pane.scrollTop,180);
+  tabs.close(side.tab);
+  frame(streamingSide);
+  assert.equal(tabs.items.length,0);
+  assert.equal($("side-chat").hidden,true);
+  assert.equal($("side-reopen").hidden,false);
+  $("side-reopen").click();
+  assert.equal(tabs.active,side.tab);
+  assert.equal($("side-question").value,"follow up");
+  assert.equal($("message").value,"main draft");
+  assert.ok(view.sideChat);
+  assert.deepEqual(output,[]);
+});
+test("side tab follows the selected terminal and restores its own draft",()=>{
+  const {side,env,$,view,session,output}=desktopSide();
+  side.open();
+  side.suspend(view);
+  env.activeView={mode:"chat",socket:env.socket,sideDraft:"other"};
+  env.state.current={...session,token:"other"};
+  side.render();
+  assert.equal($("side-empty").hidden,false);
+  assert.equal($("side-chat").hidden,true);
+  side.open();
+  assert.equal($("side-question").value,"other");
+  env.activeView=view;
+  env.state.current=session;
+  side.render();
+  assert.equal($("side-question").value,"check");
+  assert.deepEqual(output,[]);
+});
+test("narrow screens and unsaved Markdown keep side chat inline",()=>{
+  for (const options of [{studio:false},{dirty:true}]) {
+    const {side,tabs,$}=desktopSide(options);
+    side.open();
+    assert.equal(tabs.items.length,0);
+    assert.equal($("side-chat").hidden,false);
+    assert.equal($("side-reopen").hidden,true);
+    assert.equal($("side-intro").hidden,true);
+  }
+});
+
+test("side chat folds consecutive Codex commands and preserves their raw output and open state", async()=>{
+  const {frame,$,view,renders,env,side}=fixture("codex");
+  const rows=["› check","• 先核对进度。","","• Ran TZ=Asia/Shanghai date; python3 -B - <<'PY'",
+    "  │ import time","  └ output <img src=x>","• Context compacted · 20s",
+    "• Ran python3 report.py","  └ done","  +16 lines (^t to view transcript)"];
+  frame([...rows,...samples.codex]);
+  const body=$("side-answer");
+  const group=body.children[2];
+  assert.equal(group.tag,"details");
+  assert.equal(group.open,false);
+  assert.equal(group.children[0].textContent,"2 项工具操作");
+  assert.match(group.children[1].children[1].textContent,/import time\n└ output <img src=x>\nContext compacted/);
+  assert.match(group.children[2].textContent,/\+16 lines/);
+  group.open=true;
+  group.ontoggle();
+  const finished=[...rows,"• **核对完成**",...samples.codex];
+  frame(finished);
+  frame(finished);
+  assert.equal(body.children[2],group);
+  assert.equal(group.open,true);
+  assert.deepEqual(renders,["先核对进度。","**核对完成**"]);
+  assert.equal(view.sideChat.frame.answer,"先核对进度。\n\n**核对完成**");
+  let copied;
+  env.copyPlainText=async text=>{copied=text;return true;};
+  await body.children.at(-1).children[0].click();
+  assert.equal(copied,"**核对完成**");
+  $("side-question").value="more";
+  side.send();
+  frame(["────","› more",samples.codex[1]],false);
+  frame(["› more","• Ran pwd","  └ /tmp",...samples.codex]);
+  assert.equal($("side-history").children[1].children[2].open,true);
+  assert.equal(body.children[0].open,false);
+  assert.equal(body.children[0].children[0].textContent,"运行命令");
+});
+
+test("side chat keeps normal lists, fenced examples and long answers outside tool groups",()=>{
+  const {frame,$,renders}=fixture("codex");
+  const prose="正文".repeat(500);
+  frame(["› explain","• "+prose,"  • Ran a command","  ~~~text","• Ran example","  ~~~",
+    "• Running a marathon takes training.","• Ran out of time.",...samples.codex]);
+  assert.equal($("side-answer").children.some(n=>n.tag==="details"),false);
+  assert.ok(renders[0].includes(prose));
+  assert.match(renders[0],/• Ran example/);
+  assert.match(renders[0],/Ran out of time/);
+});
+
+test("streaming tool changes stay grouped until the next answer and never enter Markdown",()=>{
+  const {frame,$,renders}=fixture("codex");
+  frame(["› check","• Running python3 job.py","  │ wrapped",...samples.codex]);
+  const body=$("side-answer");
+  body.children[0].open=true;
+  frame(["› check","• Ran python3 job.py","  └ ok","• Called search","  └ results",...samples.codex]);
+  assert.equal(body.children[0].open,true);
+  assert.equal(body.children[0].children[0].textContent,"2 项工具操作");
+  frame(["• Called search","  └ results","• 完成",...samples.codex]);
+  assert.equal(body.children[0].children.length,3);
+  assert.deepEqual(renders,["完成"]);
+});
+
+test("a verified side transcript groups tool records and keeps the final answer separate",async()=>{
+  const {frame,env,$,timers}=fixture("codex");
+  const last="这一行是用来验证侧聊记录是否匹配屏幕末尾的完整回答";
+  env.api=async()=>({id:sideId,messages:[{role:"user",text:"check"},{role:"assistant",text:"开始"},
+    {role:"tool",label:"运行命令",text:"python3 report.py"},{role:"tool",label:"命令输出",text:"ok"},
+    {role:"assistant",text:last}]});
+  frame(["› check","• 开头",...samples.codex]);
+  frame(["  "+last,...footer]);
+  await timers.get(250)();
+  const body=$("side-answer");
+  assert.equal(body.children[2].tag,"details");
+  assert.equal(body.children[2].open,false);
+  assert.equal(body.children[3].textContent,last);
+});
+
+test("a clipped command tail cannot swallow the next assistant message",()=>{
+  const {frame,$,renders}=fixture("codex");
+  frame(["› check","• Ran python3 script.py","  └ output here",...samples.codex]);
+  frame(["  └ output here","    continued","","• 任务已完成。",...samples.codex]);
+  assert.match($("side-answer").children[0].textContent,/continued/);
+  assert.deepEqual(renders,["任务已完成。"]);
+});
+
+test("boxed side chat folds explicit tool headers and keeps prose visible",()=>{
+  for (const kind of ["claude","agy"]) {
+    const {frame,$,renders}=fixture(kind);
+    frame(["│ /btw check","│ 开始","│ "+(kind==="claude"?"⏺ Bash(date)":"• Ran date"),
+      "│   ⎿  12:34","│ 完成","│ esc to dismiss"]);
+    const group=$("side-answer").children[2];
+    assert.equal(group.tag,"details");
+    assert.equal(group.open,false);
+    assert.match(group.textContent,/12:34/);
+    assert.deepEqual(renders,["开始","完成"]);
+  }
 });

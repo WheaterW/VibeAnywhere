@@ -118,7 +118,7 @@ const Delivery = {
   releaseDraft(view, pending) {
     const active = view === activeView;
     if (view.unconfirmed || pending.detached || pending.draftRevision !== view.draftRevision ||
-        (active ? $("message").value : view.draft) !== pending.text) return;
+        (active ? $("message").value : view.draft) !== (pending.draftText ?? pending.text)) return;
     pending.detached = true;
     if (active) {
       $("message").value = "";

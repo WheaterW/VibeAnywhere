@@ -92,6 +92,40 @@ class ForkFavoritesTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await marks())["outputs"], {})
         self.assertEqual(self.reads, 0)
 
+    async def marks(self, kind, sid, **kwargs):
+        return json.loads((await server.input_favorites(request(kind, sid, **kwargs))).body)
+
+    async def test_fork_copies_unstarred_notes_at_cutoff_and_edits_stay_local(self):
+        path = self.root / "projects" / "demo" / (PARENT + ".jsonl")
+        log(path, [row for n in range(1, 4) for row in claude_turn(n)])
+        a, b, c = self.inputs("claude", PARENT)
+        for key, text in zip((a, b, c), ("first", "second", "after")):
+            await self.marks("claude", PARENT, anchor=key, action="note", note=text)
+        await self.marks("claude", PARENT, anchor=a, action="add-output", output="answer")
+        await server.launch(request("claude", PARENT, mode="fork", after=b))
+        self.assertTrue((await self.marks("claude", CHILD))["pending"])
+        await self.marks("claude", PARENT, anchor=b, action="note", note="changed")
+        conversation.fork_claude_at(self.root, PARENT, b, CHILD)
+        x, y = self.inputs("claude", CHILD)
+        result = await self.marks("claude", CHILD)
+        self.assertEqual(result["notes"], {x: "first", y: "second"})
+        self.assertEqual(result["favorites"], [])
+        self.assertEqual(result["outputs"], {})
+        await self.marks("claude", CHILD, anchor=x, action="note", note="", previous="first")
+        self.assertEqual((await self.marks("claude", CHILD))["notes"], {y: "second"})
+        self.assertEqual((await self.marks("claude", PARENT))["notes"][a], "first")
+
+    async def test_pending_child_note_deletion_wins(self):
+        log(self.root / "projects/demo" / (PARENT + ".jsonl"), claude_turn(1))
+        a, = self.inputs("claude", PARENT)
+        x = a.replace(PARENT, CHILD)
+        await self.marks("claude", PARENT, action="note", anchor=a, note="parent")
+        await server.launch(request("claude", PARENT, mode="fork"))
+        await self.marks("claude", CHILD, action="note", anchor=x, note="child")
+        await self.marks("claude", CHILD, action="note", anchor=x, note="")
+        conversation.fork_claude_at(self.root, PARENT, a, CHILD)
+        self.assertEqual((await self.marks("claude", CHILD))["notes"], {})
+
     async def test_annotation_validation(self):
         for fields in [dict(action="add-output", output=value) for value in ("u1", "", ["x"], "x\n", None)] + [
                 dict(action="note", note="x" * 2001), dict(action="note", note=1),
@@ -134,9 +168,11 @@ class ForkFavoritesTests(unittest.IsolatedAsyncioTestCase):
             log(self.root / "projects/demo" / (sid + ".jsonl"), rows)
         a, b, c = self.inputs("claude", PARENT)
         await self.add("claude", PARENT, b, c)
+        await self.marks("claude", PARENT, action="note", anchor=a, note="nested")
         await server.launch(request("claude", PARENT, mode="fork", after=b))
         self.launch_id = GRANDCHILD
         await server.launch(request("claude", CHILD, mode="fork"))
+        self.assertEqual((await self.marks("claude", GRANDCHILD))["notes"], {a.replace(PARENT, GRANDCHILD): "nested"})
         self.assertEqual(await self.stars("claude", GRANDCHILD), [b.replace(PARENT, GRANDCHILD)])
         self.assertEqual(await self.stars("claude", CHILD), [b.replace(PARENT, CHILD)])
         self.assertEqual(await self.stars("codex", CHILD), [])
@@ -150,9 +186,12 @@ class ForkFavoritesTests(unittest.IsolatedAsyncioTestCase):
             {"type": "session_meta", "payload": {"history_base": {
                 "thread_id": PARENT, "end_ordinal_exclusive": 74}}}])
         keys = self.inputs("codex", PARENT)
+        for key in keys[73:75]:
+            await self.marks("codex", PARENT, action="note", anchor=key, note="boundary")
         await self.add("codex", PARENT, keys[0], keys[73], keys[74])
         await server.launch(request("codex", PARENT, mode="fork", after=keys[73]))
         self.assertEqual(await self.stars("codex", CHILD), [keys[0], keys[73]])
+        self.assertEqual((await self.marks("codex", CHILD))["notes"], {keys[73]: "boundary"})
 
     async def test_agy_catalog_fork_matches_only_shared_occurrences(self):
         for sid, stamps in [(PARENT, [1000, 2000]), (CHILD, [1000, 3000])]:
@@ -160,9 +199,12 @@ class ForkFavoritesTests(unittest.IsolatedAsyncioTestCase):
                 [{"type": "USER_INPUT", "step_index": i, "created_at": t, "content": "go"}
                  for i, t in enumerate(stamps)])
         await self.add("agy", PARENT, *self.inputs("agy", PARENT))
+        for key in self.inputs("agy", PARENT):
+            await self.marks("agy", PARENT, action="note", anchor=key, note="shared")
         server.CACHED["local"] = (0, {"sessions": [dict(kind="agy", id=CHILD, parent=PARENT)]})
         shared = self.inputs("agy", CHILD)[0]
         self.assertEqual(await self.stars("agy", CHILD), [shared])
+        self.assertEqual((await self.marks("agy", CHILD))["notes"], {shared: "shared"})
         await self.stars("agy", CHILD, action="remove", anchor=shared)
         self.assertEqual(await self.stars("agy", CHILD), [])
 
