@@ -10,7 +10,7 @@
   <key>CFBundleExecutable</key><string>VibeAnywhere</string>
   <key>CFBundleIconFile</key><string>VibeAnywhere.icns</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleVersion</key><string>122</string>
+  <key>CFBundleVersion</key><string>124</string>
   <key>VibeClientVersion</key><string>0.4.0</string>
   <key>NSLocalNetworkUsageDescription</key>
   <string>扫码时接收同一局域网中手机的 SSH 公钥，经过你的确认后为目标主机授权。</string>

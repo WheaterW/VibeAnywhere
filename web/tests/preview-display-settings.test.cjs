@@ -10,7 +10,7 @@ const app = readFileSync(join(__dirname, "../static/app.js"), "utf8");
 test("the file preview header exposes the display settings entry", () => {
   const start = html.indexOf('<div class="file-actions">');
   const actions = html.slice(start, html.indexOf("</div>", start));
-  assert.match(actions, /<button id="file-display-settings"[^>]*aria-label="字号与显示设置"/);
+  assert.match(actions, /<button id="file-display-settings"[^>]*aria-label="文件预览设置"/);
   assert.match(actions, /<use href="#i-type"\/>/);
   assert.match(html, /<symbol id="i-type"[^>]*>/);
   const dialogStart = html.indexOf('<dialog id="input-dialog"');
@@ -19,20 +19,32 @@ test("the file preview header exposes the display settings entry", () => {
   assert.match(dialog, /id="size-pdf"/);
 });
 
-test("the workspace and the preview open the same display settings dialog", () => {
+test("only the file toolbar opens preview settings, even with the dock open", () => {
   const start = app.indexOf("function openDisplaySettings(scope)");
   const line = app.indexOf('$("file-display-settings").addEventListener');
   const wiring = app.slice(start, app.indexOf("\n", line) + 1);
   const opened = [];
+  const preview = {open: false, classList: {contains: name => name === "beside-chat"}};
+  const title = {};
+  const nodes = [...html.matchAll(/<[^>]*?id="([^"]+)"[^>]*?data-scope="([^"]+)"/g)]
+    .map(([,id,scope]) => ({id, dataset: {scope}}));
+  const visible = id => !nodes.find(node => node.id === id).hidden;
+  const check = isPreview => {
+    assert.equal(title.textContent, isPreview ? "文件预览设置" : "显示与输入设置");
+    for (const id of ["agent-proxy", "ui-language", "file-default-host", "size-chat"])
+      assert.equal(visible(id), !isPreview, id);
+    for (const id of ["size-preview", "size-pdf"]) assert.equal(visible(id), isPreview, id);
+  };
   const handlers = {};
   const dialog = {
     dataset: {},
-    querySelectorAll() { return []; },
+    querySelectorAll() { return nodes; },
     showModal() { opened.push(this.dataset.scope); },
   };
   vm.runInNewContext(wiring, {
-    $: id => id === "input-dialog" ? dialog
-      : id === "file-dialog" ? {open: false}
+    uiText: text => text,
+    $: id => id === "input-title" ? title : id === "input-dialog" ? dialog
+      : id === "file-dialog" ? preview
       : id === "chat-pane" ? {hidden: false}
       : {addEventListener(type, handler) { handlers[id + ":" + type] = handler; }},
     FilePreview: {detached: false},
@@ -41,8 +53,15 @@ test("the workspace and the preview open the same display settings dialog", () =
     state: {current: {}},
   });
   handlers["input-settings:click"]();
+  preview.open = true;
+  handlers["input-settings:click"]();
+  check(false);
   handlers["file-display-settings:click"]();
-  assert.deepEqual(opened, ["conversation", "preview"]);
+  check(true);
+  preview.classList.contains = () => false;
+  handlers["input-settings:click"]();
+  check(false);
+  assert.deepEqual(opened, ["conversation", "conversation", "preview", "conversation"]);
 });
 
 test("the display settings expose an adjustable default font size", () => {
@@ -75,7 +94,7 @@ test("display settings are scoped to the visible interface", () => {
   ]) {
     assert.match(dialog, new RegExp(`id="${control}"[^>]*data-scope="${scopes}"`), control);
   }
-  assert.match(app, /FilePreview\.detached \|\| \$\("file-dialog"\)\.open/);
+
   assert.match(app, /FileBrowser\.opened\(\) \|\| mobileListVisible\(\)/);
   assert.match(app, /node\.hidden = !node\.dataset\.scope\.split\(\" \"\).*includes\(scope\)/);
   assert.match(app, /\$\("file-display-settings"\)\.addEventListener\("click", \(\) => openDisplaySettings\("preview"\)\)/);

@@ -219,7 +219,11 @@ function initWorkspaceTheme(initial) {
   const media = matchMedia("(prefers-color-scheme: dark)");
   const modes = Array.from($("theme-mode").querySelectorAll("button"));
   const colors = Array.from($("theme-accent").querySelectorAll("button"));
-  const shades = Array.from($("dark-shade")?.querySelectorAll("button") || []);
+  // Keep the original "shade" key for existing dark-mode preferences.
+  const backgrounds = [
+    {mode: "light", key: "lightShade", fallback: "soft"},
+    {mode: "dark", key: "shade", fallback: "ash"},
+  ].map(group => ({...group, buttons: Array.from($(group.mode + "-shade")?.querySelectorAll("button") || [])}));
   const validColor = color => colors.some(button => button.dataset.accent === color);
   let settings;
   function scheme() {
@@ -229,13 +233,18 @@ function initWorkspaceTheme(initial) {
   function renderTheme() {
     const mode = scheme(), accent = settings[mode];
     const root = document.documentElement;
-    const changed = root.dataset.scheme !== mode || root.dataset.shade !== settings.shade;
-    if (settings.shade) root.dataset.shade = settings.shade;
+    const shade = mode === "light" ? settings.lightShade : settings.shade;
+    const changed = root.dataset.scheme !== mode || (mode === "dark" && root.dataset.shade !== shade);
+    if (shade) root.dataset.shade = shade;
     else delete root.dataset.shade;
     root.dataset.scheme = mode;
     if (changed) setTerminalScheme(mode);
-    if ($("dark-options")) $("dark-options").hidden = mode !== "dark";
-    for (const b of shades) b.setAttribute("aria-pressed", String(b.value === (settings.shade || "ash")));
+    for (const group of backgrounds) {
+      const panel = $(group.mode + "-options");
+      if (panel) panel.hidden = mode !== group.mode;
+      const selected = settings[group.key] || group.fallback;
+      for (const b of group.buttons) b.setAttribute("aria-pressed", String(b.value === selected));
+    }
     root.dataset.accent = accent;
     for (const button of modes) button.setAttribute("aria-pressed", String(button.value === settings.mode));
     for (const button of colors) button.setAttribute("aria-pressed", String(button.dataset.accent === accent));
@@ -249,7 +258,9 @@ function initWorkspaceTheme(initial) {
       light: validColor(value?.light) ? value.light : defaults.light,
       dark: validColor(value?.dark) ? value.dark : defaults.dark,
     };
-    if (shades.some(b => b.value === value?.shade)) settings.shade = value.shade;
+    for (const {key, buttons} of backgrounds) {
+      if (buttons.some(b => b.value === value?.[key])) settings[key] = value[key];
+    }
     renderTheme();
   }
   function choose(field, value) {
@@ -259,7 +270,9 @@ function initWorkspaceTheme(initial) {
     remember(key, settings);
     sendNativeDisplaySettings();
   }
-  for (const b of shades) b.addEventListener("click", () => choose("shade", b.value));
+  for (const {key, buttons} of backgrounds) {
+    for (const b of buttons) b.addEventListener("click", () => choose(key, b.value));
+  }
   for (const button of modes) button.addEventListener("click", () => choose("mode", button.value));
   for (const button of colors) button.addEventListener("click", () => choose(scheme(), button.dataset.accent));
   $("theme-reset").addEventListener("click", () => choose(scheme(), defaults[scheme()]));
@@ -4169,8 +4182,7 @@ bindAgentSettings();
 
 function openDisplaySettings(scope) {
   if (scope !== "preview") {
-    if (FilePreview.detached || $("file-dialog").open) scope = "preview";
-    else if (FileBrowser.opened() || mobileListVisible()) scope = "list";
+    if (FileBrowser.opened() || mobileListVisible()) scope = "list";
     else if ($("chat-pane").hidden) scope = "terminal";
     else scope = state.current ? "conversation" : "list";
   }
@@ -4181,6 +4193,7 @@ function openDisplaySettings(scope) {
     node.hidden = !node.dataset.scope.split(" ").includes(scope);
   }
   dialog.dataset.scope = scope;
+  $("input-title").textContent = uiText(scope === "preview" ? "文件预览设置" : "显示与输入设置");
   dialog.showModal();
 }
 $("input-settings").addEventListener("click", () => openDisplaySettings());

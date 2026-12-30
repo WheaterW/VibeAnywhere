@@ -426,20 +426,29 @@
     <div class="dialog-heading"><h2 id="input-title">显示与输入设置</h2><button class="icon-button bare" data-close="input-dialog" aria-label="关闭"><svg><use href="#i-close"/></svg></button></div>
     <div class="dialog-body">
       <div class="settings-controls">
-        <label for="ui-language">界面语言</label>
-        <select id="ui-language" data-ui-language>
+        <label for="ui-language" data-scope="conversation terminal list">界面语言</label>
+        <select id="ui-language" data-scope="conversation terminal list" data-ui-language>
           <option value="system">跟随系统</option>
           <option value="zh-CN" lang="zh-CN">简体中文</option>
           <option value="en" lang="en">English</option>
         </select>
-        <div class="theme-options">
+        <div class="theme-options" data-scope="conversation terminal list">
           <span id="theme-mode-label">外观</span>
           <div id="theme-mode" role="group" aria-labelledby="theme-mode-label">
             <button type="button" value="light"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg>浅色</button>
             <button type="button" value="dark"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20.5 14A9 9 0 0 1 10 3.5 9 9 0 1 0 20.5 14Z"/></svg>深色</button>
             <button type="button" value="system"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="14" rx="2"/><path d="M8 21h8m-4-3v3"/></svg>跟随系统</button>
           </div>
-          <div id="dark-options">
+          <div id="light-options">
+            <span id="light-shade-label">浅色背景</span>
+            <div id="light-shade" role="group" aria-labelledby="light-shade-label">
+              <button type="button" value="white">纯白</button>
+              <button type="button" value="soft">柔白</button>
+              <button type="button" value="gray">浅灰</button>
+              <button type="button" value="ivory">暖白</button>
+            </div>
+          </div>
+          <div id="dark-options" hidden>
             <span id="dark-shade-label">深色背景</span>
             <div id="dark-shade" role="group" aria-labelledby="dark-shade-label">
               <button type="button" value="graphite">石墨</button>
@@ -524,9 +533,9 @@
         <label for="size-preview" data-scope="preview">文件预览字号</label><select id="size-preview" data-size="preview" data-scope="preview"></select>
         <label for="size-pdf" data-scope="preview">PDF 缩放</label><select id="size-pdf" data-size="pdf" data-scope="preview"></select>
         <label for="size-error-notice" data-scope="conversation terminal list">报错提示停留时长</label><select id="size-error-notice" data-size="error-notice" data-scope="conversation terminal list"></select>
-        <label for="file-default-host">文件默认打开机器</label>
-        <select id="file-default-host" aria-describedby="file-default-host-hint"></select>
-        <p id="file-default-host-hint" class="settings-hint">聊天中的文件链接优先在这台机器上打开；不选则使用当前会话所在机器。</p>
+        <label for="file-default-host" data-scope="conversation terminal list">文件默认打开机器</label>
+        <select id="file-default-host" data-scope="conversation terminal list" aria-describedby="file-default-host-hint"></select>
+        <p id="file-default-host-hint" data-scope="conversation terminal list" class="settings-hint">聊天中的文件链接优先在这台机器上打开；不选则使用当前会话所在机器。</p>
       </div>
       <p id="display-settings-error" class="error" role="status"></p>
       <button id="logout-web" class="text-button" type="button" hidden>退出网页登录</button>
@@ -635,7 +644,7 @@
         <button id="file-locate" class="icon-button bare" type="button" aria-label="在文件树中定位" title="在文件树中定位" hidden><svg><use href="#i-locate"/></svg></button>
         <button id="file-popout" class="icon-button bare" type="button" aria-label="弹出预览窗口" title="弹出预览窗口" hidden><svg><use href="#i-popout"/></svg></button>
         <button id="file-dock" class="secondary" type="button" hidden>收回</button>
-        <button id="file-display-settings" class="icon-button bare" type="button" aria-label="字号与显示设置" title="字号与显示设置"><svg><use href="#i-type"/></svg></button>
+        <button id="file-display-settings" class="icon-button bare" type="button" aria-label="文件预览设置" title="文件预览设置"><svg><use href="#i-type"/></svg></button>
         <button id="file-fullscreen" class="icon-button bare" type="button" aria-label="全屏预览" title="全屏预览"><svg><use href="#i-focus"/></svg></button>
         <button id="file-close" class="icon-button bare" type="button" aria-label="关闭文件预览" title="关闭文件预览"><svg><use href="#i-close"/></svg></button>
       </div>

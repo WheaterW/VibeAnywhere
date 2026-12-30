@@ -3,17 +3,17 @@
   --ink: #282e36;
   --muted: #505b68;
   --line: #cdd2d8;
-  --paper: #eff1f3;
-  --side: #e7e9ec;
-  --canvas: #dfe3e7;
+  --paper: #fafbfc;
+  --side: #f3f5f7;
+  --canvas: #ebeff3;
   --accent: var(--tone, #455f91);
   --accent-dark: var(--strong, #334f7e);
   --accent-light: var(--tint, #dce4f0);
   --accent-line: var(--outline, #9aafcd);
   --on-accent: #f6f7fa;
   --field-line: #b9c1ca;
-  --inset: #e1e5e9;
-  --track: #d6dce2;
+  --inset: #e9edf1;
+  --track: #dfe5eb;
   --success: #296747;
   --warning: #784b13;
   --warning-line: #d9c7a6;
@@ -324,6 +324,7 @@ dialog::backdrop { background: #14243e50; }
 .dialog-footer { justify-content: flex-end; }
 #input-dialog { width: min(100% - 1.2rem, 39rem); overflow:hidden; }
 #input-dialog[open] { display:flex; flex-direction:column; }
+#input-dialog[data-scope="preview"] #logout-web { display:none; }
 #input-dialog > .dialog-heading { flex:none; }
 #input-dialog > .dialog-body { min-height:0; overflow:auto; overscroll-behavior:contain; }
 .size-controls { display: flex; align-items: center; min-width: 0; gap: .2rem; }
@@ -1441,7 +1442,17 @@ dialog.action-panel.bottom-sheet[open] {
   .workspace:not(.mac-layout) #session-queue-status { flex-basis: 100%; text-align: left; white-space: normal; }
 }
 
-/* A dark surface is independent of the per-scheme accent. */
+/* Surface colors are independent of the per-scheme accent. Soft white uses :root. */
+:root[data-scheme=light][data-shade=white] {
+  --paper:#ffffff; --side:#f7f8fa; --canvas:#eff2f6; --inset:#eef1f5; --track:#e2e7ed;
+}
+:root[data-scheme=light][data-shade=gray] {
+  --paper:#eff1f3; --side:#e7e9ec; --canvas:#dfe3e7; --inset:#e1e5e9; --track:#d6dce2;
+}
+:root[data-scheme=light][data-shade=ivory] {
+  --paper:#fffaf0; --side:#f7f2e8; --canvas:#eee9df; --inset:#eeeae2; --track:#e1dcd2;
+  --line:#d8d2c7; --field-line:#c5beb2;
+}
 :root[data-scheme=dark]:not([data-shade]), :root[data-scheme=dark][data-shade=ash] {
   --paper:#222427; --canvas:#181a1d; --side:#1d1f22; --line:#383b40; --field-line:#50545a;
   --ink:#d0d3d7; --muted:#a9afb8; --inset:#303338; --track:#373b40;
@@ -1454,16 +1465,21 @@ dialog.action-panel.bottom-sheet[open] {
   --paper:#2a2724; --canvas:#1f1d1b; --side:#24221f; --line:#443f3a; --field-line:#5b554d;
   --ink:#d7d2c9; --muted:#b8b1a6; --inset:#393531; --track:#423c36;
 }
-#dark-options { display:contents; }
-#dark-shade { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:.32rem; }
-#dark-shade button { background:var(--sample); color:#eee; font-size:.78rem; border:1px solid #ffffff38;
+#dark-options, #light-options { display:contents; }
+#light-shade button[value=white] { --sample:#ffffff; }
+#light-shade button[value=soft] { --sample:#fafbfc; }
+#light-shade button[value=gray] { --sample:#eff1f3; }
+#light-shade button[value=ivory] { --sample:#fffaf0; }
+#light-shade { --sample-text:var(--ink); --sample-line:var(--field-line); }
+:is(#light-shade, #dark-shade) { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:.32rem; }
+:is(#light-shade, #dark-shade) button { background:var(--sample); color:var(--sample-text,#eee); font-size:.78rem; border:1px solid var(--sample-line,#ffffff38);
   min-height:2.4rem; padding:.3rem .06rem; border-radius:.5rem; overflow-wrap:anywhere; }
 #dark-shade button[value=graphite] { --sample:#191a1c; }
 #dark-shade button[value=ash] { --sample:#222427; }
 #dark-shade button[value=slate] { --sample:#2c3035; }
 #dark-shade button[value=warm] { --sample:#2a2724; }
-#dark-shade button[aria-pressed=true] { border-color:var(--accent); box-shadow:inset 0 0 0 1px var(--accent); color:var(--accent-dark); }
-@media(max-width:480px) { #dark-shade { grid-template-columns:repeat(2,1fr); } }
+:is(#light-shade, #dark-shade) button[aria-pressed=true] { border-color:var(--accent); box-shadow:inset 0 0 0 1px var(--accent); color:var(--accent-dark); }
+@media(max-width:480px) { :is(#light-shade, #dark-shade) { grid-template-columns:repeat(2,1fr); } }
 #agent-body .agent-exit { color:var(--error); border-top:1px solid var(--line); }
 .tab-properties {
   position:fixed; z-index:101; width:max-content; max-width:min(34rem,100vw - 16px); max-height:calc(100dvh - 16px);

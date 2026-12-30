@@ -151,6 +151,31 @@ internal sealed partial class Workspace : TabPage {
         if(pref.Display!=null && pref.Display.Length<4000)query+="&displaySettings="+Uri.EscapeDataString(pref.Display);
         return Origin+query;
     }
+    bool inspecting;
+    internal bool CanInspectWorkspace {get{return Online&&!Busy&&!Demo&&!inspecting&&sshPath==null;}}
+    internal async void InspectWorkspace() {
+        if(!CanInspectWorkspace)return;
+        var owner=Owner;
+        var connection=tunnel;
+        inspecting=true;
+        owner.UpdateBar();
+        try {
+            var report=await Remote.Probe(Target,lifetime.Token);
+            if(closed||Owner!=owner||owner.Active!=this||connection!=tunnel||Busy||!Online)return;
+            if(report==null||!Remote.Healthy(report)||resolved==null||report.port!=resolved.ServicePort)
+                throw new IOException(owner.L("无法验证当前连接的工作台，请重新连接后再检查。","Could not verify the connected workspace. Reconnect and try again."));
+            string message=owner.L("远端版本    ","Remote version    ")+report.version+"\n"+owner.L("本机内置    ","Bundled version    ")+Remote.Release;
+            if(Remote.Offer(report,true))
+                message+="\n\n"+owner.L("可从菜单选择「升级远端工作台…」。更新前请先保存修改。","Choose Upgrade remote workspace… from the menu. Save your edits first.");
+            MessageBox.Show(owner,message,owner.L("远程工作台","Remote workspace")+" · "+Text);
+        } catch(Exception ex) {
+            if(!closed&&Owner==owner&&owner.Active==this&&connection==tunnel)
+                MessageBox.Show(owner,ex.Message,owner.L("无法查询工作台版本","Could not check the remote workspace version"));
+        } finally {
+            inspecting=false;
+            if(!closed&&Owner!=null)Owner.UpdateBar();
+        }
+    }
     internal bool CanUpgrade {get{return Online&&!Busy&&!Demo&&Remote.CanUpgrade(version);}}
     public async void Connect(bool interactive=true,Remote.StartupReview review=null) {
         if(closed||Busy)return;

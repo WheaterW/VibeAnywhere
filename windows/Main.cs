@@ -144,6 +144,8 @@ internal sealed class MainWindow : Form {
         Add(L("手机扫码…","Phone QR…"),Phone,"");
         Add(L("连接详情…","Connection details…"),delegate{Details(null,null);},"");
         Add(L("重新连接","Reconnect"),delegate{if(Active!=null)Active.Connect();},"");
+        Add(L("远程工作台…","Remote workspace…"),delegate{if(Active!=null)Active.InspectWorkspace();},"");
+        menu.DropDownItems[menu.DropDownItems.Count-1].Name="inspectWorkspace";
         Add(L("升级远端工作台…","Upgrade remote workspace…"),delegate{if(Active!=null && Active.CanUpgrade)Active.Connect(true);},"");
         menu.DropDownItems[menu.DropDownItems.Count-1].Name="upgrade";
         Add(L("刷新页面","Reload page"),delegate{if(Active!=null)Active.Reload();},"Ctrl+R");
@@ -249,6 +251,7 @@ internal sealed class MainWindow : Form {
         status.LinkColor=page==null?Color.DimGray:page.StatusColor;
         top.Items["connect"].Text=page==null||(!page.Online&&!page.Busy)?L("连接","Connect"):page.Busy?L("取消连接","Cancel"):L("断开主机","Disconnect host");
         top.Items["reload"].Enabled=page!=null && page.Online;
+        menu.DropDownItems["inspectWorkspace"].Enabled=page!=null && page.CanInspectWorkspace;
         menu.DropDownItems["upgrade"].Enabled=page!=null && page.CanUpgrade;
         UpdateSidebar();
         RememberActive();

@@ -24,6 +24,8 @@ Each device saves its own choice for all hosts in that client. Switching languag
 
 **Coming from 0.2.0**　The app version identifies the installed client. The remote workspace version identifies the Linux service for the selected account. Updating the app alone leaves the old workspace UI in place. If the version is unavailable, check SSH. For a 0.2.0 server, upgrade once from the desktop or with the manual package.
 
+**Check versions on desktop**　After connecting, choose **View → Remote workspace…** on Mac or **Remote workspace…** in the Windows menu. This compares the remote and bundled versions without restarting the service. When an upgrade is available, choose **Update and reconnect** on Mac or **Upgrade remote workspace…** in the Windows menu. Save edits first. Other devices on the same account will briefly disconnect.
+
 **Update from a phone or tablet**　Android, iPhone and iPad check the server version on connection. Open **⋯ → Remote workspace** to inspect versions, update or restore the previous installation. Save edits first. All devices on the same account will briefly disconnect.
 
 **From 0.3.0 or RC1–RC5 to 0.4.0** Install the new mobile app and choose **⋯ → Remote workspace → Update and reconnect**. The Android, iPhone and iPad apps include the signed Linux workspace. Only SSH access to the target host is needed. Builds without a bundle fetch the matching signed manifest and ZIP from GitHub Releases. Both ends verify the package. The server requires OpenSSL 3.

@@ -11,11 +11,11 @@
 **连接前提**　你需要自备 [Linux 服务器和 SSH 账号](docs/zh-CN/quickstart.md#linux)，并在服务器上安装、登录要用的 Agent。**从外网直连时，服务器必须有公网 IP，且客户端能通过该 IP 和 SSH 端口登录。** 内网服务器也可以通过可达的 SSH 跳板机连接。
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/workspace-0.3.1-zh-dark.png">
-  <img src="docs/assets/workspace-0.3.1-zh-light.png" alt="Vibe Anywhere 0.3.1 工作台，左侧按项目浏览会话，右侧显示 Codex 对话、性能对比表和新版工具栏" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/workspace-0.4.0-zh-dark.png">
+  <img src="docs/assets/workspace-0.4.0-zh-light.png" alt="Vibe Anywhere 0.4.0 发行版，左侧为项目会话，中间为 Codex 的性能对比，右侧为 Claude Code 和 AGY 参与的圆桌讨论" width="100%">
 </picture>
 
-[浅色](docs/assets/workspace-0.3.1-zh-light.png) · [深色](docs/assets/workspace-0.3.1-zh-dark.png)　*图中主机、项目、对话和性能数据均为虚构。*
+[浅色](docs/assets/workspace-0.4.0-zh-light.png) · [深色](docs/assets/workspace-0.4.0-zh-dark.png)　*发行版界面。图中项目、会话和测试数据均为演示内容。*
 
 **界面语言**　支持简体中文和 English，默认跟随系统。可在[设置](docs/zh-CN/quickstart.md#language)中随时切换，每台设备独立保存。
 

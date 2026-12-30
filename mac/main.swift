@@ -191,6 +191,7 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
     private var phoneButton: NSButton!
     private var phoneRequest: Task<Void, Never>?
     private var phoneEnrollment: PhoneEnrollment?
+    private var workspaceProbe: SSHCommand?
     private var command: SSHCommand?
     private var installation: Task<Void, Never>?
     private var activeHost: String?
@@ -1266,6 +1267,8 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         phoneRequest?.cancel()
         finishPhoneRequest()
         connectionID = UUID()
+        workspaceProbe?.stop()
+        workspaceProbe = nil
         installation?.cancel()
         installation = nil
         command?.stop()
@@ -1472,6 +1475,73 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         }
         pageRetries = 0
         capture(browser, refresh: true) { [weak browser] in browser?.reload() }
+    }
+
+    var canInspectWorkspace: Bool {
+        selected && hostConnected && web != nil && workspaceProbe == nil && window.attachedSheet == nil
+    }
+
+    func inspectWorkspace() {
+        guard canInspectWorkspace, let host = activeHost else { return }
+        let id = connectionID
+        do {
+            let bundle = try RemoteBundle()
+            let input = try FileHandle(forReadingFrom: bundle.bootstrap)
+            let probe = SSHCommand(host: host, command: RemotePython.probe, input: input)
+            workspaceProbe = probe
+            probe.onFailure = { [weak self] error in
+                guard let self, self.connectionID == id else { return }
+                self.workspaceProbe = nil
+                self.showWorkspaceError(error)
+            }
+            probe.onResponse = { [weak self] data in
+                guard let self, self.connectionID == id else { return }
+                self.workspaceProbe = nil
+                guard self.canInspectWorkspace else { return }
+                guard let report = try? JSONDecoder().decode(RemoteStatus.self, from: data),
+                      report.installed, report.healthy, report.protocolVersion == 1,
+                      report.port == self.remotePort, let version = report.version else {
+                    self.showWorkspaceError(L("无法验证当前连接的工作台，请重新连接后再检查。"))
+                    return
+                }
+                let newer = RemoteVersion(version).map { $0 < bundle.release } ?? false
+                let offer = newer && report.canInstall == true
+                let dialog = NSAlert()
+                dialog.messageText = L("远程工作台 · %@", host)
+                dialog.informativeText = L("远端版本    %@\n本机内置    %@", version, bundle.version)
+                dialog.addButton(withTitle: L("关闭"))
+                if offer {
+                    dialog.informativeText += "\n\n" + L("更新会重启该账号的远端工作台，并中断其他设备的连接。请先保存修改。")
+                    dialog.addButton(withTitle: L("更新并重连"))
+                } else if newer {
+                    dialog.informativeText += "\n" + report.issues.map(AppLanguage.diagnostic).joined(separator: "\n")
+                }
+                dialog.beginSheetModal(for: self.window) { [weak self] answer in
+                    guard offer, answer == .alertSecondButtonReturn, let self, self.connectionID == id,
+                          self.selected, let browser = self.web else { return }
+                    self.capture(browser, refresh: true) { [weak self] in
+                        guard let self, self.connectionID == id, self.selected else { return }
+                        let saved = self.snapshot
+                        self.disconnect()
+                        self.snapshot = saved
+                        self.activeHost = host
+                        self.install(bundle, host: host, attemptID: self.connectionID)
+                    }
+                }
+            }
+            try probe.start(timeout: 24)
+        } catch {
+            workspaceProbe = nil
+            showWorkspaceError(error.localizedDescription)
+        }
+    }
+
+    private func showWorkspaceError(_ detail: String) {
+        guard selected, window.attachedSheet == nil else { return }
+        let alert = NSAlert()
+        alert.messageText = L("无法查询工作台版本")
+        alert.informativeText = detail
+        alert.beginSheetModal(for: window)
     }
 
     func showConnectionInfo() {
@@ -2360,6 +2430,7 @@ final class WorkbenchApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
     @objc private func openHostDialog() { activeWindow?.chooseHost() }
     @objc private func exportPhoneCode() { activeWindow?.showPhoneCode() }
     @objc private func connectionInfo() { activeWindow?.showConnectionInfo() }
+    @objc private func inspectWorkspace() { activeWindow?.inspectWorkspace() }
     @objc private func reloadActivePage() { activeWindow?.reloadPage() }
     @objc private func toggleFocus() { activeWindow?.toggleFocus() }
 
@@ -2427,6 +2498,8 @@ final class WorkbenchApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
+        case #selector(inspectWorkspace):
+            return activeWindow?.canInspectWorkspace == true
         case #selector(cycleHost(_:)):
             return windows.count > 1 && activeWindow != nil && activeWindow?.window.attachedSheet == nil
         case #selector(toggleFocus):
@@ -2553,6 +2626,7 @@ final class WorkbenchApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         view.addItem(.separator())
         let reload = view.addItem(withTitle: L("刷新页面"), action: #selector(reloadActivePage), keyEquivalent: "r")
         reload.target = self
+        view.addItem(withTitle: L("远程工作台…"), action: #selector(inspectWorkspace), keyEquivalent: "").target = self
         view.addItem(withTitle: L("连接详情…"), action: #selector(connectionInfo), keyEquivalent: "").target = self
         let hosts = view.addItem(withTitle: L("选择 SSH 主机…"), action: #selector(openHostDialog), keyEquivalent: "t")
         hosts.target = self

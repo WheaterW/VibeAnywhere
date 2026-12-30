@@ -141,6 +141,8 @@ public final class MainActivity extends Activity {
         ImageView hostChevron;
         View divider;
         boolean dark;
+        int workspacePaper;
+        int workspaceCanvas = CANVAS;
         TextView hostName;
         View hostDot;
         String status = "";
@@ -331,7 +333,7 @@ public final class MainActivity extends Activity {
     }
 
     private void showSetup(String message, boolean error) {
-        workspaceBars(false);
+        workspaceBars(false, CANVAS);
         dismissSettings();
         screen.setVisibility(View.VISIBLE);
         workspaceHost.setVisibility(View.GONE);
@@ -462,7 +464,7 @@ public final class MainActivity extends Activity {
     }
 
     private void showSettings() {
-        workspaceBars(false);
+        workspaceBars(false, CANVAS);
         if (settings == null) {
             screen.setVisibility(View.GONE);
             workspaceHost.setVisibility(View.GONE);
@@ -1458,7 +1460,7 @@ public final class MainActivity extends Activity {
         dismissSettings();
         activePage = page;
         applyWorkspaceTheme(page, getSharedPreferences("workspace-display", MODE_PRIVATE).getString("settings", ""));
-        workspaceBars(page.dark);
+        workspaceBars(page.dark, page.workspaceCanvas);
         browsingHosts = false;
         openingHost = null;
         screen.setVisibility(View.GONE);
@@ -1555,8 +1557,7 @@ public final class MainActivity extends Activity {
                 == android.content.res.Configuration.UI_MODE_NIGHT_YES;
     }
 
-    private void workspaceBars(boolean dark) {
-        int canvas = dark ? 0xff292929 : CANVAS;
+    private void workspaceBars(boolean dark, int canvas) {
         root.setBackgroundColor(canvas);
         getWindow().setStatusBarColor(canvas);
         getWindow().setNavigationBarColor(canvas);
@@ -1572,22 +1573,33 @@ public final class MainActivity extends Activity {
         catch (org.json.JSONException invalid) { return; }
         String mode = theme == null ? "light" : theme.optString("mode");
         boolean dark = "dark".equals(mode) || ("system".equals(mode) && systemNightMode());
-        if (page.dark == dark) return;
+        int paper = 0xff272727, canvas = 0xff292929;
+        if (!dark) {
+            String shade = theme == null ? "" : theme.optString("lightShade");
+            switch (shade) {
+                case "white": paper = WHITE; canvas = 0xffeff2f6; break;
+                case "gray": paper = 0xffeff1f3; canvas = 0xffdfe3e7; break;
+                case "ivory": paper = 0xfffffaf0; canvas = 0xffeee9df; break;
+                default: paper = 0xfffafbfc; canvas = 0xffebeff3;
+            }
+        }
+        if (page.dark == dark && page.workspacePaper == paper) return;
         page.dark = dark;
-        int paper = dark ? 0xff272727 : WHITE;
+        page.workspacePaper = paper;
+        page.workspaceCanvas = canvas;
         int muted = dark ? 0xffb0b0b0 : MUTED;
         page.top.setBackgroundColor(paper);
         page.divider.setBackgroundColor(dark ? 0xff404040 : BORDER);
         page.hostName.setTextColor(dark ? 0xffdedede : INK);
         page.hostChevron.setImageTintList(ColorStateList.valueOf(muted));
         page.hostPill.setBackground(new android.graphics.drawable.RippleDrawable(
-                ColorStateList.valueOf(0x248899aa), rounded(dark ? 0xff353535 : 0xfff3f6fa, 10, 0), null));
+                ColorStateList.valueOf(0x248899aa), rounded(dark ? 0xff353535 : canvas, 10, 0), null));
         for (int i = 0; i < page.top.getChildCount(); i++) {
             View child = page.top.getChildAt(i);
             if (child instanceof ImageButton) ((ImageButton) child).setImageTintList(ColorStateList.valueOf(muted));
         }
-        page.web.setBackgroundColor(dark ? 0xff292929 : CANVAS);
-        if (activePage == page && settings == null) workspaceBars(dark);
+        page.web.setBackgroundColor(canvas);
+        if (activePage == page && settings == null) workspaceBars(dark, canvas);
     }
 
     private void broadcastDisplaySettings(String payload) {

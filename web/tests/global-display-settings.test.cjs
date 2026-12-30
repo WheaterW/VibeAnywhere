@@ -163,9 +163,12 @@ function themedWorkspace({initialTheme, saved, dark = false, android} = {}) {
   });
   const buttons = values => Object.fromEntries(values.map(value => [value, element(value)]));
   const modes = buttons(["light", "dark", "system"]);
+  const lightShades = buttons(["white", "soft", "gray", "ivory"]);
   const shades = buttons(["graphite","ash","slate","warm"]);
   const colors = buttons(["classic", "vscode", "teal", "violet", "rose", "amber"]);
   const nodes = {
+    "light-options": {}, "dark-options": {},
+    "light-shade": {querySelectorAll: () => Object.values(lightShades)},
     "dark-shade": {querySelectorAll: () => Object.values(shades)},
     "theme-mode": {querySelectorAll: () => Object.values(modes)},
     "theme-accent": {querySelectorAll: () => Object.values(colors)},
@@ -181,7 +184,7 @@ function themedWorkspace({initialTheme, saved, dark = false, android} = {}) {
   });
   const source = app.slice(app.indexOf("function initWorkspaceTheme("), app.indexOf("function nativeDisplayBridge("));
   vm.runInContext(source + "this.themeState = workspaceTheme;\n" + apply, context);
-  return {modes, colors, shades, media, root: root.dataset, sent, record, terminalSchemes, reset: nodes["theme-reset"],
+  return {modes, colors, shades, lightShades, nodes, media, root: root.dataset, sent, record, terminalSchemes, reset: nodes["theme-reset"],
     receive: context.window.workspaceApplyDisplaySettings};
 }
 
@@ -257,4 +260,39 @@ test("a width broadcast only applies changed settings, including resets", () => 
   send({chat: 16, terminal: 12});
   assert.deepEqual(record.applied, ["sidebar-width", "sidebar-width"]);
   assert.equal(record.resized, 0);
+});
+
+test("light and dark backgrounds survive system switches, native sync and accent resets", () => {
+  const {modes, colors, shades, lightShades, nodes, media, root, sent, receive, reset} =
+    themedWorkspace({saved: {mode: "system", shade: "slate"}});
+  assert.equal(lightShades.soft["aria-pressed"], "true");
+  assert.equal(nodes["dark-options"].hidden, true);
+  colors.violet.click();
+  lightShades.ivory.click();
+  assert.equal(root.shade, "ivory");
+  media.matches = true;
+  media.change();
+  assert.equal(nodes["light-options"].hidden, true);
+  assert.equal(nodes["dark-options"].hidden, false);
+  assert.equal(root.shade, "slate");
+  shades.graphite.click();
+  modes.light.click();
+  reset.click();
+  assert.equal(root.shade, "ivory");
+  assert.equal(root.accent, "classic");
+  assert.equal(nodes["light-options"].hidden, false);
+  const saved = sent.at(-1);
+  assert.equal(saved.lightShade, "ivory");
+  assert.equal(saved.shade, "graphite");
+  const restored = themedWorkspace({saved});
+  assert.equal(restored.root.shade, "ivory");
+  restored.modes.dark.click();
+  assert.equal(restored.root.shade, "graphite");
+  const count = sent.length;
+  receive({theme: {...saved, lightShade: "white"}});
+  assert.equal(root.shade, "white");
+  receive({theme: {...saved, lightShade: "slate"}});
+  assert.equal(root.shade, undefined);
+  assert.equal(lightShades.soft["aria-pressed"], "true");
+  assert.equal(sent.length, count);
 });

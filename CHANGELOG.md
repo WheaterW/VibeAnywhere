@@ -4,9 +4,15 @@
 
 ## 0.4.0
 
-macOS build 122 · Windows x64 build 40 · Android build 79 · iOS and iPadOS build 39 · Linux service `0.4.0`
+macOS build 124 · Windows x64 build 42 · Android build 81 · iOS and iPadOS build 41 · Linux service `0.4.0`
 
-Side chat groups tool output and supports follow-ups. Session tabs keep their scroll position when switching or pinning. PDF previews preload the next page. Light and dark themes use softer colors.
+- **Session bookmarks.** Mark several reading positions in a long conversation and jump back by number. Bookmarks stay with the open tab until you close it or reload the page.
+- **Workspace layout.** A more compact sidebar leaves room for conversation text. The active session tab shows more of its title. Switching or pinning sessions keeps the tab strip in view. Desktop users can switch between files and side chat in the right pane. Side chat groups tool output and supports follow-ups.
+- **Appearance and reading.** Light and dark themes each offer four backgrounds and six accents. Light mode defaults to Soft white. Select Light gray to keep the previous background. PDF previews preload the next page.
+- **Settings.** Opening a right-hand tab keeps agent settings available in Display & input. Use the T button at the top right of a file preview for preview font size and PDF zoom.
+- **Remote workspace.** Check the connected host’s version against the bundled version on macOS and Windows. Review available upgrades before reconnecting.
+
+Release builds also support multi-agent roundtables and independent advisors in the right pane. Roundtable members speak in order before the host gives an assessment. Mentions take priority after the opening round. Release builds include additional modules such as the AI multi-agent collaboration engine. These modules are not currently open source.
 
 ## 0.3.1
 

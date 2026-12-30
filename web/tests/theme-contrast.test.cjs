@@ -19,10 +19,13 @@ function luminance(hex) {
 }
 const base = palette(":root {");
 const dark = palette(':root[data-scheme="dark"]');
-for (const shade of ["light","graphite","ash","warm","slate"]) {
+const lightShades = ["soft", "white", "gray", "ivory"];
+for (const shade of [...lightShades, "graphite", "ash", "warm", "slate"]) {
   test("workspace text contrast across all six accents in "+shade,()=>{
-    const light = shade==="light";
-    const surface = light || shade==="graphite" ? {} : palette(":root[data-scheme=dark][data-shade="+shade+"]");
+    const light = lightShades.includes(shade);
+    const scheme = light ? "light" : "dark";
+    const surface = shade === "soft" || shade === "graphite" ? {} :
+      palette(":root[data-scheme=" + scheme + "][data-shade=" + shade + "]");
     for (const accent of ["classic","vscode","teal","violet","rose","amber"]) {
       const selector = (light ? "" : 'button)')+'[data-accent="'+accent+'"]';
       const colors = {...base,...(!light && dark),...surface,...palette(selector)};
